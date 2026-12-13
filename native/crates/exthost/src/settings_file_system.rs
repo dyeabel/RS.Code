@@ -48,12 +48,15 @@ pub fn schema_changes(before: &[(String, String)], after: &[(String, String)]) -
     (!changed.is_empty()).then(|| serde_json::json!({ "created": [], "changed": changed, "deleted": [] }))
 }
 
-/// Every `vscode://schemas/*` id with its content.
+/// Every `vscode://schemas/*` id with its content, to tell which changed (`schema_changes`). Not the content that is
+/// served: the generated schemas are left uncompressed, as compressing them only to compare them took most of the time.
 pub fn schema_contents(settings: &Settings) -> Vec<(String, String)> {
     let mut ids: Vec<String> = REFERENCED_SCHEMAS.iter().map(|(id, _)| id.to_string()).collect();
     ids.extend([KEYBINDINGS_SCHEMA_ID.to_string(), INLINE_COMPLETION_PROVIDERS_SCHEMA_ID.to_string()]);
-    ids.extend(settings_schemas(&settings.registry, in_workspace(settings)).into_iter().map(|(id, _)| id.to_string()));
-    ids.into_iter().map(|id| (id.clone(), schema_content(settings, &id))).collect()
+    let mut contents: Vec<(String, String)> = ids.into_iter().map(|id| (id.clone(), schema_content(settings, &id))).collect();
+    // Generated once for all: `schema_content` builds every settings schema to return one.
+    contents.extend(settings_schemas(&settings.registry, in_workspace(settings)).into_iter().map(|(id, schema)| (id.to_string(), schema.to_string())));
+    contents
 }
 
 /// `getSchemaContent`: an unregistered schema is the empty schema.

@@ -543,10 +543,42 @@ impl Asset for SvgAsset {
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         async move {
             let bytes = fs::read(Path::new(source.as_ref())).map_err(|e| Arc::new(e))?;
-            let bytes = Arc::from(bytes);
+            let bytes = Arc::from(raster_as_svg(&bytes).unwrap_or(bytes));
             Ok(bytes)
         }
     }
+}
+
+/// A raster image (PNG, JPEG, GIF or WebP) as an SVG that draws it: a file the SVG element is given, such as an
+/// extension's activity bar icon, paints its alpha as a mask in the text color, as a CSS `mask-image` does.
+/// `None` for anything else, which loads as SVG.
+fn raster_as_svg(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        return None;
+    };
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut data = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let triple = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        for index in 0..4 {
+            if index <= chunk.len() {
+                data.push(ALPHABET[(triple >> (18 - 6 * index) & 0x3F) as usize] as char);
+            } else {
+                data.push('=');
+            }
+        }
+    }
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><image width="16" height="16" preserveAspectRatio="xMidYMid meet" href="data:{mime};base64,{data}"/></svg>"#
+    ).into_bytes())
 }
 
 #[cfg(test)]
@@ -725,5 +757,24 @@ mod tests {
                 .child(icon().with_timed_transformation(self.spin.with_max_fps(20.)))
                 .child(icon().with_transformation(Transformation::alpha(0.5)))
         }
+    }
+
+    #[test]
+    fn a_raster_image_draws_its_alpha_as_svg() {
+        let mut png = Vec::new();
+        let pixels = image::RgbaImage::from_fn(16, 16, |x, _| image::Rgba([2, 48, 58, if x < 8 { 255 } else { 0 }]));
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let wrapped = super::raster_as_svg(&png).expect("a PNG is wrapped");
+        let image = crate::SvgRenderer::new(std::sync::Arc::new(()))
+            .render_single_frame(&wrapped, 1.)
+            .unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        let width = image.size(0).width.0 as usize;
+        let alpha = |x: usize| bytes[(width / 2 * width + x) * 4 + 3];
+        assert!(alpha(width / 8) > 200, "the opaque half is drawn");
+        assert_eq!(alpha(width * 7 / 8), 0, "the transparent half is not");
+        assert!(super::raster_as_svg(SQUARE_SVG).is_none());
     }
 }

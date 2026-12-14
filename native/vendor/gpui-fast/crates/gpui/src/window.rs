@@ -5195,8 +5195,8 @@ impl Window {
     }
 
     /// Blur everything already painted beneath `bounds`, then paint `tint` over it; both take the rounded clip together.
-    /// Content painted afterwards stays sharp. Only Metal reads the backdrop: elsewhere, and inside a layer, whose
-    /// tiles do not hold what is under it, the tint is painted as a plain quad.
+    /// Content painted afterwards stays sharp. Metal and Direct3D (VSRustium) read the backdrop: elsewhere, and
+    /// inside a layer, whose tiles do not hold what is under it, the tint is painted as a plain quad.
     pub fn paint_backdrop_blur(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -5205,7 +5205,7 @@ impl Window {
         tint: impl Into<Hsla>,
     ) {
         self.invalidator.debug_assert_paint();
-        if !cfg!(target_os = "macos") || !self.next_frame.scene.fast_top_level() {
+        if !cfg!(any(target_os = "macos", target_os = "windows")) || !self.next_frame.scene.fast_top_level() {
             self.paint_quad(fill(bounds, tint.into()).corner_radii(corner_radii));
             return;
         }

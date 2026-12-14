@@ -9,6 +9,7 @@
 
 pub(crate) mod app_borrow;
 pub(crate) mod backdrop;
+pub(crate) mod backdrop_blur;
 pub(crate) mod class_names;
 pub(crate) mod composition;
 pub(crate) mod composition_scene;

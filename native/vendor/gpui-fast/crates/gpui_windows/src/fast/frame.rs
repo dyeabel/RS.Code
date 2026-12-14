@@ -48,6 +48,8 @@ pub(crate) struct FrameState {
     pub(crate) rounded_masks: crate::fast::rounded_clip::Masks,
     /// Set where overdraw culling is not wanted (`fast::occlusion::wanted`).
     pub(crate) skip_occlusion: bool,
+    /// VSRustium: the backdrop blur's shaders and scratch textures.
+    pub(crate) backdrop_blur: crate::fast::backdrop_blur::BackdropBlur,
 }
 
 impl FrameState {
@@ -101,19 +103,47 @@ pub(crate) fn draw_batches(renderer: &mut DirectXRenderer, scene: &Scene) -> Res
     if capturing && scene.layers.frames.is_empty() {
         return Ok(false);
     }
+    // VSRustium: a backdrop blur reads what was drawn before it, so its frame is drawn in paint order (as
+    // gpui_apple's): without the depth buffer and its opaque pre-pass, the quad pass drawing opaque rectangles too,
+    // and without overdraw culling.
+    let blurs = crate::fast::backdrop_blur::has_backdrop_blur(scene);
+    if blurs {
+        let resources = renderer.resources.as_ref().context("resources missing")?;
+        let buffer = renderer
+            .globals
+            .global_params_buffer
+            .as_ref()
+            .context("global params buffer missing")?;
+        crate::fast::globals::write_globals(
+            &renderer.fast_frame,
+            &devices.device_context,
+            buffer,
+            &[scene_globals(&resources.viewport, true)],
+        )?;
+        unsafe {
+            devices.device_context.OMSetRenderTargets(
+                Some(slice::from_ref(&resources.render_target_view)),
+                None,
+            );
+        }
+    }
     let target = Target {
         device: &devices.device,
         device_context: &devices.device_context,
         atlas: &renderer.atlas,
         globals: &renderer.globals,
-        depth_scale: Some(gpui::quad_depth_scale(scene.quads.len())),
+        depth_scale: (!blurs).then(|| gpui::quad_depth_scale(scene.quads.len())),
     };
-    draw_scene(
+    let skip_occlusion = renderer.fast_frame.skip_occlusion;
+    renderer.fast_frame.skip_occlusion |= blurs;
+    let drawn = draw_scene(
         &target,
         &mut renderer.pipelines,
         &mut renderer.fast_frame,
         scene,
-    )?;
+    );
+    renderer.fast_frame.skip_occlusion = skip_occlusion;
+    drawn?;
     Ok(true)
 }
 
@@ -264,6 +294,25 @@ pub(crate) fn draw_scene_masked(
         }
         if let PrimitiveBatch::Quads(range) = &batch {
             quad_cursor += range.len() as u32;
+        }
+        // VSRustium: backdrop blurs, drawn from what the frame drew so far.
+        if let PrimitiveBatch::PolychromeSprites {
+            texture_id,
+            ref range,
+        } = batch
+            && crate::fast::backdrop_blur::is_backdrop_texture(texture_id)
+        {
+            if target.depth_scale.is_none() && mask.is_none() {
+                crate::fast::backdrop_blur::draw(
+                    &mut frame.backdrop_blur,
+                    target.device,
+                    device_context,
+                    &scene.polychrome_sprites,
+                    range.clone(),
+                )?;
+                frame.state.forget();
+            }
+            continue;
         }
         if let PrimitiveBatch::PolychromeSprites {
             texture_id,

@@ -1241,6 +1241,11 @@ pub(crate) fn draw(
         gpui::WindowBackgroundAppearance::Opaque => [1.0f32; 4],
         _ => [0.0f32; 4],
     };
+    // VSRustium: a backdrop blur reads the frame drawn so far, which a partial redraw does not hold.
+    if crate::fast::backdrop_blur::has_backdrop_blur(scene) {
+        renderer.fast_partial.reset();
+        return Ok(false);
+    }
     let mut partial = std::mem::take(&mut renderer.fast_partial);
     let drawn = (|| -> Result<bool> {
         let Some(uploaded) = renderer.atlas.take_uploads() else {

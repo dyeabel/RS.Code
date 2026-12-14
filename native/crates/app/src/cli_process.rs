@@ -23,7 +23,7 @@ pub fn handles(args: &ParsedArgs) -> bool {
 
 /// `system` is what `getInstalled` adds to the user extensions: the built-ins.
 pub fn run(args: &ParsedArgs, user_data: &Path, working_dir: &Path, system: &[ScannedExtension], out: &mut dyn Write) -> anyhow::Result<()> {
-    let extensions_folder = args.string("extensions-dir").map_or_else(|| user_data.join("extensions"), PathBuf::from);
+    let extensions_folder = args.string("extensions-dir").map_or_else(|| crate::portable::extensions_folder(user_data), PathBuf::from);
     let profiles = UserDataProfilesService::load(user_data, &extensions_folder).profiles;
     let profile = match args.string("profile") {
         Some(name) => match profiles.profiles().into_iter().find(|profile| profile.name == name) {

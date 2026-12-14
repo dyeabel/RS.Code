@@ -8,6 +8,7 @@
 #[cfg_attr(not(test), expect(dead_code, reason = "the code action menu of milestone 13 is its first desktop caller"))]
 mod action_list;
 mod app_icon;
+mod portable;
 mod accessibility_signals;
 mod anything_quick_access;
 mod argv;
@@ -181,12 +182,6 @@ fn main() -> anyhow::Result<()> {
     // extHostExtensionService.ts cannot give ESM extensions (`"type": "module"`, vscode.github) their `vscode` import.
     let runtime = if cfg!(target_os = "windows") || args.iter().any(|arg| arg == "--node") { Runtime::Node } else { Runtime::Bun };
     let flag_value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|i| args.get(i + 1)).cloned();
-    let user_data = match flag_value("--user-data-dir") {
-        Some(dir) => PathBuf::from(dir),
-        None => default_user_data()?,
-    };
-    std::fs::create_dir_all(&user_data).with_context(|| format!("creating {}", user_data.display()))?;
-    workbench::command_line::USER_DATA.set(user_data.clone()).expect("set once");
     // Packaged (product::BUNDLED_APP) the app files sit beside the binary's folder; run from the
     // checkout they are the VS Code tree (VSCODE_SRC, native/vscode_src.rs).
     #[cfg(target_os = "macos")]
@@ -194,6 +189,15 @@ fn main() -> anyhow::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let bundled = std::env::current_exe()?.parent().map(|root| root.join("resources/app"));
     let bundled = bundled.filter(|app| app.join("product.json").is_file());
+    // main.ts `configurePortable`: a `data` folder beside a packaged app on Windows and Linux.
+    let portable = if cfg!(target_os = "macos") { None } else { portable::configure(bundled.as_deref()) };
+    let user_data = match (flag_value("--user-data-dir"), &portable) {
+        (Some(dir), _) => PathBuf::from(dir),
+        (None, Some(data)) => portable::user_data(data),
+        (None, None) => default_user_data()?,
+    };
+    std::fs::create_dir_all(&user_data).with_context(|| format!("creating {}", user_data.display()))?;
+    workbench::command_line::USER_DATA.set(user_data.clone()).expect("set once");
     // process.ts `cwd()`: cli.rs passes its folder in `VSCODE_CWD`, `open` starts the app in `/`.
     let working_dir = match std::env::var_os("VSCODE_CWD") {
         Some(cwd) => PathBuf::from(cwd),
@@ -260,7 +264,7 @@ fn main() -> anyhow::Result<()> {
     let builtins = scan_system_extensions(&app_root)?;
     perf::mark("code/didScanExtensions");
     // Artur: user extensions live in ~/.rscode/extensions, the default user data dir's extensions folder.
-    let extensions_folder = flag_value("--extensions-dir").map_or_else(|| user_data.join("extensions"), PathBuf::from);
+    let extensions_folder = flag_value("--extensions-dir").map_or_else(|| portable::extensions_folder(&user_data), PathBuf::from);
     configure_unc_access(&user_data, &extensions_folder);
     // code/electron-main/main.ts `initServices` makes the extensions folder; the extensions watcher watches it.
     std::fs::create_dir_all(&extensions_folder)?;

@@ -1369,6 +1369,11 @@ impl Workbench {
         self.schedule_keybinding_marks(cx);
         self.schedule_unsupported_settings_markers(cx);
         self.update_marker_decorations(None);
+        // rscode#395: the host hears of a new model before the providers are asked about it, as upstream's
+        // MainThreadDocumentsAndEditors delta runs on the model's creation; otherwise `$provideCodeActions` and the
+        // others arrive first and fail with "Unable to retrieve document". The calls below send what is left.
+        self.send_notebook_changes();
+        self.send_host_changes();
         self.code_actions_model_changed(cx);
         self.code_lens_model_changed(cx);
         self.sync_comment_widgets();

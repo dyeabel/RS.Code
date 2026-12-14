@@ -16,6 +16,7 @@ pub enum EnablementState {
     DisabledByInvalidExtension,
     DisabledByExtensionDependency,
     DisabledByVirtualWorkspace,
+    DisabledByTrustRequirement,
     DisabledGlobally,
     DisabledWorkspace,
     EnabledGlobally,
@@ -57,6 +58,9 @@ pub struct EnablementInput<'a> {
     pub is_valid: bool,
     /// `getExtensionVirtualWorkspaceSupportType`.
     pub virtual_workspace_support: VirtualWorkspaceSupport,
+    /// `_isDisabledByWorkspaceTrust`: the workspace is not trusted and the extension does not run in it
+    /// (workspace_trust.rs `disabled_when_untrusted`).
+    pub disabled_by_trust: bool,
 }
 
 /// `ExtensionVirtualWorkspaceSupportType`.
@@ -128,6 +132,9 @@ impl Enablement<'_> {
         }
         if self.virtual_workspace && extension.virtual_workspace_support == VirtualWorkspaceSupport::Unsupported {
             return EnablementState::DisabledByVirtualWorkspace;
+        }
+        if enabled && extension.disabled_by_trust {
+            return EnablementState::DisabledByTrustRequirement;
         }
         if enabled && self.disabled_by_dependency(extensions, index, visiting) {
             return EnablementState::DisabledByExtensionDependency;

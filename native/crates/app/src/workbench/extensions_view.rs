@@ -387,6 +387,7 @@ fn enablement_inputs<'a>(extensions: &'a [ScannedExtension], disabled_in_env: &[
                 enabled_in_env: development.iter().any(|developed| developed.eq_ignore_ascii_case(id)),
                 is_valid: true,
                 virtual_workspace_support: crate::extension_enablement::virtual_workspace_support(id, &extension.description, &configured),
+                disabled_by_trust: false,
             }
         })
         .collect()
@@ -397,6 +398,20 @@ fn identifier(extension: &ScannedExtension) -> Identifier {
 }
 
 impl Workbench {
+    /// extensionEnablementService.ts `_isDisabledByWorkspaceTrust` for the installed list: in an untrusted workspace
+    /// the extensions the host was started without (main.rs and `extensions_to_run` leave them out) are
+    /// DisabledByTrustRequirement, not enabled ones waiting for a restart.
+    fn mark_disabled_by_trust(&self, installed: &[ScannedExtension], inputs: &mut [EnablementInput]) {
+        if self.workspace_trust.is_trusted() {
+            return;
+        }
+        let configured = self.settings.lock().unwrap().get_value(Some("extensions.supportUntrustedWorkspaces"), &Overrides::default()).unwrap_or_default();
+        let workspace = self.workspace();
+        for (input, extension) in inputs.iter_mut().zip(installed) {
+            input.disabled_by_trust = crate::workspace_trust::disabled_when_untrusted(extension, workspace, &configured);
+        }
+    }
+
     /// Startup: the built-ins and the user folder the window scanned, then the first update check.
     pub fn set_installed_extensions(&mut self, builtins: Vec<ScannedExtension>, user: UserExtensions, development: Vec<String>, cx: &mut Context<Self>) {
         let viewlet = &mut self.extensions_viewlet;
@@ -463,7 +478,8 @@ impl Workbench {
     fn local_extensions_where(&self, keep: impl Fn(&ScannedExtension) -> bool) -> Vec<Extension> {
         let viewlet = &self.extensions_viewlet;
         let virtual_workspace = self.virtual_workspace_configuration();
-        let inputs = enablement_inputs(&viewlet.installed, &viewlet.disabled_in_env, viewlet.disable_all_in_env, &viewlet.development, viewlet.bisect.as_ref(), virtual_workspace.as_ref());
+        let mut inputs = enablement_inputs(&viewlet.installed, &viewlet.disabled_in_env, viewlet.disable_all_in_env, &viewlet.development, viewlet.bisect.as_ref(), virtual_workspace.as_ref());
+        self.mark_disabled_by_trust(&viewlet.installed, &mut inputs);
         let mut profile = self.profile_storage.lock().unwrap();
         let mut workspace = self.workspace_storage.lock().unwrap();
         let enablement = Enablement { profile: &mut profile, workspace: self.folder.is_some().then_some(&mut *workspace), virtual_workspace: virtual_workspace.is_some() };
@@ -508,7 +524,8 @@ impl Workbench {
         let viewlet = &self.extensions_viewlet;
         let Some(index) = viewlet.installed.iter().position(|extension| extension.id.eq_ignore_ascii_case(id)) else { return false };
         let virtual_workspace = self.virtual_workspace_configuration();
-        let inputs = enablement_inputs(&viewlet.installed, &viewlet.disabled_in_env, viewlet.disable_all_in_env, &viewlet.development, viewlet.bisect.as_ref(), virtual_workspace.as_ref());
+        let mut inputs = enablement_inputs(&viewlet.installed, &viewlet.disabled_in_env, viewlet.disable_all_in_env, &viewlet.development, viewlet.bisect.as_ref(), virtual_workspace.as_ref());
+        self.mark_disabled_by_trust(&viewlet.installed, &mut inputs);
         let mut profile = self.profile_storage.lock().unwrap();
         let mut workspace = self.workspace_storage.lock().unwrap();
         let enablement = Enablement { profile: &mut profile, workspace: self.folder.is_some().then_some(&mut *workspace), virtual_workspace: virtual_workspace.is_some() };
@@ -1285,7 +1302,8 @@ impl Workbench {
     pub(crate) fn set_extension_enablement(&mut self, ids: &[String], state: EnablementState, cx: &mut Context<Self>) -> Outcome {
         let viewlet = &self.extensions_viewlet;
         let virtual_workspace = self.virtual_workspace_configuration();
-        let inputs = enablement_inputs(&viewlet.installed, &viewlet.disabled_in_env, viewlet.disable_all_in_env, &viewlet.development, viewlet.bisect.as_ref(), virtual_workspace.as_ref());
+        let mut inputs = enablement_inputs(&viewlet.installed, &viewlet.disabled_in_env, viewlet.disable_all_in_env, &viewlet.development, viewlet.bisect.as_ref(), virtual_workspace.as_ref());
+        self.mark_disabled_by_trust(&viewlet.installed, &mut inputs);
         let changed: Result<Vec<usize>, String> = {
             let mut profile = self.profile_storage.lock().unwrap();
             let mut workspace = self.workspace_storage.lock().unwrap();

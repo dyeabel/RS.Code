@@ -92,3 +92,16 @@ fn a_cyclic_test_order_sorts_without_panicking() {
     sort_tests(&mut sorted, compare_tests);
     assert_eq!(sorted.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["1", "2", "3"]);
 }
+
+/// On Windows a test's `fsPath` has a lowercase drive letter; an editor's path may have it uppercase. Both name the
+/// same file, so the gutter still finds its tests.
+#[cfg(windows)]
+#[test]
+fn a_test_is_in_its_file_whatever_the_drive_letter_case() {
+    let item = |path: &str| json!({ "op": 0, "item": { "expand": 0, "item": { "extId": "c", "label": "c", "tags": [], "uri": { "scheme": "file", "path": path }, "range": { "startLineNumber": 1, "startColumn": 1, "endLineNumber": 1, "endColumn": 1 } } } });
+    let mut collection = TestCollection::default();
+    collection.apply(&[item("/C:/w/a.test.js")]);
+    assert_eq!(collection.tests_in_file(r"C:\w\a.test.js").count(), 1);
+    assert_eq!(collection.tests_in_file(r"c:\w\a.test.js").count(), 1);
+    assert_eq!(collection.tests_in_file(r"C:\w\b.test.js").count(), 0);
+}

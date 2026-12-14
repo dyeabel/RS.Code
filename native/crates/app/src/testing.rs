@@ -128,6 +128,12 @@ impl TestItem {
         (uri["scheme"] == "file" && uri["path"].is_string()).then(|| crate::uri::json_fs_path(uri))
     }
 
+    /// Whether the item's file is `path`, an editor's path. Compared as paths: on Windows `fsPath` gives a lowercase
+    /// drive letter (`c:\w\a.js`) where the editor may have `C:\w\a.js`.
+    pub fn is_in_file(&self, path: &str) -> bool {
+        self.path().is_some_and(|own| std::path::Path::new(&own) == std::path::Path::new(path))
+    }
+
     /// The 1-based start line of the item's range.
     pub fn start_line(&self) -> Option<u32> {
         self.item["range"]["startLineNumber"].as_u64().map(|line| line as u32)
@@ -265,7 +271,7 @@ impl TestCollection {
 
     /// The tests of a file whose range is known, with their 1-based start line.
     pub fn tests_in_file<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a TestItem> {
-        self.items.values().filter(move |item| item.path().as_deref() == Some(path) && item.start_line().is_some())
+        self.items.values().filter(move |item| item.is_in_file(path) && item.start_line().is_some())
     }
 }
 

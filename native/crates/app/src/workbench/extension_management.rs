@@ -716,6 +716,7 @@ impl Workbench {
         self.set_tree_views(&running, cx);
         crate::extension_point_messages::report(&running);
         self.host.set_running_extensions(&running);
+        self.contributed_icons = crate::product_icons::ContributedIcons::new(&running);
         self.extensions = running;
         // workbenchThemeService.ts: a theme registry change restores the themes the settings name, which an install may have brought.
         self.restore_color_theme(cx);

@@ -351,6 +351,8 @@ pub struct Workbench {
     pub file_icons: Option<FileIconTheme>,
     /// `None` is the Default product icon theme: the codicons.
     pub product_icons: Option<crate::product_icons::ProductIconTheme>,
+    /// The icons of the running extensions' `contributes.icons`.
+    pub contributed_icons: crate::product_icons::ContributedIcons,
     pub editors: EditorGroup,
     /// The window's settings, shared with the extension host thread that reloads them on file changes.
     pub settings: Arc<Mutex<Settings>>,
@@ -825,6 +827,7 @@ impl Workbench {
             languages,
             file_icons: None,
             product_icons: None,
+            contributed_icons: Default::default(),
             editors: EditorGroup::default(),
             settings,
             host,
@@ -2396,10 +2399,14 @@ impl Workbench {
     /// An icon whose SVG `style` colors.
     fn styled_icon(&self, name: &str, box_size: f32, icon_size: f32, style: impl FnOnce(gpui::Svg) -> gpui::Svg) -> Div {
         let ids = crate::codicons::icon_ids(name);
-        let icon = match self.product_icons.as_ref().and_then(|theme| theme.svg(&ids, icon_size)) {
-            Some(glyph) => svg().data(glyph.as_bytes()),
-            None => {
-                let codicon = ids.last().expect("icon_ids starts with the id");
+        // iconRegistry.ts: an extension's `contributes.icons` entry is drawn from its icon font unless the product icon
+        // theme defines the id; one that defaults to another icon is that icon.
+        let glyph = self.product_icons.as_ref().and_then(|theme| theme.svg(&ids, icon_size)).map_or_else(|| self.contributed_icons.resolve(ids[0], icon_size), Ok);
+        let icon = match glyph {
+            Ok(glyph) => svg().data(glyph.as_bytes()),
+            Err(id) => {
+                let defaults = crate::codicons::icon_ids(id);
+                let codicon = defaults.last().expect("icon_ids starts with the id");
                 svg().external_path(crate::codicons::svg_path(&self.app_root, crate::symbol_icons::svg_name(codicon)).to_string_lossy().into_owned())
             }
         };

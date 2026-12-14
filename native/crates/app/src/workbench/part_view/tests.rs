@@ -170,6 +170,9 @@ fn a_cursor_blink_draws_the_editor_part_alone(cx: &mut TestAppContext) {
         return;
     }
     let (dir, workbench, cx) = explorer("blink", cx);
+    // A test window starts inactive, and an inactive window's editor draws no cursor.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let file = dir.join("a.txt");
     std::fs::write(&file, "text\n").unwrap();
     workbench.update_in(cx, |workbench, window, cx| workbench.open_file(file, true, window, cx));
@@ -195,6 +198,49 @@ fn a_cursor_blink_draws_the_editor_part_alone(cx: &mut TestAppContext) {
     assert_eq!(notified.get(), 0, "the blink leaves the workbench unnotified");
     assert_eq!(part_renders(&workbench, Part::SideBar, cx), side_bar, "the side bar stays cached");
     // Windows cannot remove a folder while the live workbench holds a file in it.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// viewCursors.ts `onFocusChanged`: another app's window taking the focus blurs the editor's textarea, so the cursors
+/// hide and the blink stops drawing the window; the focus coming back shows them again and restarts the blink
+/// (rscode#362).
+#[gpui::test]
+fn a_deactivated_window_hides_the_cursors_and_stops_the_blink(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = explorer("blink-inactive", cx);
+    // main.rs watches the editor focus and the window activation; a test window starts inactive.
+    workbench.update_in(cx, |workbench, window, cx| workbench.watch_editor_focus(window, cx));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "text\n").unwrap();
+    workbench.update_in(cx, |workbench, window, cx| workbench.open_file(file, true, window, cx));
+    for _ in 0..4 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        draw(cx);
+    }
+    let blinking = |cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.cursor_blink.borrow().blinking());
+    assert!(blinking(cx), "the focused editor blinks");
+
+    let editor = part_renders(&workbench, Part::Editor, cx);
+    cx.deactivate_window();
+    draw(cx);
+    assert!(part_renders(&workbench, Part::Editor, cx) > editor, "the deactivation draws the editor part without its cursors");
+    assert!(!blinking(cx), "no blink interval while the window is inactive");
+    let editor = part_renders(&workbench, Part::Editor, cx);
+    for _ in 0..4 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        draw(cx);
+    }
+    assert_eq!(part_renders(&workbench, Part::Editor, cx), editor, "the inactive window draws nothing for the cursors");
+
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(part_renders(&workbench, Part::Editor, cx) > editor, "the activation draws the cursors again");
+    assert!(blinking(cx), "the blink starts again");
+    assert!(!workbench.read_with(cx, |workbench, _| workbench.cursor_blink.borrow().hidden), "the cursors show first");
     let _ = std::fs::remove_dir_all(dir);
 }
 

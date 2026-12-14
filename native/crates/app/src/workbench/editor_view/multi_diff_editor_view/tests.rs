@@ -560,6 +560,9 @@ fn the_content_menu_floats_over_the_diffs(cx: &mut TestAppContext) {
 fn a_file_side_is_a_code_editor_that_takes_the_press_typing_and_find(cx: &mut TestAppContext) {
     use gpui::{Modifiers, point, px};
     let (dir, workbench, receiver, cx) = workbench_in("multi-diff-editing", cx);
+    // A test window starts inactive, and an inactive window's editor draws no cursor.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let (a, b) = (file_uri(&dir.join("a.txt")), file_uri(&dir.join("b.txt")));
     workbench.update(cx, |workbench, _| workbench.settings.lock().unwrap().update_value_derived("diffEditor.useInlineViewWhenSpaceIsLimited", Some(&json!(false))).unwrap());
     let options = json!({ "title": "Changes", "resources": [{ "originalUri": a, "modifiedUri": b }] });

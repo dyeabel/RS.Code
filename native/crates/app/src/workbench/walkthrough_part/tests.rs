@@ -221,6 +221,9 @@ fn a_smooth_wheel_over_an_unfocused_snippet_animates_that_snippet(cx: &mut TestA
 #[gpui::test]
 fn the_focused_snippet_cursor_blinks_and_shows_after_a_move(cx: &mut TestAppContext) {
     let (workbench, cx, _) = workbench(cx);
+    // A test window starts inactive, and an inactive window's editor draws no cursor.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let first = workbench.read_with(cx, |workbench, _| workbench.snippet_models()[0].document().path.clone());
     workbench.update_in(cx, |workbench, window, cx| workbench.focus_snippet(first.clone(), window, cx));
     cx.run_until_parked();
@@ -252,6 +255,9 @@ fn the_focused_snippet_cursor_blinks_and_shows_after_a_move(cx: &mut TestAppCont
 #[gpui::test]
 fn an_editor_option_change_shows_the_blinking_cursor(cx: &mut TestAppContext) {
     let (workbench, cx, _) = workbench(cx);
+    // A test window starts inactive, and an inactive window's editor draws no cursor.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let first = workbench.read_with(cx, |workbench, _| workbench.snippet_models()[0].document().path.clone());
     workbench.update_in(cx, |workbench, window, cx| workbench.focus_snippet(first, window, cx));
     cx.run_until_parked();
@@ -278,6 +284,9 @@ fn an_editor_option_change_shows_the_blinking_cursor(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_zoom_or_resize_shows_the_blinking_cursor(cx: &mut TestAppContext) {
     let (workbench, cx, _) = workbench(cx);
+    // A test window starts inactive, and an inactive window's editor draws no cursor.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let first = workbench.read_with(cx, |workbench, _| workbench.snippet_models()[0].document().path.clone());
     workbench.update_in(cx, |workbench, window, cx| workbench.focus_snippet(first, window, cx));
     cx.run_until_parked();

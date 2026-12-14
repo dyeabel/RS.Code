@@ -42,6 +42,14 @@ pub(in crate::workbench) struct CursorLook {
     pub scale_y: f32,
 }
 
+#[cfg(test)]
+impl CursorBlink {
+    /// Whether the flat blink's interval runs.
+    pub(in crate::workbench) fn blinking(&self) -> bool {
+        self.interval.is_some()
+    }
+}
+
 const SOLID: CursorLook = CursorLook { opacity: 1., scale_y: 1. };
 
 /// The computed editor options whose change is also `onConfigurationChanged`: `layoutInfo` (the viewport and the
@@ -133,6 +141,22 @@ impl Workbench {
             window.request_animation_frame();
         }
         Some(animated_look(style, elapsed))
+    }
+
+    /// viewCursors.ts `onFocusChanged` for a window (de)activation, which blurs or focuses the textarea upstream: the
+    /// interval stops, and the view the cursors drew in draws again, without them while the window is inactive and
+    /// with them shown once it is active again. The editor part is a cached view, which the window's refresh reuses.
+    pub(in crate::workbench) fn cursor_blink_window_activation_changed(&mut self, cx: &mut Context<Self>) {
+        let view = {
+            let mut blink = self.cursor_blink.borrow_mut();
+            let view = blink.view;
+            *blink = CursorBlink { view, ..CursorBlink::default() };
+            view
+        };
+        match view {
+            Some(view) => App::notify(cx, view),
+            None => self.notify_editor_view(cx),
+        }
     }
 
     fn start_flat_blink(&self, cx: &mut Context<Self>) -> Task<()> {

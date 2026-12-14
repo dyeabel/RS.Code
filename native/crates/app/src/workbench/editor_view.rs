@@ -1744,6 +1744,7 @@ impl Workbench {
                 workbench.window_lost_focus_auto_save(cx);
             }
             workbench.trigger_code_actions_on_focus_change(cx);
+            workbench.cursor_blink_window_activation_changed(cx);
         });
         self.editor_focus_listeners = vec![blur, banner_blur, text_blur, text_focus, window_deactivated];
     }
@@ -2098,7 +2099,10 @@ impl Workbench {
         // only the focused one has the code editor's focus.
         let in_cell = editor.document().scheme == crate::notebook::CELL_SCHEME;
         let stacked = in_cell || editor.document().scheme == super::walkthrough_part::SNIPPET_SCHEME || self.editors.active_diff().is_some() || self.editors.active_multi_diff().is_some() || self.editors.active_merge().is_some();
-        let focused = !self.editor_groups.drawing_inactive && self.editor_focus.is_focused(window) && (!stacked || self.editors.active().is_some_and(|active| std::ptr::eq(active, editor)));
+        // GPUI keeps the focused handle while another app is active, where the DOM blurs the textarea: the cursors hide
+        // and stop blinking, the selection and the current line take their inactive colors (viewCursors.ts
+        // `onFocusChanged`, selections.css `.focused`, currentLineHighlight.ts `_focused`).
+        let focused = !self.editor_groups.drawing_inactive && window.is_window_active() && self.editor_focus.is_focused(window) && (!stacked || self.editors.active().is_some_and(|active| std::ptr::eq(active, editor)));
         let layout = cursor_blink::Layout {
             width: self.editors.viewport.width,
             height: self.editors.viewport.height,

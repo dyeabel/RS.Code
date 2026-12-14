@@ -554,7 +554,7 @@ pub fn theme_data(theme: &Theme, theme_label: &str, editor: &Value, underline_li
 }
 
 /// editorOptions.ts `EditorFontLigatures.validate`.
-fn font_ligatures(value: &Value) -> String {
+pub(crate) fn font_ligatures(value: &Value) -> String {
     match value {
         Value::String(text) if text == "false" => "\"liga\" off, \"calt\" off".into(),
         Value::String(text) if text == "true" => "\"liga\" on, \"calt\" on".into(),

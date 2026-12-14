@@ -10,7 +10,7 @@ use gpui::{FontWeight, Window, font};
 use super::EDITOR_FONT;
 use crate::editor::OpenEditor;
 use crate::workbench::Workbench;
-use crate::workbench::editor_options::{FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT};
+use crate::workbench::editor_options::{FONT_FAMILY, FONT_LIGATURES, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT};
 
 /// fontInfo.ts `GOLDEN_LINE_HEIGHT_RATIO`.
 const GOLDEN_LINE_HEIGHT_RATIO: f32 = if cfg!(target_os = "macos") { 1.5 } else { 1.35 };
@@ -31,6 +31,12 @@ impl Workbench {
     pub(in crate::workbench) fn editor_font(&self, editor: &OpenEditor, window: &Window) -> EditorFont {
         let family = resolve_family(&self.editor_option(editor, &FONT_FAMILY), window);
         bare_font_info(family, self.editor_option(editor, &FONT_WEIGHT), self.editor_option(editor, &FONT_SIZE), self.editor_option(editor, &LINE_HEIGHT), self.editor_zoom.multiplier())
+    }
+
+    /// The editor text's `font-feature-settings` (viewLines.ts `applyFontInfo`), from `editor.fontLigatures`: by
+    /// default `liga` and `calt` off, which the shaper otherwise turns on (rscode#421).
+    pub(in crate::workbench) fn editor_font_features(&self, editor: &OpenEditor) -> gpui::FontFeatures {
+        font_features(&self.editor_option(editor, &FONT_LIGATURES))
     }
 
     /// `editor_font` outside a code editor: no language override.
@@ -74,6 +80,30 @@ impl Workbench {
         let family = RESOLVED.lock().unwrap().get(&self.global_editor_option(&FONT_FAMILY)).copied().unwrap_or(EDITOR_FONT);
         bare_font_info(family, self.global_editor_option(&FONT_WEIGHT), self.global_editor_option(&FONT_SIZE), self.global_editor_option(&LINE_HEIGHT), self.editor_zoom.multiplier())
     }
+}
+
+/// CSS `font-feature-settings` as the shaper takes it: each `'tag'` or `"tag"` with `on` (1), `off` (0), a number,
+/// or nothing (1). An entry that is no quoted four-letter tag is skipped, as CSS drops an invalid declaration's part.
+pub(in crate::workbench) fn font_features(settings: &str) -> gpui::FontFeatures {
+    let mut features = Vec::new();
+    for entry in settings.split(',') {
+        let entry = entry.trim();
+        let Some(quote) = entry.chars().next().filter(|quote| *quote == '\'' || *quote == '"') else { continue };
+        let Some((tag, value)) = entry[1..].split_once(quote) else { continue };
+        if tag.len() != 4 || !tag.is_ascii() {
+            continue;
+        }
+        let value = match value.trim() {
+            "" | "on" => 1,
+            "off" => 0,
+            number => match number.parse() {
+                Ok(number) => number,
+                Err(_) => continue,
+            },
+        };
+        features.push((tag.to_owned(), value));
+    }
+    gpui::FontFeatures(std::sync::Arc::new(features))
 }
 
 #[cfg(test)]
@@ -164,3 +194,13 @@ fn intern(family: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+/// rscode#421: `editor.fontLigatures` as `font-feature-settings`.
+#[test]
+fn font_ligatures_become_font_features() {
+    let list = |settings: &str| font_features(settings).0.as_ref().clone();
+    let pairs = |pairs: &[(&str, u32)]| pairs.iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>();
+    assert_eq!(list(&crate::webview::font_ligatures(&serde_json::json!(false))), pairs(&[("liga", 0), ("calt", 0)]));
+    assert_eq!(list(&crate::webview::font_ligatures(&serde_json::json!(true))), pairs(&[("liga", 1), ("calt", 1)]));
+    assert_eq!(list("'calt' off, 'cv01', \"ss02\" 3, bogus, 'toolong' on"), pairs(&[("calt", 0), ("cv01", 1), ("ss02", 3)]));
+}

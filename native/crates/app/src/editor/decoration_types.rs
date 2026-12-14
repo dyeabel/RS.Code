@@ -711,9 +711,27 @@ impl ContentStyle {
         let width = match sized(self.width) {
             Some(width) if self.border_box => width.max(frame),
             Some(width) => width + frame,
-            None => self.text().chars().count() as f32 * own_char_width + frame,
+            None => self.text().chars().map(content_char_columns).sum::<f32>() * own_char_width + frame,
         };
         ContentBox { margin_left: margin[3], margin_right: margin[1], width, height: sized(self.height), font_size: own_font_size, char_width: own_char_width, padding }
+    }
+}
+
+/// The columns a char of `before`/`after` content takes, which the browser sizes by the shaped text (#526): full-width
+/// chars and emoji (the wide `Emoji_Presentation` ones of the BMP, every char past it) as wide as the font's full-width
+/// char, joiners and variation selectors none, the rest one.
+fn content_char_columns(c: char) -> f32 {
+    let wide_emoji = matches!(
+        c as u32,
+        0x231A..=0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615 | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1
+            | 0x26AA..=0x26AB | 0x26BD..=0x26BE | 0x26C4..=0x26C5 | 0x26CE | 0x26D4 | 0x26EA | 0x26F2..=0x26F3 | 0x26F5 | 0x26FA | 0x26FD
+            | 0x2705 | 0x270A..=0x270B | 0x2728 | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27B0 | 0x27BF
+            | 0x2B1B..=0x2B1C | 0x2B50 | 0x2B55
+    );
+    match c as u32 {
+        0x200B..=0x200D | 0xFE00..=0xFE0F | 0x20E3 => 0.,
+        code if wide_emoji || code > 0xFFFF || crate::editor::minimap::is_full_width_character(code) => crate::editor::full_width_columns(),
+        _ => 1.,
     }
 }
 
@@ -983,6 +1001,17 @@ mod tests {
         // `display: inline-block` comes with a `width` option, not with a `width` appended to `textDecoration`.
         assert_eq!(content(json!({ "contentText": "ab", "width": "5ch" })).layout(10., 6.).width, 30.);
         assert_eq!(content(json!({ "contentText": "ab", "textDecoration": "none; width: 5ch" })).layout(10., 6.).width, 12.);
+    }
+
+    /// #526: an emoji or a full-width char of the content takes the font's full width, a variation selector none.
+    #[test]
+    fn wide_chars_of_a_content_take_their_drawn_width() {
+        let content = |text: &str| ContentStyle::resolve(DecorationType::new(&json!({ "after": { "contentText": text } }), 0).style(true).after.as_ref().unwrap().declarations.iter());
+        let full = crate::editor::full_width_columns() * 6.;
+        assert_eq!(content("\u{2705}").layout(10., 6.).width, full);
+        assert_eq!(content("\u{274C} 4.19.0").layout(10., 6.).width, full + 7. * 6.);
+        assert_eq!(content("\u{2764}\u{FE0F}\u{1F600}").layout(10., 6.).width, 6. + full);
+        assert_eq!(content("\u{2713}").layout(10., 6.).width, 6.);
     }
 
     /// The range's `textDecoration` goes into the inline class rule as it is, before `color` and `opacity`.

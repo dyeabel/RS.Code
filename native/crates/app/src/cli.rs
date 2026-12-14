@@ -23,6 +23,14 @@ pub fn version_message() -> String {
     argv::build_version_message(Some(&product::display_version()), product::get("commit").as_str())
 }
 
+/// Whether the binary runs as cli.js: code.sh and code.cmd set `ELECTRON_RUN_AS_NODE=1` and pass `$CLI`
+/// (`resources/app/out/cli.js`) first. The variable alone does not count (rscode#425): a shell started by a tool
+/// that runs on Electron as Node (an agent in VS Code's extension host) inherits it, and `rscode.exe <folder>` from
+/// there must open the folder, as Electron's own binary does when the first argument is no script.
+pub fn runs_as_cli(process_args: &[String]) -> bool {
+    std::env::var_os("ELECTRON_RUN_AS_NODE").is_some() && process_args.get(1).is_some_and(|arg| Path::new(arg).file_name().is_some_and(|name| name == "cli.js"))
+}
+
 pub fn main(process_args: Vec<String>, user_data: &Path, working_dir: &Path, app_root: &Path) -> i32 {
     let args = process_args.get(2..).unwrap_or_default();
     let (parsed, warnings) = match argv::parse_and_validate(args) {

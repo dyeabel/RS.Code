@@ -7,7 +7,7 @@
 	"linuxDesktopName": "com.rokartur.rscode",
 	"linuxIconName": "rscode",
 	"urlProtocol": "rscode",
-	"updateUrl": "https://github.com/rokartur/rscode/releases",
+	"updateUrl": "https://github.com/dyeabel/RS.Code/releases",
 	"releaseNotesUrl": "https://github.com/rokartur/rscode/releases",
 	"release": 1,
 	"extensionEnabledApiProposals": {

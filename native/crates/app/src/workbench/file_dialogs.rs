@@ -61,7 +61,7 @@ impl Workbench {
         if let Some(configured) = configured.as_str().map(PathBuf::from).filter(|path| path.is_absolute() && path.exists()) {
             return configured;
         }
-        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+        crate::home_dir().unwrap_or_default()
     }
 
     /// `pickFileToSave`: the Save As dialog at `default`; a picked file goes into the recently opened list.

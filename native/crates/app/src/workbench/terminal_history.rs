@@ -168,7 +168,7 @@ impl Workbench {
 
     fn recent_command_picks(&mut self, id: u32) -> (Vec<Entry>, Vec<RecentPick>) {
         let Some(instance) = self.terminal_view.instance(id) else { return (Vec::new(), Vec::new()) };
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = crate::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default();
         let mut entries = Vec::new();
         let mut picks: Vec<RecentPick> = Vec::new();
         let mut seen: Vec<String> = Vec::new();

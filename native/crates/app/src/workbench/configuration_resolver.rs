@@ -72,7 +72,7 @@ impl Workbench {
             exec_path: std::env::current_exe().ok().map(|path| path.to_string_lossy().into_owned()),
             app_root: Some(self.app_root.to_string_lossy().into_owned()),
             env: std::env::vars().collect(),
-            user_home: std::env::var("HOME").ok(),
+            user_home: crate::home_dir().map(|home| home.to_string_lossy().into_owned()),
             cwd: std::env::current_dir().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default(),
         }
     }

@@ -386,6 +386,10 @@ fn friendly_path(path: &str, kind: TerminalCompletionItemKind) -> String {
 
 /// labels.ts `tildify` with the user home of this process; case-insensitive except on Linux.
 fn tildify(path: &str) -> String {
+    // Unsupported on Windows, as labels.ts has it.
+    if cfg!(windows) {
+        return path.to_owned();
+    }
     let Ok(home) = std::env::var("HOME") else { return path.to_owned() };
     let home = format!("{}/", home.trim_end_matches('/'));
     let Some(head) = path.get(..home.len()) else { return path.to_owned() };

@@ -169,7 +169,7 @@ impl Workbench {
         let include_history = self.setting("search.quickOpen.includeHistory").as_bool().unwrap_or(true);
         let sort_by_recency = self.setting("search.quickOpen.history.filterSortOrder") == "recency";
         let workspace = self.workspace().cloned();
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = crate::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default();
         let state = self.quick_access.files.as_mut().expect("set above");
 
         let filter_with_range = anything_quick_access::extract_range_from_filter(original_filter, &["@"]);

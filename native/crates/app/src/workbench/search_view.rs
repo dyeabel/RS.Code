@@ -853,6 +853,10 @@ impl Workbench {
     /// The home folder as `~` (labelService `tildify`).
     pub(super) fn tildify(&self, path: &Path) -> String {
         let text = path.to_string_lossy().into_owned();
+        // labels.ts `tildify` is unsupported on Windows.
+        if cfg!(windows) {
+            return text;
+        }
         match std::env::var("HOME") {
             Ok(home) if !home.is_empty() && text.starts_with(&home) => format!("~{}", &text[home.len()..]),
             _ => text,

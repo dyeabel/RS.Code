@@ -31,7 +31,8 @@ const WORKSPACE_WATCH: u64 = u64::MAX;
 pub const DEBUG_MEMORY_SCHEME: &str = "vscode-debug-memory";
 
 /// The correlated session, if any, the scheme the changes are reported under, and the disk changes.
-type Events = (Option<u64>, &'static str, Vec<Change>);
+/// A watcher's changes: the extension's own `session` value for a correlated one, its scheme and the changes.
+type Events = (Option<Value>, &'static str, Vec<Change>);
 
 #[derive(Clone, Copy)]
 struct ExtensionProvider {
@@ -120,7 +121,7 @@ impl MainThreadFiles {
             let uris = |kind| changes.iter().filter(|change| change.kind == kind).map(to_uri).collect::<Vec<_>>();
             let mut event = json!({ "created": uris(ChangeType::Added), "changed": uris(ChangeType::Updated), "deleted": uris(ChangeType::Deleted) });
             if let Some(session) = session {
-                event["session"] = json!(session);
+                event["session"] = session;
             }
             events.push(event);
         }
@@ -212,18 +213,18 @@ fn call(session: &mut Session, method: &str, args: &[Arg]) -> Result<Reply, File
             Ok(Reply::Empty)
         }
         "$watch" => {
-            watch(fs, json(1).as_u64().unwrap_or_default(), &json(2), &json(3), json(4) == true);
+            watch(fs, &json(1), &json(2), &json(3), json(4) == true);
             Ok(Reply::Empty)
         }
         "$unwatch" => {
-            let watch_session = json(0).as_u64().unwrap_or_default();
+            let watch_session = watch_session_key(&json(0));
             let main_thread = files(fs.session);
             if let Some(watcher) = &mut main_thread.watcher {
                 watcher.unwatch(watch_session);
             }
             main_thread.correlated.remove(&watch_session);
             if let Some(handle) = main_thread.provider_watches.remove(&watch_session) {
-                fs.session.notify("ExtHostFileSystem", "$unwatch", vec![json!(handle), json!(watch_session)]);
+                fs.session.notify("ExtHostFileSystem", "$unwatch", vec![json!(handle), json(0)]);
             }
             Ok(Reply::Empty)
         }
@@ -231,9 +232,16 @@ fn call(session: &mut Session, method: &str, args: &[Arg]) -> Result<Reply, File
     }
 }
 
+/// A watch session as a key: extHostFileSystemEventService.ts makes each `session` with `Math.random()`, so a number
+/// in [0, 1) that is no integer; its bits tell the sessions apart (an integer session stays itself).
+fn watch_session_key(session: &Value) -> u64 {
+    session.as_u64().unwrap_or_else(|| session.as_f64().map_or(0, f64::to_bits))
+}
+
 /// `$watch`: a recursive request on a file becomes flat; a correlated flat one gets its own watcher; a resource of an
 /// extension provider is watched by the provider (`RemoteFileSystemProvider.watch`).
-fn watch(fs: &mut Providers, watch_session: u64, uri: &Value, options: &Value, correlate: bool) {
+fn watch(fs: &mut Providers, session: &Value, uri: &Value, options: &Value, correlate: bool) {
+    let watch_session = watch_session_key(session);
     let resource = resource(uri);
     if fs.capabilities(&resource.scheme).is_none() {
         eprintln!("MainThreadFileSystemEventService#$watch(): cannot watch resource as its scheme is not handled by the file service (path: {})", resource.for_error());
@@ -254,7 +262,7 @@ fn watch(fs: &mut Providers, watch_session: u64, uri: &Value, options: &Value, c
         files(fs.session).provider_watches.insert(watch_session, handle);
         let mut options = options.clone();
         options["recursive"] = json!(recursive);
-        fs.session.notify("ExtHostFileSystem", "$watch", vec![json!(handle), json!(watch_session), uri.clone(), options]);
+        fs.session.notify("ExtHostFileSystem", "$watch", vec![json!(handle), session.clone(), uri.clone(), options]);
         return;
     }
     let path = files::disk::fs_path(&resource);
@@ -264,9 +272,9 @@ fn watch(fs: &mut Providers, watch_session: u64, uri: &Value, options: &Value, c
     let scheme = if resource.scheme == files::user_data::SCHEME { files::user_data::SCHEME } else { "file" };
     let watched = if (correlate && !recursive) || scheme == files::user_data::SCHEME {
         let sender = main_thread.sender.clone();
-        let session = correlate.then_some(watch_session);
+        let session = correlate.then(|| session.clone());
         Watcher::new(move |changes| {
-            let _ = sender.send((session, scheme, changes));
+            let _ = sender.send((session.clone(), scheme, changes));
         })
         .and_then(|mut watcher| {
             watcher.on_error(main_thread.on_error.clone());
@@ -599,6 +607,15 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn each_random_watch_session_is_its_own_key() {
+        // extHostFileSystemEventService.ts: `session = Math.random()`.
+        let (a, b) = (json!(0.123_456_789), json!(0.987_654_321));
+        assert_ne!(watch_session_key(&a), watch_session_key(&b));
+        assert_ne!(watch_session_key(&a), 0);
+        assert_eq!(watch_session_key(&json!(7)), 7);
+    }
+
     /// fileUserDataProvider.test.ts 'file added change event': a disk change under a watched user data resource
     /// reaches the extensions as a `vscode-userdata` change.
     #[test]
@@ -606,7 +623,7 @@ mod tests {
         let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), PathBuf::from("/nonexistent/User"), None)));
         let mut main_thread = MainThreadFiles::new(&[], &[], settings, crate::Inbox::default().waker(), Arc::new(|_: &_| {}));
         let path = PathBuf::from("/nonexistent/User/settings.json");
-        main_thread.sender.send((Some(7), files::user_data::SCHEME, vec![Change { path: path.clone(), kind: ChangeType::Added }])).unwrap();
+        main_thread.sender.send((Some(json!(7)), files::user_data::SCHEME, vec![Change { path: path.clone(), kind: ChangeType::Added }])).unwrap();
         main_thread.sender.send((None, "file", vec![Change { path: path.clone(), kind: ChangeType::Updated }])).unwrap();
         let events = main_thread.take_events();
         assert_eq!(events[0]["created"][0]["scheme"], "vscode-userdata");

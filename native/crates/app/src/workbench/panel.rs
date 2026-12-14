@@ -144,10 +144,21 @@ impl Workbench {
 
     /// panelActions.ts and auxiliaryBarActions.ts.
     pub(super) fn register_panel_actions(&mut self) {
-        self.commands.register("workbench.action.togglePanel", |workbench, _, _, cx| {
+        // layout.ts `setPanelHidden`: the panel opens its container focused, and hiding it moves the focus to the
+        // editor unless the auxiliary bar is maximized.
+        self.commands.register("workbench.action.togglePanel", |workbench, _, window, cx| {
             match workbench.is_part_visible(Part::Panel) {
-                true => workbench.hide_panel(cx),
-                false => workbench.show_panel(cx),
+                true => {
+                    let had_container = workbench.active_container_in(Part::Panel).is_some();
+                    workbench.hide_panel(cx);
+                    if had_container && !workbench.is_auxiliary_bar_maximized() {
+                        workbench.focus_group(workbench.editors.id, window, cx);
+                    }
+                }
+                false => {
+                    workbench.show_panel(cx);
+                    workbench.focus_pane_composite(Part::Panel, window, cx);
+                }
             }
             Outcome::done()
         });

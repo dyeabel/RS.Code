@@ -556,11 +556,17 @@ impl Workbench {
             self.edit_input_box(id, window, cx, |input| input.insert(None, "\n"));
             return;
         }
-        if modifiers.control || self.input_view(id).marked.is_some() {
+        // A native input's caret keys: on macOS Option moves by word and Cmd by line; on Windows and Linux Ctrl
+        // moves and deletes by word and Ctrl+Home/End go to the value's ends. Other Ctrl keys are not the input's.
+        let mac = cfg!(target_os = "macos");
+        let word_key = matches!(keystroke.key.as_str(), "left" | "right" | "backspace" | "delete" | "home" | "end");
+        let not_the_input = if mac { modifiers.control } else { modifiers.platform || modifiers.alt || modifiers.control && !word_key };
+        if not_the_input || self.input_view(id).marked.is_some() {
             return;
         }
-        let word = modifiers.alt;
-        let line = modifiers.platform;
+        let word = if mac { modifiers.alt } else { modifiers.control };
+        let line = mac && modifiers.platform;
+        let value_ends = !mac && modifiers.control;
         let motion = |back: bool| match (back, line, word) {
             (true, true, _) => Motion::Home,
             (false, true, _) => Motion::End,
@@ -621,6 +627,8 @@ impl Workbench {
         let edit: Box<dyn FnOnce(&mut InputBox)> = match keystroke.key.as_str() {
             "left" => Box::new(move |input| input.move_caret(motion(true), extend)),
             "right" => Box::new(move |input| input.move_caret(motion(false), extend)),
+            "home" if value_ends => Box::new(move |input| input.move_caret(Motion::ValueStart, extend)),
+            "end" if value_ends => Box::new(move |input| input.move_caret(Motion::ValueEnd, extend)),
             "home" => Box::new(move |input| input.move_caret(Motion::Home, extend)),
             "end" => Box::new(move |input| input.move_caret(Motion::End, extend)),
             "up" if line => Box::new(move |input| input.move_caret(Motion::ValueStart, extend)),

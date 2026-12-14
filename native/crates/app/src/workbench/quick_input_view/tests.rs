@@ -411,3 +411,32 @@ fn space_checks_the_focused_item_once_an_arrow_key_moved_into_the_list(cx: &mut 
     assert_eq!(state(cx), (" ".to_string(), vec![false, false, false]), "the pick shown again");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A native input's word keys: Ctrl+Left and Ctrl+Backspace on Windows and Linux, Option on macOS.
+#[gpui::test]
+fn the_quick_input_moves_and_deletes_by_word_with_the_platform_key(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-input-words-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx);
+        workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), dir.join("keybindings.json"));
+        workbench
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(&crate::keybindings::primary_keys("shift-secondary-p"));
+    cx.simulate_input("foo bar");
+    let word = if cfg!(target_os = "macos") { "alt" } else { "ctrl" };
+    cx.simulate_keystrokes(&format!("{word}-left"));
+    cx.simulate_input("X");
+    let value = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.quick_inputs.current().map(|input| input.input_box.value.clone()));
+    assert_eq!(value(cx).as_deref(), Some(">foo Xbar"));
+    cx.simulate_keystrokes(&format!("{word}-backspace"));
+    assert_eq!(value(cx).as_deref(), Some(">foo bar"));
+    cx.simulate_keystrokes(&format!("shift-{word}-right"));
+    cx.simulate_input("baz");
+    assert_eq!(value(cx).as_deref(), Some(">foo baz"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

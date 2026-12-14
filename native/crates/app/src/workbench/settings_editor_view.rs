@@ -212,7 +212,11 @@ pub fn parse_typed_value(schema: &Value, kind: ValueType, text: &str) -> Result<
     let number = || js_string_to_number(text).ok_or_else(|| "Value must be a number.".to_string());
     match kind {
         ValueType::Integer | ValueType::NullableInteger => Ok(Value::from(number()?.trunc() as i64)),
-        ValueType::Number | ValueType::NullableNumber => serde_json::Number::from_f64(number()?).map(Value::Number).ok_or_else(|| "Value must be a number.".to_string()),
+        // A JS number has no integer form: `JSON.stringify(50)` writes `50`, so a whole number is written as one.
+        ValueType::Number | ValueType::NullableNumber => match number()? {
+            whole if whole.fract() == 0. && whole.abs() < 9_007_199_254_740_992. => Ok(Value::from(whole as i64)),
+            number => serde_json::Number::from_f64(number).map(Value::Number).ok_or_else(|| "Value must be a number.".to_string()),
+        },
         _ => Ok(Value::String(text.to_string())),
     }
 }
@@ -1721,8 +1725,17 @@ impl Workbench {
             .when(disabled, |input| input.cursor_default())
             .when(!disabled, |input| {
                 input.cursor_text().on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {
+                    // The row's own handler, which runs after this one, would focus the tree and drop the edit.
+                    cx.stop_propagation();
                     if workbench.settings_editor.value.as_ref().is_some_and(|(editing, _)| *editing == index) {
                         return;
+                    }
+                    // The clicked setting's row first: `focus_setting_control` edits the focused row's setting, which
+                    // a click straight into another row's input has not made focused yet.
+                    let row = workbench.settings_editor.rows.iter().position(|row| matches!(row, Row::Setting(setting, _) if *setting == index));
+                    if workbench.settings_editor.focused != row {
+                        workbench.settings_write_now(cx);
+                        workbench.settings_editor.focused = row;
                     }
                     workbench.focus_setting_control(window, cx);
                 }))

@@ -29,6 +29,21 @@ pub fn argv_file(home: &Path) -> PathBuf {
     home.join(".rscode/argv.json")
 }
 
+/// mainImpl.ts `configureCommandlineSwitchesSync`: each extension id of argv.json `enable-proposed-api` becomes an
+/// `--enable-proposed-api <id>` argument; a value that is not an array is reported and ignored.
+pub fn argv_proposed_api_args(file: &Path) -> Vec<String> {
+    let Ok(content) = std::fs::read_to_string(file) else { return Vec::new() };
+    let argv = json::parse(&content, &mut Vec::new(), ParseOptions::default()).unwrap_or(Value::Null);
+    match &argv["enable-proposed-api"] {
+        Value::Array(ids) => ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).flat_map(|id| ["--enable-proposed-api".to_string(), id.to_string()]).collect(),
+        Value::Null => Vec::new(),
+        _ => {
+            eprintln!("Unexpected value for `enable-proposed-api` in argv.json. Expected array of extension ids.");
+            Vec::new()
+        }
+    }
+}
+
 /// log.ts `parseLogLevel`.
 pub fn parse_log_level(value: &str) -> Option<u8> {
     match value {
@@ -104,5 +119,18 @@ mod tests {
         write_argv(&file, &DefaultLogLevels::default(), tabs).unwrap();
         assert_eq!(read_argv(&file), DefaultLogLevels::default());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn argv_enable_proposed_api_becomes_arguments() {
+        let dir = std::env::temp_dir().join(format!("argv-proposed-api-{}", std::process::id()));
+        let file = dir.join("argv.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "{\n\t// comment\n\t\"enable-proposed-api\": [\"pub.one\", \"\", 3, \"pub.two\"]\n}\n").unwrap();
+        assert_eq!(argv_proposed_api_args(&file), ["--enable-proposed-api", "pub.one", "--enable-proposed-api", "pub.two"]);
+        std::fs::write(&file, "{ \"enable-proposed-api\": \"pub.one\" }").unwrap();
+        assert!(argv_proposed_api_args(&file).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(argv_proposed_api_args(&file).is_empty());
     }
 }

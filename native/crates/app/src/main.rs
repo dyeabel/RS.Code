@@ -437,7 +437,7 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
             is_built: product::is_bundled(&app_root),
             is_extension_development: development.is_some(),
             quality: product::quality(),
-            enabled_proposed_api: exthost::proposed_api::enabled_proposed_api(&args),
+            enabled_proposed_api: exthost::proposed_api::enabled_proposed_api(&[args.clone(), output::log_levels::argv_proposed_api_args(&output::log_levels::argv_file(&home_dir().unwrap_or_default()))].concat()),
         },
         product::get("extensionEnabledApiProposals"),
     );

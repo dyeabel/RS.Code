@@ -150,6 +150,34 @@ pub(crate) fn compare_tests(a: &TestItem, b: &TestItem) -> Ordering {
     compare_file_names(sort_a.unwrap_or(a.label()), sort_b.unwrap_or(b.label()))
 }
 
+/// `Array.prototype.sort` with `compare_tests`, which is not a total order when tests with and without ranges share a
+/// list (#466): a stable merge sort that, as the JavaScript sort, gives some order instead of panicking as
+/// `slice::sort_by` does since Rust 1.81.
+pub(crate) fn sort_tests<T: Clone>(list: &mut [T], compare: impl Fn(&T, &T) -> Ordering) {
+    merge_sort(list, &compare);
+}
+
+fn merge_sort<T: Clone>(list: &mut [T], compare: &dyn Fn(&T, &T) -> Ordering) {
+    if list.len() < 2 {
+        return;
+    }
+    let middle = list.len() / 2;
+    merge_sort(&mut list[..middle], compare);
+    merge_sort(&mut list[middle..], compare);
+    let (left, right) = (list[..middle].to_vec(), list[middle..].to_vec());
+    let (mut l, mut r) = (0, 0);
+    for slot in list.iter_mut() {
+        let take_left = r == right.len() || (l < left.len() && compare(&right[r], &left[l]) != Ordering::Less);
+        if take_left {
+            *slot = left[l].clone();
+            l += 1;
+        } else {
+            *slot = right[r].clone();
+            r += 1;
+        }
+    }
+}
+
 /// The items every controller published, by id, with each one's children (mainThreadTestCollection.ts).
 #[derive(Default)]
 pub struct TestCollection {
@@ -203,7 +231,7 @@ impl TestCollection {
         }
         let items = &self.items;
         for children in self.children.values_mut().chain([&mut self.roots]) {
-            children.sort_by(|a, b| compare_tests(&items[a], &items[b]));
+            sort_tests(children, |a, b| compare_tests(&items[a], &items[b]));
         }
         expandable_roots
     }

@@ -68,3 +68,27 @@ fn default_profile_respects_tags() {
     assert_eq!(default_profile(&profiles, GROUP_RUN, &test).map(|profile| profile.profile_id), Some(2));
     assert_eq!(default_profile(&profiles, GROUP_DEBUG, &test), None);
 }
+
+/// #466: tests with and without ranges in one list make `compare_tests` cyclic (A < B < C < A); the sort still
+/// orders them, without the panic of `slice::sort_by`, and keeps the ordered pairs it can.
+#[test]
+fn a_cyclic_test_order_sorts_without_panicking() {
+    let test = |id: &str, label: &str, line: Option<u32>| TestItem {
+        id: id.into(),
+        expand: ExpandState::NotExpandable,
+        item: match line {
+            Some(line) => json!({ "label": label, "uri": { "scheme": "file", "path": "/w/f.cs" }, "range": { "startLineNumber": line } }),
+            None => json!({ "label": label }),
+        },
+    };
+    let mut items: Vec<TestItem> = (0..40).map(|index| test(&index.to_string(), &format!("{}", (index * 7) % 40), (index % 3 != 0).then_some(index))).collect();
+    items.reverse();
+    sort_tests(&mut items, compare_tests);
+    assert_eq!(items.len(), 40);
+    let mut list = vec![test("a", "z", Some(10)), test("b", "a", Some(20)), test("c", "m", None)];
+    sort_tests(&mut list, compare_tests);
+    assert_eq!(list.len(), 3);
+    let mut sorted = vec![test("2", "b", None), test("1", "a", None), test("3", "c", None)];
+    sort_tests(&mut sorted, compare_tests);
+    assert_eq!(sorted.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["1", "2", "3"]);
+}

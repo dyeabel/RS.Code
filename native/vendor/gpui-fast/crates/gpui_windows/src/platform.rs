@@ -1387,7 +1387,16 @@ impl WindowsPlatformInner {
                 }
                 let mut main_receiver = self.main_receiver.clone();
                 match main_receiver.try_pop() {
-                    Ok(Some(runnable)) => WindowsDispatcher::execute_runnable(runnable),
+                    Ok(Some(runnable)) => {
+                        // VSRustium: a runnable can pump messages in a nested loop (WebView2 creation and its COM
+                        // calls do, as does a modal file dialog) and wait there for work dispatched meanwhile. With
+                        // the flag left set, that work posted no wake message, the nested loop never ran it, and the
+                        // main thread stalled for good (the window stopped answering the extension host once a
+                        // webview opened). Clear the flag before each runnable, so a dispatch during it posts a wake
+                        // the nested loop handles; the cost is at most one extra message per runnable.
+                        self.dispatcher.wake_posted.store(false, Ordering::Release);
+                        WindowsDispatcher::execute_runnable(runnable)
+                    }
                     _ => break 'timeout_loop,
                 }
             }
@@ -1398,8 +1407,7 @@ impl WindowsPlatformInner {
             let mut main_receiver = self.main_receiver.clone();
             match main_receiver.try_pop() {
                 Ok(Some(runnable)) => {
-                    self.dispatcher.wake_posted.store(true, Ordering::Release);
-
+                    // The flag stays clear while the runnable runs, as above.
                     WindowsDispatcher::execute_runnable(runnable);
                 }
                 _ => break 'tasks,

@@ -335,8 +335,7 @@ pub fn ctrl_cmd(modifiers: gpui::Modifiers) -> bool {
     if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control }
 }
 
-/// The modifiers of a `KeyMod.CtrlCmd` press alone, for tests.
-#[cfg(test)]
+/// The modifiers of a `KeyMod.CtrlCmd` press alone.
 pub fn ctrl_cmd_modifiers() -> gpui::Modifiers {
     if cfg!(target_os = "macos") { gpui::Modifiers { platform: true, ..Default::default() } } else { gpui::Modifiers { control: true, ..Default::default() } }
 }

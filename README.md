@@ -36,9 +36,11 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - Keyboard shortcuts show Windows labels and the shell's name.
 - Background blur (backdrop blur) now draws on Direct3D 11.
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
+- Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions.
 
 **Extensions**
 - Icons that extensions bring in their own icon fonts now show, for example GitLens in the activity bar.
+- PNG icons of activity bar containers now show (#448).
 - Views with `when: isWorkspaceTrusted` now show in a trusted folder (#464).
 - `workspaceContains` activation with a glob now works (#525).
 - `enable-proposed-api` in `argv.json` is now read (#516).
@@ -59,7 +61,9 @@ The full list is in the [commit history](https://github.com/dyeabel/RS.Code/comm
 
 ## Download
 
-This fork publishes no builds of its own: build it from source as [below](#build). Official signed builds of the original for macOS, Linux and Windows are on its [Releases](https://github.com/rokartur/rscode/releases) page.
+**Windows (x64), portable:** download `RS.Code-<version>-win32-x64-portable.zip` from this repository's [Releases](https://github.com/dyeabel/RS.Code/releases), unpack it anywhere and run `rscode.exe`. The `data` folder beside it holds the settings, extensions and logs (VS Code's portable mode), so nothing goes into your user profile. To keep them when you update, move `data` into the new version's folder. The build is unsigned, so SmartScreen may warn on the first run.
+
+Other systems: build from source as [below](#build). Official signed builds of the original for macOS, Linux and Windows are on its [Releases](https://github.com/rokartur/rscode/releases) page.
 
 ## Build
 

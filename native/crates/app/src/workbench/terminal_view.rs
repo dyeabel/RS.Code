@@ -1371,6 +1371,27 @@ impl Workbench {
         true
     }
 
+    /// xterm's textarea `input` event: text that arrives without a key press the terminal took (the Windows emoji
+    /// panel and touch keyboard, a committed IME composition, a character from a dead key or `SendInput`'s Unicode
+    /// packets) goes to the shell as typed text, as `KeyResult::Send` of a key does.
+    pub(super) fn terminal_text_input(&mut self, id: u32, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if text.is_empty() || !self.terminal_view.focus.is_focused(window) || self.terminal_view.active_instance_id() != Some(id) {
+            return;
+        }
+        self.terminal_view.cursor_blink_off = false;
+        let Some(instance) = self.terminal_view.instance_mut(id) else { return };
+        if instance.waiting_on_exit {
+            cx.defer_in(window, move |workbench, window, cx| workbench.dispose_terminal(id, EXIT_REASON_USER, window, cx));
+            return;
+        }
+        instance.input(text);
+        self.terminal_view.initial_hint_dismissed.insert(id);
+        self.terminal_view.suggest.user_data(text);
+        self.terminal_view.command_guide = None;
+        self.sync_terminals_to_host();
+        cx.notify();
+    }
+
     /// `_skipTerminalCommands`: the defaults without the `-` entries of `terminal.integrated.commandsToSkipShell`,
     /// plus its other entries.
     fn skips_shell(&self, command: &str) -> bool {
@@ -1750,6 +1771,9 @@ impl Workbench {
 
     /// Lays out and paints one pane: the instance takes the columns and rows its pane fits (`_evaluateColsAndRows`).
     fn paint_terminal_pane(&mut self, id: u32, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_view.active_instance_id() == Some(id) {
+            window.handle_input(&self.terminal_view.focus, TerminalTextInput { workbench: cx.entity(), id, bounds }, cx);
+        }
         self.terminal_metrics(window);
         let metrics = self.terminal_view.pane_metrics(id).expect("measured above");
         let scrollbar_width = self.terminal_scrollbar_width();
@@ -2246,3 +2270,41 @@ fn shrink_workspace_folder_cwd_pairs(pairs: Vec<WorkspaceFolderCwdPair>) -> Vec<
     pairs.into_iter().enumerate().filter(|(index, _)| kept.contains(index)).map(|(_, pair)| pair).collect()
 }
 
+
+/// The terminal's text input (xterm's hidden textarea): committed text goes to the shell; no composition shows.
+struct TerminalTextInput {
+    workbench: gpui::Entity<Workbench>,
+    id: u32,
+    bounds: Bounds<Pixels>,
+}
+
+impl gpui::InputHandler for TerminalTextInput {
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut gpui::App) -> Option<gpui::UTF16Selection> {
+        Some(gpui::UTF16Selection { range: 0..0, reversed: false })
+    }
+
+    fn marked_text_range(&mut self, _: &mut Window, _: &mut gpui::App) -> Option<std::ops::Range<usize>> {
+        None
+    }
+
+    fn text_for_range(&mut self, _: std::ops::Range<usize>, _: &mut Option<std::ops::Range<usize>>, _: &mut Window, _: &mut gpui::App) -> Option<String> {
+        None
+    }
+
+    fn replace_text_in_range(&mut self, _: Option<std::ops::Range<usize>>, text: &str, window: &mut Window, cx: &mut gpui::App) {
+        let id = self.id;
+        self.workbench.update(cx, |workbench, cx| workbench.terminal_text_input(id, text, window, cx));
+    }
+
+    fn replace_and_mark_text_in_range(&mut self, _: Option<std::ops::Range<usize>>, _: &str, _: Option<std::ops::Range<usize>>, _: &mut Window, _: &mut gpui::App) {}
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut gpui::App) {}
+
+    fn bounds_for_range(&mut self, _: std::ops::Range<usize>, _: &mut Window, _: &mut gpui::App) -> Option<Bounds<Pixels>> {
+        Some(self.bounds)
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut gpui::App) -> Option<usize> {
+        None
+    }
+}

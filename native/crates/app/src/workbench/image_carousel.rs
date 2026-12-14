@@ -95,7 +95,7 @@ impl Workbench {
     fn open_carousel_editor(&mut self, images: Vec<PathBuf>, start_index: usize, window: &mut Window, cx: &mut Context<Self>) {
         static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let handle = format!("image-carousel-{}", OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let placeholder = PathBuf::from(format!("webview-panel/webview-{IMAGE_CAROUSEL_EDITOR_ID}-{handle}"));
+        let placeholder = super::webview_panels::webview_panel_path(Some(IMAGE_CAROUSEL_EDITOR_ID), &handle);
         let document = TextDocument::from_text(WEBVIEW_PANEL_SCHEME, &placeholder, "", "utf8".into(), None, &self.languages, &self.settings.lock().unwrap());
         let mut roots: Vec<Value> = Vec::new();
         for parent in images.iter().filter_map(|path| path.parent()) {

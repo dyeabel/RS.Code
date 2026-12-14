@@ -1,7 +1,7 @@
 //! workbench/contrib/mediaPreview: the built-in image, video and audio previews, which open image and media files
 //! in place of the text editor. Each draws its page in a webview panel without an extension.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Window};
@@ -119,7 +119,7 @@ impl Workbench {
             Some(panel) => panel.handle.clone(),
             None => {
                 let handle = format!("media-preview-{}", self.webview_panels.panels.len() + self.editors.editors.len() + nanos() as usize);
-                let placeholder = PathBuf::from(format!("webview-panel/webview-{view_type}-{handle}"));
+                let placeholder = super::webview_panels::webview_panel_path(Some(view_type), &handle);
                 let document = TextDocument::from_text(WEBVIEW_PANEL_SCHEME, &placeholder, "", "utf8".into(), None, &self.languages, &self.settings.lock().unwrap());
                 let media_resource = exthost::main_thread_files::resource(resource);
                 let title = media_resource.basename().to_owned();

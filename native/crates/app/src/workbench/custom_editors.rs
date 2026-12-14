@@ -947,7 +947,7 @@ impl Workbench {
     /// A custom document's own editor: a webview panel with the placeholder model `webview-panel/webview-<viewType>-<handle>`.
     pub(super) fn add_custom_document_editor(&mut self, view_type: &str, title: String, extension: &Value, retain: bool, custom: Option<CustomEditor>, preview: bool) -> String {
         let handle = self.next_custom_editor_handle();
-        let placeholder = PathBuf::from(format!("webview-panel/webview-{view_type}-{handle}"));
+        let placeholder = super::webview_panels::webview_panel_path(Some(view_type), &handle);
         let document = TextDocument::from_text(WEBVIEW_PANEL_SCHEME, &placeholder, "", "utf8".into(), None, &self.languages, &self.settings.lock().unwrap());
         self.webview_panels.panels.push(WebviewPanel::new(handle.clone(), WEBVIEW_PANEL_SCHEME.into(), placeholder.clone(), view_type, title, extension, Value::Null, retain, custom));
         self.leave_locked_group(WEBVIEW_PANEL_SCHEME, &placeholder);

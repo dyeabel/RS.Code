@@ -84,7 +84,7 @@ impl Workbench {
             panel.update_content();
             self.reveal_webview_panel(HANDLE, &json!({ "viewColumn": -1 }), window, cx);
         } else {
-            let path = std::path::PathBuf::from(format!("webview-panel/webview-{RELEASE_NOTES_VIEW_TYPE}-{HANDLE}"));
+            let path = super::webview_panels::webview_panel_path(Some(RELEASE_NOTES_VIEW_TYPE), HANDLE);
             let document = TextDocument::from_text(WEBVIEW_PANEL_SCHEME, &path, "", "utf8".into(), None, &self.languages, &self.settings.lock().unwrap());
             let mut panel = WebviewPanel::new(HANDLE.into(), WEBVIEW_PANEL_SCHEME.into(), path, RELEASE_NOTES_VIEW_TYPE, title, &Value::Null, options, false, None);
             panel.html = html;

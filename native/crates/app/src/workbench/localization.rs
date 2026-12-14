@@ -260,36 +260,8 @@ fn install_count_label(count: f64) -> String {
 }
 
 /// `hostService.restart`: the same binary, arguments and working folder start once this process has exited.
-// Not gpui's `App::restart`: it relaunches with `open`, which loses the working folder of an unbundled binary.
-#[cfg(unix)]
 fn relaunch(cx: &mut Context<Workbench>) {
-    use std::os::unix::process::CommandExt as _;
-    let script = r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; cd "$1"; shift; exec "$@""#;
-    let exe = std::env::current_exe().expect("the running binary");
-    let cwd = std::env::current_dir().expect("the working folder");
-    let spawned = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg(script)
-        .arg(std::process::id().to_string())
-        .arg(cwd)
-        .arg(exe)
-        .args(std::env::args_os().skip(1))
-        .process_group(0)
-        .spawn();
-    match spawned {
-        Ok(_) => cx.quit(),
-        Err(error) => eprintln!("[localization] restarting: {error}"),
-    }
-}
-
-// shortcut: the new process starts before this one exits; wait for it once single instance runs on Windows (port/ledger.md M24 row app/src/launch.rs:5).
-#[cfg(windows)]
-fn relaunch(cx: &mut Context<Workbench>) {
-    let exe = std::env::current_exe().expect("the running binary");
-    match std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn() {
-        Ok(_) => cx.quit(),
-        Err(error) => eprintln!("[localization] restarting: {error}"),
-    }
+    super::relauncher::relaunch(cx);
 }
 
 #[cfg(test)]

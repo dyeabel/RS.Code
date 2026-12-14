@@ -89,13 +89,64 @@ fn observed_values(setting: impl Fn(&str) -> Value) -> Vec<Value> {
     values
 }
 
-/// `INativeHostService.relaunch`: the same executable and arguments start again, then this process quits.
+/// The variable that names the process a relaunched instance waits for before it claims the single instance.
+const WAIT_FOR_PID: &str = "RSCODE_RELAUNCH_WAIT_PID";
+
+/// `INativeHostService.relaunch`: the same executable, arguments and working folder start again once this process
+/// has exited, then this process quits. Started any earlier, the new instance would find this one still listening
+/// (launch.rs), hand it its arguments and exit, and nothing would come back.
 pub fn relaunch(cx: &mut gpui::App) {
-    let mut args = std::env::args_os();
-    let executable = args.next().expect("the executable");
-    match std::process::Command::new(executable).args(args).spawn() {
-        Ok(_) => cx.quit(),
+    match spawn_after_exit() {
+        Ok(()) => cx.quit(),
         Err(error) => eprintln!("relaunching: {error}"),
+    }
+}
+
+// Not gpui's `App::restart`: it relaunches with `open`, which loses the working folder of an unbundled binary.
+#[cfg(unix)]
+fn spawn_after_exit() -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt as _;
+    let script = r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; cd "$1"; shift; exec "$@""#;
+    let exe = std::env::current_exe()?;
+    let cwd = std::env::current_dir()?;
+    std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .arg(std::process::id().to_string())
+        .arg(cwd)
+        .arg(exe)
+        .args(std::env::args_os().skip(1))
+        .process_group(0)
+        .spawn()
+        .map(drop)
+}
+
+/// The new instance starts now and waits for this one (`wait_for_relaunching_instance`).
+#[cfg(windows)]
+fn spawn_after_exit() -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .args(std::env::args_os().skip(1))
+        .env(WAIT_FOR_PID, std::process::id().to_string())
+        .spawn()
+        .map(drop)
+}
+
+/// Run first in a relaunched instance: waits, up to a minute, for the instance that relaunched it to exit.
+#[cfg(windows)]
+pub fn wait_for_relaunching_instance() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    let Some(pid) = std::env::var(WAIT_FOR_PID).ok().and_then(|pid| pid.parse::<u32>().ok()) else { return };
+    // SAFETY: main calls this first, before it starts any other thread.
+    unsafe { std::env::remove_var(WAIT_FOR_PID) };
+    // SAFETY: OpenProcess takes plain values; a null handle (the process already exited) is not waited on, and the
+    // handle it returns is closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !process.is_null() {
+            WaitForSingleObject(process, 60_000);
+            CloseHandle(process);
+        }
     }
 }
 

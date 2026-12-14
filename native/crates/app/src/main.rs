@@ -168,6 +168,9 @@ use workbench::Workbench;
 
 fn main() -> anyhow::Result<()> {
     perf::mark("code/didStartMain");
+    // A relaunch (relauncher.rs) waits for the instance it replaces before it claims the single instance.
+    #[cfg(windows)]
+    workbench::relauncher::wait_for_relaunching_instance();
     // electron_main_win.cc: `base::RouteStdioToConsole` unless the CLI started the app with ELECTRON_NO_ATTACH_CONSOLE.
     let args: Vec<String> = std::env::args().collect();
     let run_as_cli = cli::runs_as_cli(&args);

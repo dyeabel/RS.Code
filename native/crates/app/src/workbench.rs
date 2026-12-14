@@ -117,7 +117,7 @@ mod power;
 pub(crate) mod command_line;
 #[cfg(unix)]
 mod shell_command;
-mod relauncher;
+pub(crate) mod relauncher;
 pub(crate) mod title_bar_style;
 mod update;
 mod update_title_bar;

@@ -516,9 +516,12 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     }
     let theme = match flag_value("--theme") {
         Some(theme_id) => load_theme(&extensions, &theme_id)?,
-        None => settings_theme(&extensions, &settings, cx)?,
+        // workbenchThemeService.ts restores the theme from its storage data before the extensions are read, so a
+        // window opens with its theme even when workspace trust disables the extension contributing it (a folder
+        // that holds the built-in extensions, as this repository does); the installed extensions stand in for it.
+        None => settings_theme(&extensions, &settings, cx).or_else(|_| settings_theme(&installed, &settings, cx))?,
     };
-    let file_icons = settings_file_icons(&extensions, &settings)?;
+    let file_icons = settings_file_icons(&extensions, &settings).or_else(|_| settings_file_icons(&installed, &settings))?;
     let color_themes = theme::color_themes(&extensions)?;
     let settings = Arc::new(Mutex::new(settings));
     let keybindings_file = profile.current.keybindings_resource.clone();

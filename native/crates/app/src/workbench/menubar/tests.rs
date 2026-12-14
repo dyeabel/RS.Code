@@ -104,7 +104,7 @@ fn the_selection_menu_names_the_multi_cursor_modifier_it_switches_to(cx: &mut Te
         let MenuAction::Command { title, .. } = command(&menubar, "Selection", "workbench.action.toggleMultiCursorModifier") else { unreachable!() };
         title.clone()
     };
-    assert_eq!(title(cx), "Switch to Cmd+Click for Multi-Cursor");
+    assert_eq!(title(cx), if cfg!(target_os = "macos") { "Switch to Cmd+Click for Multi-Cursor" } else { "Switch to Ctrl+Click for Multi-Cursor" });
     cx.update(|window, cx| workbench.update(cx, |workbench, cx| workbench.execute_command("workbench.action.toggleMultiCursorModifier", Vec::new(), window, cx)));
     assert_eq!(workbench.read_with(cx, |workbench, _| workbench.setting("editor.multiCursorModifier")), json!("ctrlCmd"));
     assert_eq!(title(cx), "Switch to Alt+Click for Multi-Cursor");

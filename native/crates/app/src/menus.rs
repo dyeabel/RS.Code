@@ -1092,7 +1092,8 @@ fn build_workbench_menus(stable: bool) -> Vec<MenuItem> {
     let entry = Entry::Command { id: "editor.action.toggleColumnSelection".into(), precondition: None, toggled: Toggled::when(Some(Expr::has("config.editor.columnSelection"))), alt: None };
     items.push(MenuItem { menu: MenuId::MenubarSelectionMenu, entry, title: "Column &&Selection Mode".into(), group: "4_config".into(), order: 2., when: None });
     // toggleMultiCursorModifier.ts: the item names the modifier the toggle switches to.
-    for (title, current) in [("Switch to Alt+Click for Multi-Cursor", "ctrlCmd"), ("Switch to Cmd+Click for Multi-Cursor", "altKey")] {
+    let ctrl_cmd_title = if cfg!(target_os = "macos") { "Switch to Cmd+Click for Multi-Cursor" } else { "Switch to Ctrl+Click for Multi-Cursor" };
+    for (title, current) in [("Switch to Alt+Click for Multi-Cursor", "ctrlCmd"), (ctrl_cmd_title, "altKey")] {
         let entry = Entry::Command { id: "workbench.action.toggleMultiCursorModifier".into(), precondition: None, toggled: None, alt: None };
         let when = Expr::deserialize(&format!("multiCursorModifier == '{current}'"));
         items.push(MenuItem { menu: MenuId::MenubarSelectionMenu, entry, title: title.into(), group: "4_config".into(), order: 1., when });

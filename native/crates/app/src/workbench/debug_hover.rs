@@ -560,7 +560,7 @@ impl Workbench {
             .flex_col()
             .child(caption(div()).border_b_1().border_color(rule).text_color(self.value_color(&shown.value)).child(shown.value.value.clone()))
             .child(tree)
-            .child(caption(div()).border_t_1().border_color(rule).opacity(0.5).child("Hold Option key to switch to editor language hover"))
+            .child(caption(div()).border_t_1().border_color(rule).opacity(0.5).child(if cfg!(target_os = "macos") { "Hold Option key to switch to editor language hover" } else { "Hold Alt key to switch to editor language hover" }))
             .into_any_element()
     }
 

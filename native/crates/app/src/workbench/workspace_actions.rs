@@ -352,7 +352,7 @@ impl Workbench {
             picks.push(entry);
         }
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some("Select to open (hold Cmd-key to force new window or Option-key for same window)".into());
+        input.placeholder = Some(if cfg!(target_os = "macos") { "Select to open (hold Cmd-key to force new window or Option-key for same window)" } else { "Select to open (hold Ctrl-key to force new window or Alt-key for same window)" }.into());
         input.match_on_description = true;
         input.set_items(entries);
         let first_is_current = workspace_picks > 0 && recently_opened::path(&picks[0]) == current;
@@ -371,7 +371,7 @@ impl Workbench {
                 let Some(input) = self.quick_inputs.get(id) else { return };
                 let Some(&handle) = input.selected_handles().first() else { return };
                 let openable = recent_openable(&picks[handle as usize]);
-                let force_new_window = window.modifiers().platform;
+                let force_new_window = crate::keybindings::ctrl_cmd(window.modifiers());
                 self.hide_quick_input_by_id(id, window, cx);
                 self.open_window(vec![openable], None, force_new_window, window, cx);
             }

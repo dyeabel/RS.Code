@@ -313,7 +313,8 @@ impl Workbench {
                     .on_click(cx.listener(move |workbench, _: &ClickEvent, window, cx| workbench.set_workspace_trust(trust, window, cx)))
                     .child(label),
             )
-            .child(div().px(px(20.)).py(px(4.)).text_size(px(11.)).italic().child("\u{2318}Enter"));
+            // workspaceTrustEditor.ts: `resolveUserBinding(isMacintosh ? 'Cmd+Enter' : 'Ctrl+Enter')`'s label.
+            .child(div().px(px(20.)).py(px(4.)).text_size(px(11.)).italic().child(if matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh) { "\u{2318}Enter" } else { "Ctrl+Enter" }));
         div().mt_auto().pt(px(5.)).pb(px(10.)).flex().items_center().justify_center().child(button)
     }
 

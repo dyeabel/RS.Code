@@ -296,3 +296,18 @@ mod fake_portal {
         OwnedObjectPath::try_from(request).unwrap()
     }
 }
+
+/// rscode#334, rscode#387: every workbench window makes its `HotKeys` (opening a folder in the current window replaces
+/// the window), so a second one must not panic, and dropping the first frees its keys for the next.
+#[cfg(target_os = "windows")]
+#[test]
+fn a_second_window_makes_its_own_hot_keys() {
+    let k = candidate("Ctrl+Alt+Shift+F11", "ctrl+alt+shift+f11", "cmd", None, false);
+    let (sender, _presses) = futures::channel::mpsc::unbounded();
+    let mut first = super::HotKeys::new(sender);
+    let registered = first.register(&k);
+    let (sender, _presses) = futures::channel::mpsc::unbounded();
+    let mut second = super::HotKeys::new(sender);
+    drop(first);
+    assert_eq!(second.register(&k), registered, "the first window's keys are free once it is dropped");
+}

@@ -1,22 +1,27 @@
 //! Electron's globalShortcut on Windows: Chromium's GlobalAcceleratorListenerWin registers each accelerator with
 //! RegisterHotKey on a hidden window of the main thread, which GPUI's message loop serves WM_HOTKEY to.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use futures::channel::mpsc::UnboundedSender;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey};
-use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DefWindowProcW, HWND_MESSAGE, RegisterClassW, WM_HOTKEY, WNDCLASSW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_MESSAGE, RegisterClassW, WM_HOTKEY, WNDCLASSW};
 use windows_sys::w;
 
 use super::{Candidate, ShortcutRegistry};
 use crate::keybindings;
 
-static PRESSES: OnceLock<UnboundedSender<u32>> = OnceLock::new();
+thread_local! {
+    /// The receiver of each `HotKeys` window's presses, by window: every workbench window makes its own `HotKeys`
+    /// (opening a folder in the current window replaces it), all on GPUI's main thread.
+    static PRESSES: RefCell<HashMap<usize, UnboundedSender<u32>>> = RefCell::new(HashMap::new());
+}
 
 /// The hot keys registered on a message-only window; a press sends its id to the receiver `HotKeys::new` was given.
+/// Dropping it unregisters them and destroys the window, so the next workbench window can register the same keys.
 pub struct HotKeys {
     window: HWND,
     hot_keys: HashMap<String, u32>,
@@ -24,16 +29,19 @@ pub struct HotKeys {
 }
 
 impl HotKeys {
-    /// Makes the window on this thread, GPUI's main one; call it once, the window lives as long as the process.
+    /// Makes the window on this thread, GPUI's main one.
     pub fn new(presses: UnboundedSender<u32>) -> HotKeys {
-        PRESSES.set(presses).expect("HotKeys::new runs once");
         let class = w!("RSCodeGlobalShortcuts");
-        // SAFETY: the class is registered once with a static window procedure; the window has no other state.
+        // SAFETY: the class has a static window procedure (registering it again fails harmlessly with
+        // ERROR_CLASS_ALREADY_EXISTS); the window's only state is its entry in PRESSES.
         let window = unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: instance, lpszClassName: class, ..std::mem::zeroed() });
             CreateWindowExW(0, class, std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), instance, std::ptr::null())
         };
+        if !window.is_null() {
+            PRESSES.with(|presses_by_window| presses_by_window.borrow_mut().insert(window as usize, presses));
+        }
         HotKeys { window, hot_keys: HashMap::new(), next_id: 1 }
     }
 
@@ -66,11 +74,28 @@ impl ShortcutRegistry for HotKeys {
     }
 }
 
+impl Drop for HotKeys {
+    fn drop(&mut self) {
+        if self.window.is_null() {
+            return;
+        }
+        for (_, id) in self.hot_keys.drain() {
+            // SAFETY: each id was registered on `window`, which still exists.
+            unsafe { UnregisterHotKey(self.window, id as i32) };
+        }
+        PRESSES.with(|presses| presses.borrow_mut().remove(&(self.window as usize)));
+        // SAFETY: the window was made on this thread in `new` and is destroyed once, here.
+        unsafe { DestroyWindow(self.window) };
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if message == WM_HOTKEY
-        && let Some(presses) = PRESSES.get()
-    {
-        let _ = presses.unbounded_send(wparam as u32);
+    if message == WM_HOTKEY {
+        PRESSES.with(|presses| {
+            if let Some(presses) = presses.borrow().get(&(hwnd as usize)) {
+                let _ = presses.unbounded_send(wparam as u32);
+            }
+        });
         return 0;
     }
     // SAFETY: the arguments Windows passed this window procedure.

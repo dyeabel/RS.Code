@@ -123,7 +123,7 @@ impl DebugView {
 const ROW_HEIGHT: f32 = 22.;
 /// debug.contribution.css: `.debug-pane` and `.debug-hover-widget` `.expression` labels use `--monaco-monospace-font` at 11px on
 /// macOS; its first family, SF Mono, GPUI cannot load by name, so the editor's Menlo stands in as in walkthrough_part.rs.
-pub(super) const EXPRESSION_FONT: &str = "Menlo";
+pub(super) const EXPRESSION_FONT: &str = crate::workbench::MONOSPACE_FONT;
 pub(super) const EXPRESSION_FONT_SIZE: f32 = 11.;
 const INDENT: f32 = 8.;
 /// A tree row with its depth and whether it is selected, for the indent guides.

@@ -418,7 +418,7 @@ impl Workbench {
         }
         // extensionEditor.ts `VersionWidget`: a `code.version` "pre-release" only for an installed pre-release.
         if extension.pre_release() {
-            title = title.child(div().ml(px(10.)).whitespace_nowrap().font_family("Menlo").text_size(px(13.)).child("pre-release"));
+            title = title.child(div().ml(px(10.)).whitespace_nowrap().font_family(crate::workbench::MONOSPACE_FONT).text_size(px(13.)).child("pre-release"));
         }
         div()
             .flex_none()
@@ -497,7 +497,7 @@ impl Workbench {
         let rows = |title: &str, entries: Vec<(&str, String, bool)>| {
             let mut info = div().flex().flex_col();
             for (index, (name, value, code)) in entries.into_iter().enumerate() {
-                let value = if code { div().font_family("Menlo").child(value) } else { div().child(value) };
+                let value = if code { div().font_family(crate::workbench::MONOSPACE_FONT).child(value) } else { div().child(value) };
                 info = info.child(
                     div().text_size(px(11.7)).flex().gap(px(6.)).px(px(4.)).py(px(2.)).when(index % 2 == 0, |row| row.bg(gpui::rgba(0x8282820a))).child(div().w(gpui::relative(0.4)).overflow_hidden().text_ellipsis().child(name.to_owned())).child(div().flex_1().min_w_0().child(value)),
                 );

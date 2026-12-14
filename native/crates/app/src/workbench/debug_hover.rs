@@ -36,7 +36,7 @@ mod tests;
 
 const REGISTER: &str = "$registerEvaluatableExpressionProvider";
 /// --monaco-monospace-font, the font of a value without children.
-const MONOSPACE_FONT: &str = "Menlo";
+const MONOSPACE_FONT: &str = crate::workbench::MONOSPACE_FONT;
 /// debugHover.ts `DebugHoverDelegate.getHeight`.
 const ROW_HEIGHT: f32 = 18.;
 const INDENT: f32 = 8.;

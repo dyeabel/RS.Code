@@ -106,7 +106,7 @@ impl Workbench {
         let head = self.peek_head(title, actions).bg(self.color("editor.background")).child(div().absolute().inset_0().bg(self.color("testing.peekHeaderBackground")));
         let lines: Vec<_> = text.lines().map(|line| div().whitespace_nowrap().child(line.to_owned())).collect();
         self.peek_zone(PeekKind::Testing, editor, content_left, char_width, head.relative(), |_, _, _| {
-            let content = div().id("testing-peek-content").size_full().overflow_y_scroll().p(px(CONTENT_PADDING / 2.)).font_family("Menlo").text_size(px(12.)).line_height(px(CONTENT_LINE_HEIGHT)).flex().flex_col().children(lines);
+            let content = div().id("testing-peek-content").size_full().overflow_y_scroll().p(px(CONTENT_PADDING / 2.)).font_family(crate::workbench::MONOSPACE_FONT).text_size(px(12.)).line_height(px(CONTENT_LINE_HEIGHT)).flex().flex_col().children(lines);
             (content.into_any_element(), false)
         }, cx)
     }

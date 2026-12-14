@@ -383,7 +383,7 @@ impl Workbench {
     fn dialog_markdown(&self, index: usize, markdown: &str, cx: &mut Context<Self>) -> AnyElement {
         let link_color = self.color("textLink.foreground");
         if let Some(code) = markdown.strip_prefix('`').and_then(|rest| rest.strip_suffix('`')) {
-            return div().font_family("Menlo").child(code.to_owned()).into_any_element();
+            return div().font_family(crate::workbench::MONOSPACE_FONT).child(code.to_owned()).into_any_element();
         }
         let (icon, markdown) = match markdown.strip_prefix("$(").and_then(|rest| rest.split_once(')')) {
             Some((icon, rest)) => (Some(icon.to_owned()), rest),

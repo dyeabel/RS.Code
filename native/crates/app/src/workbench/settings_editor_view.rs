@@ -1443,7 +1443,7 @@ impl Workbench {
                     let size = window.text_style().font_size.to_pixels(window.rem_size()) * scale;
                     div().text_size(size).child(self.setting_markdown_text(&id, inline, true, window, cx)).into_any_element()
                 }
-                Block::Code { text, .. } => div().font_family("Menlo").child(text.clone()).into_any_element(),
+                Block::Code { text, .. } => div().font_family(crate::workbench::MONOSPACE_FONT).child(text.clone()).into_any_element(),
                 Block::List { start, items } => {
                     let mut list = div().flex().flex_col().gap(px(8.)).pl(px(40.));
                     for (number, item) in items.iter().enumerate() {
@@ -1476,7 +1476,7 @@ impl Workbench {
             let mut run = TextRun { len, color: foreground.into(), ..base.clone() };
             let Some(span) = span else { return run };
             if span.code {
-                run.font = font("Menlo");
+                run.font = font(crate::workbench::MONOSPACE_FONT);
                 run.color = code_color.into();
                 run.background_color = Some(code_background.into());
             }

@@ -687,7 +687,7 @@ impl Workbench {
                 // review.css 1.150.0: a floating widget's button is in the widget's font, 6px in.
                 .when(floating, |button| button.px(px(6.)).font_weight(gpui::FontWeight::NORMAL))
                 // review.css asks 600; the reference draws Menlo, which has no semibold, at its regular weight.
-                .when(!floating, |button| button.px(px(12.)).font_family("Menlo").font_weight(gpui::FontWeight::MEDIUM))
+                .when(!floating, |button| button.px(px(12.)).font_family(crate::workbench::MONOSPACE_FONT).font_weight(gpui::FontWeight::MEDIUM))
                 .whitespace_nowrap()
                 .bg(self.color("editorCommentsWidget.replyInputBackground"))
                 .text_color(color)

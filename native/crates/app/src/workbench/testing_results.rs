@@ -1192,7 +1192,7 @@ impl Workbench {
             let output = div().id("test-results-output").px(px(self.pane_row_inset())).child(text);
             return self.scrollable("test-results-output", None, output, cx).flex_1().children(self.results_floating_button(window, cx));
         }
-        let content = div().id("test-results-output").p(px(8.)).font_family("Menlo").text_size(px(12.)).flex().flex_col();
+        let content = div().id("test-results-output").p(px(8.)).font_family(crate::workbench::MONOSPACE_FONT).text_size(px(12.)).flex().flex_col();
         let text = self.testing_view.results_subject.as_ref().and_then(|subject| self.subject_text(subject));
         let lines = super::debug_console::strip_ansi(&text.unwrap_or_default()).lines().map(|line| div().whitespace_nowrap().child(line.to_owned())).collect::<Vec<_>>();
         self.scrollable("test-results-output", None, content.children(lines), cx).flex_1().children(self.results_floating_button(window, cx))

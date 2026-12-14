@@ -33,7 +33,7 @@ const VIEW_STATE_MEMENTO_KEY: &str = "walkThroughEditorViewState";
 const UNBOUND_COMMAND: &str = "unbound";
 const UI_FONT: &str = ".SystemUIFont";
 /// `--monaco-monospace-font` starts with SF Mono, which GPUI cannot load by name; the editor's Menlo stands in.
-const MONOSPACE_FONT: &str = "Menlo";
+const MONOSPACE_FONT: &str = crate::workbench::MONOSPACE_FONT;
 
 #[derive(Default)]
 pub struct Playground {

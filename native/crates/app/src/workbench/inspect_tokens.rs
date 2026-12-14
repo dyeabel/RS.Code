@@ -21,7 +21,7 @@ use crate::semantic_tokens::{RuleScope, SemanticTheme, SemanticTokensLegend, Tok
 use crate::theme::{Theme, contrast_ratio, parse_hex};
 
 const UI_FONT: &str = ".SystemUIFont";
-const MONOSPACE_FONT: &str = "Menlo";
+const MONOSPACE_FONT: &str = crate::workbench::MONOSPACE_FONT;
 /// style.css `.monaco-workbench`: 13px text with a 1.4em line height, which the widget inherits.
 const FONT_SIZE: f32 = 13.;
 const LINE_HEIGHT: f32 = 18.2;

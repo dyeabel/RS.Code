@@ -591,7 +591,7 @@ impl Workbench {
                     .flex()
                     .items_center()
                     .child(div().size(px(10.4)).mx(px(2.6)).border(px(1.3)).border_color(border).bg(*color))
-                    .child(div().font_family("Menlo").text_size(px(11.7)).bg(CODE_BACKGROUND).rounded(px(4.)).px(px(4.)).py(px(1.)).child(format_hex(*color)))
+                    .child(div().font_family(crate::workbench::MONOSPACE_FONT).text_size(px(11.7)).bg(CODE_BACKGROUND).rounded(px(4.)).px(px(4.)).py(px(1.)).child(format_hex(*color)))
                     .into_any_element()
             }
         }
@@ -655,7 +655,7 @@ fn cell_widths(cell: &Cell, ui_font: &gpui::Font, window: &Window) -> ColumnWidt
         // The 10.4px swatch with its 2.6px margins, then the hex code with 4px of padding at each side.
         Cell::Color(color) => {
             let hex = format_hex(*color);
-            let width = 15.6 + 8. + run_widths(&hex, &[text_run(hex.len(), gpui::font("Menlo"))], 11.7, window).max;
+            let width = 15.6 + 8. + run_widths(&hex, &[text_run(hex.len(), gpui::font(crate::workbench::MONOSPACE_FONT))], 11.7, window).max;
             ColumnWidths { min: width, max: width }
         }
     }
@@ -669,7 +669,7 @@ fn blocks_widths(blocks: &[crate::markdown::Block], ui_font: &gpui::Font, window
         let block_widths = match block {
             Block::Paragraph(inline) | Block::Heading(_, inline) => inline_widths(inline, ui_font, window),
             Block::Code { text, .. } => {
-                let width = text.lines().map(|line| run_widths(line, &[text_run(line.len(), gpui::font("Menlo"))], 12., window).max).fold(0., f32::max);
+                let width = text.lines().map(|line| run_widths(line, &[text_run(line.len(), gpui::font(crate::workbench::MONOSPACE_FONT))], 12., window).max).fold(0., f32::max);
                 ColumnWidths { min: width, max: width }
             }
             Block::List { items, .. } => items.iter().map(|item| blocks_widths(item, ui_font, window)).fold(ColumnWidths::default(), ColumnWidths::widest),
@@ -690,7 +690,7 @@ fn inline_widths(inline: &crate::markdown::Inline, ui_font: &gpui::Font, window:
         if span.range.start > offset {
             runs.push(text_run(span.range.start - offset, ui_font.clone()));
         }
-        let mut font = if span.code { gpui::font("Menlo") } else { ui_font.clone() };
+        let mut font = if span.code { gpui::font(crate::workbench::MONOSPACE_FONT) } else { ui_font.clone() };
         if span.bold {
             font.weight = FontWeight::BOLD;
         }

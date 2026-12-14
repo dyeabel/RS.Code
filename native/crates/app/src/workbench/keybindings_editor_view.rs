@@ -1450,7 +1450,7 @@ impl Workbench {
         }
         if id_matched || row.command_label.is_empty() {
             let id = highlighted(&row.command, entry.matches.command_id.as_deref().unwrap_or_default(), highlight);
-            cell = cell.child(id.font_family("Menlo").text_size(px(13. * 0.9)).text_color(foreground));
+            cell = cell.child(id.font_family(crate::workbench::MONOSPACE_FONT).text_size(px(13. * 0.9)).text_color(foreground));
         }
         cell
     }
@@ -1473,7 +1473,7 @@ impl Workbench {
             return div().pl(px(4.)).child("-");
         }
         let when = highlighted(when, entry.matches.when.as_deref().unwrap_or_default(), highlight);
-        div().w_full().font_family("Menlo").text_size(px(13. * 0.9)).text_color(code_foreground).child(when)
+        div().w_full().font_family(crate::workbench::MONOSPACE_FONT).text_size(px(13. * 0.9)).text_color(code_foreground).child(when)
     }
 
     /// The `WhenInputWidget` in the When column.
@@ -1489,7 +1489,7 @@ impl Workbench {
             .bg(self.color("input.background"))
             .border_1()
             .border_color(if focused { self.color("focusBorder") } else { self.theme.color("input.border").unwrap_or(transparent()) })
-            .font_family("Menlo")
+            .font_family(crate::workbench::MONOSPACE_FONT)
             .text_size(px(13. * 0.9))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.input_text(InputId::KeybindingsWhen, InputLook { password: false, placeholder: None, focused }, cx))

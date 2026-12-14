@@ -1281,7 +1281,7 @@ impl Workbench {
                             div()
                                 .when(format.bold, |word| word.font_weight(FontWeight::BOLD))
                                 .when(format.italic, |word| word.italic())
-                                .when(format.code, |word| word.font_family("Menlo"))
+                                .when(format.code, |word| word.font_family(crate::workbench::MONOSPACE_FONT))
                                 .debug_selector(|| format!("welcome-word {word:?} {format:?}"))
                                 .child(word.to_owned())
                         }));

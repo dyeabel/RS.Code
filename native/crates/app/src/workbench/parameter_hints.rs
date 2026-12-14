@@ -26,7 +26,7 @@ const TRIGGER_CHARACTER: u64 = 2;
 const CONTENT_CHANGE: u64 = 3;
 const UI_FONT: &str = ".SystemUIFont";
 /// `--monaco-monospace-font`, the font of the overload counter.
-const MONOSPACE_FONT: &str = "Menlo";
+const MONOSPACE_FONT: &str = crate::workbench::MONOSPACE_FONT;
 /// cornerRadius-large.
 const RADIUS: f32 = 8.;
 

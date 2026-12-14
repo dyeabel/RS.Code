@@ -10,7 +10,7 @@ use super::text_selection::{TextSurface, text_rows};
 use crate::markdown::{Block, Inline};
 
 const UI_FONT: &str = ".SystemUIFont";
-const EDITOR_FONT: &str = "Menlo";
+const EDITOR_FONT: &str = crate::workbench::MONOSPACE_FONT;
 const EDITOR_FONT_SIZE: f32 = 12.;
 
 /// The fonts and colors one rendering of markdown uses: the hover's contents, or another widget's.

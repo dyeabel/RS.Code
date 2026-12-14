@@ -68,6 +68,17 @@ mod editor_commands;
 mod editor_menus;
 mod add_tab;
 pub(crate) mod editor_options;
+
+/// `--monaco-monospace-font` ("SF Mono", Monaco, Menlo, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono",
+/// "Courier New", monospace) as each platform resolves it: the code in hovers, dialogs, the debug views, the
+/// keybindings and settings editors and the extension pages. Menlo exists only on macOS.
+pub(crate) const MONOSPACE_FONT: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
 mod side_by_side_editor;
 mod editor_type_picker;
 mod breadcrumbs;

@@ -100,7 +100,7 @@ impl Workbench {
             .flex_col()
             .child(div().flex().items_center().child(div().font_weight(FontWeight::BOLD).child(label)).child(div().ml_auto().flex().child(copy).child(close)));
         for text in [info["description"].as_str(), info["details"]["stackTrace"].as_str()].into_iter().flatten() {
-            body = body.child(div().font_family("Menlo").whitespace_normal().child(text.to_owned()));
+            body = body.child(div().font_family(crate::workbench::MONOSPACE_FONT).whitespace_normal().child(text.to_owned()));
         }
         Some(body.into_any_element())
     }

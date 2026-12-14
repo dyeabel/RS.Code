@@ -237,7 +237,7 @@ impl Workbench {
         let monospace = matches!(widget, Widget::Exclude | Widget::Include);
         let text = |content: String| {
             let cell = div().line_height(px(ROW_HEIGHT)).min_h(px(ROW_HEIGHT)).flex_none().truncate().child(content);
-            if monospace { cell.font_family("Menlo") } else { cell }
+            if monospace { cell.font_family(crate::workbench::MONOSPACE_FONT) } else { cell }
         };
         let cells: Vec<AnyElement> = match widget {
             Widget::Object => vec![

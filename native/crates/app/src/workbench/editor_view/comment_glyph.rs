@@ -23,7 +23,7 @@ impl Workbench {
 
     fn comment_threads_of<'a>(&'a self, uri: &'a serde_json::Value) -> impl Iterator<Item = &'a crate::workbench::comments::Thread> {
         let threads = self.comments.controllers.iter().flat_map(|controller| &controller.threads);
-        threads.filter(move |thread| thread.resource["path"] == uri["path"] && thread.resource["scheme"] == uri["scheme"])
+        threads.filter(move |thread| crate::uri::json_uri_eq(&thread.resource, &uri))
     }
 
     /// The glyph decoration's `overviewRuler` marks on each thread's last line (center lane): resolved, unresolved and
@@ -62,7 +62,7 @@ impl Workbench {
         let uri = editor.document().uri();
         let thread = self.comments.controllers.iter().flat_map(|controller| controller.threads.iter().map(move |thread| (controller.handle, thread))).find(|(_, thread)| {
             let end = thread.range.as_ref().and_then(|range| range["endLineNumber"].as_u64());
-            end == Some(index as u64 + 1) && thread.resource["path"] == uri["path"] && thread.resource["scheme"] == uri["scheme"]
+            end == Some(index as u64 + 1) && crate::uri::json_uri_eq(&thread.resource, &uri)
         });
         let Some((controller, thread)) = thread else { return self.commenting_range_glyph(editor, index, metrics, cx) };
         let thread_handle = thread.handle;

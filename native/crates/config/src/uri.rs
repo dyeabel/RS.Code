@@ -208,6 +208,16 @@ pub fn fs_path(scheme: &str, authority: &str, path: &str) -> String {
     fs_path_on(scheme, authority, path, cfg!(windows))
 }
 
+/// `a.toString() === b.toString()` of two `UriComponents` as JSON, as the comments service and others key resources:
+/// `toString` lowercases a Windows drive letter, so `/C:/w` and `/c:/w` are the same resource. JSON that is no URI
+/// compares as JSON.
+pub fn json_uri_eq(a: &Value, b: &Value) -> bool {
+    match (Uri::from_json(a), Uri::from_json(b)) {
+        (Ok(a), Ok(b)) => a.to_string(false) == b.to_string(false),
+        _ => a == b,
+    }
+}
+
 /// `fsPath` of `UriComponents` as JSON.
 pub fn json_fs_path(uri: &Value) -> String {
     let part = |key: &str| uri[key].as_str().unwrap_or_default();

@@ -970,10 +970,9 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis() as i64)
 }
 
-/// `extUri.isEqual`, or for `file` and `git` resources the same `fsPath`.
+/// `extUri.isEqual`, or for `file` and `git` resources the same `fsPath` (a Windows drive letter in either case).
 fn same_resource(a: &Value, b: &Value) -> bool {
-    let part = |uri: &Value, key: &str| uri[key].as_str().unwrap_or_default().to_string();
-    let same = |key: &str| part(a, key) == part(b, key);
     let file_like = |uri: &Value| matches!(uri["scheme"].as_str(), Some("file" | "git"));
-    (same("scheme") && same("authority") && same("path") && same("query")) || (same("path") && file_like(a) && file_like(b))
+    let fs_path = |uri: &Value| std::path::PathBuf::from(crate::uri::json_fs_path(uri));
+    crate::uri::json_uri_eq(a, b) || (file_like(a) && file_like(b) && fs_path(a) == fs_path(b))
 }

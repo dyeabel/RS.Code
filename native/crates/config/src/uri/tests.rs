@@ -182,3 +182,11 @@ fn upstream_json_puts_the_cached_fs_path_and_external_before_the_parts() {
     assert_eq!(uri.to_upstream_json_cached(Some("/a"), Some("file:///a")).to_string(), r#"{"$mid":1,"fsPath":"/a","external":"file:///a","path":"/a","scheme":"file"}"#);
     assert_eq!(uri.to_upstream_json_cached(None, Some("file:///a")).to_string(), r#"{"$mid":1,"external":"file:///a","path":"/a","scheme":"file"}"#);
 }
+
+#[test]
+fn json_uris_compare_as_their_to_string_with_the_drive_letter_lowercased() {
+    let file = |path: &str| serde_json::json!({ "scheme": "file", "authority": "", "path": path });
+    assert!(super::json_uri_eq(&file("/C:/w/a.ts"), &file("/c:/w/a.ts")));
+    assert!(!super::json_uri_eq(&file("/C:/w/a.ts"), &file("/C:/w/A.ts")), "only the drive letter");
+    assert!(!super::json_uri_eq(&file("/w/a.ts"), &serde_json::json!({ "scheme": "untitled", "path": "/w/a.ts" })));
+}

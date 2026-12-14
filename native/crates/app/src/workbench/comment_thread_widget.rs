@@ -1021,5 +1021,5 @@ fn widget_height(thread: &Thread, forms: &[(Option<u64>, f32)], drawn_body: impl
 }
 
 fn same_resource(uri: &Value, resource: &Value) -> bool {
-    uri["path"] == resource["path"] && uri["scheme"] == resource["scheme"]
+    crate::uri::json_uri_eq(uri, resource)
 }

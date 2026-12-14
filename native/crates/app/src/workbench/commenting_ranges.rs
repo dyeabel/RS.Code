@@ -81,7 +81,7 @@ impl Workbench {
         context.insert("activeCursorHasCommentingRange".into(), json!(ranges.flat_map(|ranges| &ranges.ranges).any(|(start, end)| (start.line..=end.line).contains(&line))));
         let uri = editor.document().uri();
         let threads = self.comments.controllers.iter().flat_map(|controller| &controller.threads);
-        let has_comment = threads.filter(|thread| thread.resource["path"] == uri["path"] && thread.resource["scheme"] == uri["scheme"]).any(|thread| {
+        let has_comment = threads.filter(|thread| crate::uri::json_uri_eq(&thread.resource, &uri)).any(|thread| {
             thread.range.as_ref().is_some_and(|range| (line_of(range, "startLineNumber")..=line_of(range, "endLineNumber")).contains(&line))
         });
         context.insert("activeCursorHasComment".into(), json!(has_comment));
@@ -90,7 +90,7 @@ impl Workbench {
 
     fn commenting_ranges_of<'a>(&'a self, editor: &OpenEditor) -> impl Iterator<Item = &'a ControllerRanges> + Clone {
         let uri = editor.document().uri();
-        self.comments.commenting.ranges.iter().filter(move |ranges| ranges.resource["path"] == uri["path"] && ranges.resource["scheme"] == uri["scheme"])
+        self.comments.commenting.ranges.iter().filter(move |ranges| crate::uri::json_uri_eq(&ranges.resource, &uri))
     }
 
     /// The commenting ranges of `editor`'s model by start, each controller's together.
@@ -206,7 +206,7 @@ impl Workbench {
                 .controllers
                 .iter()
                 .flat_map(|controller| controller.threads.iter().map(move |thread| (controller.handle, thread)))
-                .filter(|(_, thread)| thread.resource["path"] == uri["path"] && thread.range.as_ref().is_some_and(|range| line_of(range, "endLineNumber") == end))
+                .filter(|(_, thread)| crate::uri::json_uri_eq(&thread.resource, &uri) && thread.range.as_ref().is_some_and(|range| line_of(range, "endLineNumber") == end))
                 .map(|(controller, thread)| (controller, thread.handle))
                 .collect();
             if !threads.is_empty() {

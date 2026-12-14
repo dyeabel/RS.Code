@@ -61,7 +61,12 @@ The full list is in the [commit history](https://github.com/dyeabel/RS.Code/comm
 
 ## Download
 
-**Windows (x64), portable:** download `RS.Code-<version>-win32-x64-portable.zip` from this repository's [Releases](https://github.com/dyeabel/RS.Code/releases), unpack it anywhere and run `rscode.exe`. The `data` folder beside it holds the settings, extensions and logs (VS Code's portable mode), so nothing goes into your user profile. To keep them when you update, move `data` into the new version's folder. The build is unsigned, so SmartScreen may warn on the first run.
+Windows x64 builds are on this repository's [Releases](https://github.com/dyeabel/RS.Code/releases) page. GitHub Actions ([fork-release.yml](.github/workflows/fork-release.yml)) builds and publishes them on every push to `main`.
+
+- **Installer** (`RS.Code-<version>-win32-x64-setup.exe`): installs for the current user into `%LOCALAPPDATA%\Programs\RS.Code`, beside an installed original RSCode. It adds `rscode` to PATH and to the Start menu and updates itself from these releases.
+- **Portable** (`RS.Code-<version>-win32-x64-portable.zip`): unpack it anywhere and run `rscode.exe`. The `data` folder beside it holds the settings, extensions and logs (VS Code's portable mode), so nothing goes into your user profile. To keep them when you update, move `data` into the new version's folder.
+
+The builds are unsigned, so SmartScreen may warn on the first run.
 
 Other systems: build from source as [below](#build). Official signed builds of the original for macOS, Linux and Windows are on its [Releases](https://github.com/rokartur/rscode/releases) page.
 

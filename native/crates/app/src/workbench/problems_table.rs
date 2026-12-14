@@ -178,6 +178,13 @@ impl Workbench {
             .child(cell(columns[2]).child(highlighted(&marker.message, &item.message, highlight)))
             .child(cell(columns[3]).child(highlighted(&item.file, &item.file_matches, highlight).flex_none()).child(div().ml(px(6.)).opacity(0.7).min_w_0().truncate().child(format!("[Ln {}, Col {}]", marker.start_line, marker.start_column))))
             .child(cell(columns[4]).child(highlighted(marker.source.as_deref().unwrap_or_default(), &item.source, highlight)))
+            .on_mouse_down(MouseButton::Right, cx.listener({
+                let marker = marker.clone();
+                move |workbench, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    workbench.show_problems_table_context_menu(&marker, event.position, window, cx);
+                }
+            }))
             .on_click(cx.listener(move |workbench, _, window, cx| workbench.open_marker_related(&target, window, cx)))
             .into_any_element()
     }

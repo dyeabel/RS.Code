@@ -38,12 +38,14 @@ pub struct Viewport {
     pub stop_rendering_line_after: Option<usize>,
     /// `layoutInfo.verticalScrollbarWidth` and `horizontalScrollbarHeight`: the editor's `editor.scrollbar` sizes.
     pub vertical_scrollbar_width: f32,
+    /// `editor.scrollBeyondLastLine` (rscode#420): the content goes on a viewport less a line past the last line.
+    pub scroll_beyond_last_line: bool,
     pub horizontal_scrollbar_height: f32,
 }
 
 impl Default for Viewport {
     fn default() -> Self {
-        Viewport { width: 0., height: 0., char_width: 0., line_height: LINE_HEIGHT, sticky_scroll_lines: 0, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: VERTICAL_SCROLLBAR_WIDTH, horizontal_scrollbar_height: HORIZONTAL_SCROLLBAR_HEIGHT }
+        Viewport { width: 0., height: 0., char_width: 0., line_height: LINE_HEIGHT, sticky_scroll_lines: 0, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: VERTICAL_SCROLLBAR_WIDTH, horizontal_scrollbar_height: HORIZONTAL_SCROLLBAR_HEIGHT, scroll_beyond_last_line: true }
     }
 }
 
@@ -75,7 +77,7 @@ impl OpenEditor {
     pub fn scroll_height(&self, viewport: Viewport) -> f32 {
         let lines = self.line_top(self.view_line_count(), viewport);
         // walkThroughPart.ts `getEditorOptions`, simpleCommentEditor.ts, referencesWidget.ts and testResultsOutput.ts set scrollBeyondLastLine false.
-        if self.peek_preview.is_some() || matches!(self.document().scheme.as_str(), crate::workbench::walkthrough_part::SNIPPET_SCHEME | crate::workbench::comments::INPUT_SCHEME | crate::testing::TEST_DATA_SCHEME) {
+        if !viewport.scroll_beyond_last_line || self.peek_preview.is_some() || matches!(self.document().scheme.as_str(), crate::workbench::walkthrough_part::SNIPPET_SCHEME | crate::workbench::comments::INPUT_SCHEME | crate::testing::TEST_DATA_SCHEME) {
             return viewport.height.max(lines);
         }
         viewport.height.max(lines + (viewport.height - viewport.line_height).max(0.))
@@ -385,12 +387,14 @@ mod tests {
         assert_eq!(editor.view_lines_of(1, 2), (0, 0), "hidden lines sit on the line before them");
     }
 
-    const VIEWPORT: Viewport = Viewport { width: 400., height: 360., char_width: 7.2, line_height: LINE_HEIGHT, sticky_scroll_lines: 5, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: 14., horizontal_scrollbar_height: 12. };
+    const VIEWPORT: Viewport = Viewport { width: 400., height: 360., char_width: 7.2, line_height: LINE_HEIGHT, sticky_scroll_lines: 5, top_whitespace: 0., stop_rendering_line_after: None, vertical_scrollbar_width: 14., horizontal_scrollbar_height: 12., scroll_beyond_last_line: true };
 
     #[test]
     fn scrolls_past_the_last_line_by_one_viewport_less_one_line() {
         let mut editor = editor_with(&"x\n".repeat(99));
         assert_eq!(editor.scroll_height(VIEWPORT), 100. * 18. + 342.);
+        // rscode#420: `editor.scrollBeyondLastLine: false` stops at the last line.
+        assert_eq!(editor.scroll_height(Viewport { scroll_beyond_last_line: false, ..VIEWPORT }), 100. * 18.);
         editor.set_scroll(1e9, 0., VIEWPORT);
         assert_eq!(editor.scroll.top, 100. * 18. + 342. - 360.);
         assert_eq!(editor.visible_lines(VIEWPORT), 99..100);

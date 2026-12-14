@@ -6,7 +6,7 @@ use storage::Storage;
 use super::*;
 
 fn input<'a>(id: &str, manifest: &'a Value) -> EnablementInput<'a> {
-    EnablementInput { identifier: Identifier { id: id.into(), uuid: None }, manifest, disabled_in_env: false, enabled_in_env: false, is_valid: true, virtual_workspace_support: VirtualWorkspaceSupport::Supported }
+    EnablementInput { identifier: Identifier { id: id.into(), uuid: None }, manifest, disabled_in_env: false, enabled_in_env: false, is_valid: true, virtual_workspace_support: VirtualWorkspaceSupport::Supported, disabled_by_trust: false }
 }
 
 struct Fixture {

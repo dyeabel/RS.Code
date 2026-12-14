@@ -256,7 +256,12 @@ impl Workbench {
             }
         };
         if in_active_diff {
-            return self.run_indenting(move |editor, _| editor.execute_edits(edits.clone(), None, EditReason::Unknown("revert")).into_iter().collect(), cx);
+            // diffEditorWidget.ts `revert`: the modified editor edits, also when the original side has the focus (#531).
+            let original_focused = self.editors.active_diff().is_some_and(|diff| diff.original_focused);
+            self.editors.focus_diff_side(false);
+            let outcome = self.run_indenting(move |editor, _| editor.execute_edits(edits.clone(), None, EditReason::Unknown("revert")).into_iter().collect(), cx);
+            self.editors.focus_diff_side(original_focused);
+            return outcome;
         }
         let Some(model) = self.editors.model_mut(scheme, path) else { return crate::commands::Outcome::done() };
         model.push_undo_stop();
@@ -502,6 +507,21 @@ mod tests {
         cx.simulate_click(revert.center(), gpui::Modifiers::default());
         let text = workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().document().lines.join("\n"));
         assert_eq!(text, "one\nalpha beta gamma DELTA\nfour\nFIVE\n");
+
+        // #531: with the original side focused, a hunk's revert still edits the modified side.
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.editors.focus_diff_side(true);
+            let mapping = json!({ "original": { "startLineNumber": 4, "endLineNumberExclusive": 5 }, "modified": { "startLineNumber": 4, "endLineNumberExclusive": 5 } });
+            drop(workbench.execute_command(REVERT, vec![json!({ "mapping": mapping, "originalUri": uri(&a), "modifiedUri": uri(&b) })], window, cx));
+        });
+        let (original, modified) = workbench.read_with(cx, |workbench, _| {
+            let input = workbench.editors.active_diff().unwrap();
+            let text = |side: &crate::diff_editor::Side| workbench.editors.model(&side.scheme, &side.path).unwrap().document().lines.join("\n");
+            (text(&input.original), text(&input.modified))
+        });
+        assert_eq!(original, "one\nalpha beta gamma delta\nfour\nfive\n");
+        assert_eq!(modified, "one\nalpha beta gamma DELTA\nfour\nfive\n");
+        assert!(workbench.read_with(cx, |workbench, _| workbench.editors.active_diff().unwrap().original_focused), "the focus stays where it was");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

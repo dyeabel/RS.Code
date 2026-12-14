@@ -66,7 +66,7 @@ impl MainThreadWorkspace {
 
     /// The methods this module answers; other MainThreadWorkspace calls keep their default reply.
     pub fn serves(method: &str) -> bool {
-        matches!(method, "$startFileSearch" | "$startTextSearch")
+        matches!(method, "$startFileSearch" | "$startTextSearch" | "$checkExists")
             || is_trust_request(method)
     }
 
@@ -84,6 +84,18 @@ impl MainThreadWorkspace {
         self.searches.insert(req, cancellation.clone());
         let sender = self.sender.clone();
         let rg = self.rg.clone();
+        if method == "$checkExists" {
+            // workspaceContains.ts `checkGlobFileExists`: the host's `workspaceContains:` globs, which it times out
+            // and cancels itself; a cancelled search answers false.
+            let folders: Vec<PathBuf> = json(0).as_array().into_iter().flatten().filter(|folder| folder["scheme"] == "file").map(|folder| PathBuf::from(config::uri::json_fs_path(folder))).collect();
+            let query = search::query::file_query(&folders, &json!({ "includePattern": json(1), "exists": true }), &|folder, key| self.setting(folder, key));
+            std::thread::spawn(move || {
+                let limit_hit = search::file_search::search(&query, &rg, &cancellation, &mut |_, _| {});
+                let exists = !cancellation.is_cancelled() && limit_hit == Ok(true);
+                let _ = sender.send((req, Outgoing::Reply(Message::ReplyOk { req, value: Reply::Json(json!(exists)) })));
+            });
+            return;
+        }
         if method == "$startFileSearch" {
             let query = search::query::file_query(&self.search_folders(&json(0)), &json(1), &|folder, key| self.setting(folder, key));
             std::thread::spawn(move || {
@@ -253,6 +265,19 @@ mod tests {
         let (workspace, log, local) = workspace_with_logging_rg("mtw-glob-exists");
         assert!(workspace.glob_file_exists(&["**/marker.json".to_string()]));
         assert_eq!(searched_folders(&log), [std::fs::canonicalize(&local).unwrap()], "the vscode-vfs folder's path is not searched on this disk");
+        std::fs::remove_dir_all(log.parent().unwrap()).unwrap();
+    }
+
+    /// `$checkExists` from the host's `workspaceContains:` activation searches the folders it names.
+    #[cfg(unix)]
+    #[test]
+    fn check_exists_answers_whether_the_folders_have_a_match() {
+        let (mut workspace, log, local) = workspace_with_logging_rg("mtw-check-exists");
+        let folders = json!([Uri::file(&local.to_string_lossy()).to_json()]);
+        workspace.start(1, "$checkExists", &[Arg::Json(folders), Arg::Json(json!(["**/marker.json"]))]);
+        assert_eq!(reply_of(&mut workspace, 1), json!(true));
+        workspace.start(2, "$checkExists", &[Arg::Json(json!([])), Arg::Json(json!(["**/marker.json"]))]);
+        assert_eq!(reply_of(&mut workspace, 2), json!(false));
         std::fs::remove_dir_all(log.parent().unwrap()).unwrap();
     }
 }

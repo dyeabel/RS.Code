@@ -53,7 +53,11 @@ fn embed_windows_resources(vscode: &Path) {
     let version = format!("{}.{}", package["version"].as_str().unwrap(), product["release"]);
     let name = product["nameLong"].as_str().unwrap();
     let executable = product["applicationName"].as_str().unwrap();
-    let icon = port.join("AppIcon.ico").display().to_string().replace('\\', "/");
+    // `VSRUSTIUM_ICON` names another .ico for a local build (this fork's builds take the installed VS Code's).
+    println!("cargo::rerun-if-env-changed=VSRUSTIUM_ICON");
+    let icon = std::env::var_os("VSRUSTIUM_ICON").map_or_else(|| port.join("AppIcon.ico"), std::path::PathBuf::from);
+    println!("cargo::rerun-if-changed={}", icon.display());
+    let icon = icon.display().to_string().replace('\\', "/");
     let numbers = version.replace('.', ",");
     let rc = format!(
         "1 ICON \"{icon}\"\n1 VERSIONINFO\nFILEVERSION {numbers}\nPRODUCTVERSION {numbers}\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"{name}\"\n      VALUE \"FileDescription\", \"{name}\"\n      VALUE \"FileVersion\", \"{version}\"\n      VALUE \"InternalName\", \"{executable}\"\n      VALUE \"OriginalFilename\", \"{executable}.exe\"\n      VALUE \"ProductName\", \"{name}\"\n      VALUE \"ProductVersion\", \"{version}\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x409, 1200\n  END\nEND\n"

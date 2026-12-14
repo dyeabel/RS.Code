@@ -24,9 +24,10 @@ jq -r '(.builtInExtensions // []) + (.portBuiltInExtensions // []) | .[] | "\(.n
     vsix=$(mktemp)
     curl -sfL -o "$vsix" "$url"
     unpacked=$(mktemp -d)
-    # Git Bash on the Windows runners has no unzip; 7-Zip is on their PATH.
+    # Git Bash on the Windows runners has no unzip; 7-Zip is on their PATH. The whole archive, not 'extension/*': Git
+    # for Windows' unzip stops a wildcard at '/' and leaves out every folder.
     if command -v unzip > /dev/null; then
-      unzip -q "$vsix" 'extension/*' -d "$unpacked"
+      unzip -q "$vsix" -d "$unpacked"
     else
       7z x -y -bso0 -o"$unpacked" "$vsix"
     fi

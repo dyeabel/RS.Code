@@ -239,7 +239,21 @@ pub fn serve_host_requests(mut requests: UnboundedReceiver<ForwardedRequest>, re
             // A cancellation answers nothing itself; the request it cancels gets its answer. An observed call
             // was answered by the session.
             let cancel = request.method == "$cancel" || req == exthost::session::OBSERVED_REQ;
-            let Ok(outcome) = workbench.update_in(cx, |workbench, window, cx| workbench.handle_host_request(request, window, cx)) else { break };
+            // The window can be out of reach for a moment (on Windows while WebView2 pumps messages inside a frame):
+            // the request waits for it instead of ending the loop, which left every later request unanswered. Only a
+            // closed window ends it.
+            let mut slot = Some(request);
+            let outcome = loop {
+                match workbench.update_in(cx, |workbench, window, cx| workbench.handle_host_request(slot.take().expect("taken once"), window, cx)) {
+                    Ok(outcome) => break Some(outcome),
+                    Err(_) if slot.is_some() && workbench.upgrade().is_some() => {
+                        eprintln!("[exthost] window busy, retrying {}", slot.as_ref().map_or("", |request| request.method.as_str()));
+                        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                    }
+                    Err(_) => break None,
+                }
+            };
+            let Some(outcome) = outcome else { break };
             let result = match outcome {
                 _ if cancel => continue,
                 Outcome::Ready(result) => result,

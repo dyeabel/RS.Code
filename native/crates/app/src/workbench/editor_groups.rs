@@ -227,6 +227,23 @@ impl Workbench {
             workbench.split_editor(direction, window, cx);
             Outcome::done()
         });
+        // editorActions.ts `AbstractCreateEditorGroupAction`: an empty group beside the active one becomes active, and
+        // gets the focus only when the editor area has it (microsoft/vscode#189256); Claude Code opens its panel there.
+        let new_groups = [("Left", Direction::Left), ("Right", Direction::Right), ("Above", Direction::Up), ("Below", Direction::Down)];
+        for (name, direction) in new_groups {
+            self.commands.register(format!("workbench.action.newGroup{name}"), move |workbench, _, window, cx| {
+                workbench.leave_panel_group();
+                let focus_new_group = workbench.editor_focus.contains_focused(window, cx);
+                let group = workbench.add_group_beside(direction);
+                if focus_new_group {
+                    workbench.focus_group(group, window, cx);
+                } else {
+                    workbench.activate_group(group);
+                    workbench.editors_changed(cx);
+                }
+                Outcome::done()
+            });
+        }
         let ordinals = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"];
         for (index, ordinal) in ordinals.into_iter().enumerate() {
             self.commands.register(format!("workbench.action.focus{ordinal}EditorGroup"), move |workbench, _, window, cx| {

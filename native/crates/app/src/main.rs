@@ -176,7 +176,9 @@ fn main() -> anyhow::Result<()> {
     if args.get(1).is_some_and(|arg| arg == update::install::APPLY_UPDATE) {
         return update::install::apply_update(&args[2..]);
     }
-    let runtime = if args.iter().any(|arg| arg == "--node") { Runtime::Node } else { Runtime::Bun };
+    // Windows runs the host on Node: Bun 1.4.5's runtime `onLoad` never fires there, so the Bun interceptor of
+    // extHostExtensionService.ts cannot give ESM extensions (`"type": "module"`, vscode.github) their `vscode` import.
+    let runtime = if cfg!(target_os = "windows") || args.iter().any(|arg| arg == "--node") { Runtime::Node } else { Runtime::Bun };
     let flag_value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|i| args.get(i + 1)).cloned();
     let user_data = match flag_value("--user-data-dir") {
         Some(dir) => PathBuf::from(dir),

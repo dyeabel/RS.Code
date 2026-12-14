@@ -1262,7 +1262,10 @@ pub(super) fn resource_matcher(scheme: &str, path: &Path) -> Option<impl Fn(&str
     if matches!(scheme, "extension" | WEBVIEW_PANEL_SCHEME | "vscode-workspace-trust" | "vscode-settings") {
         return None;
     }
-    let full_path = format!("{scheme}:{}", path.display());
+    // `${resource.scheme}:${resource.path}`: a file's URI path, so `file:/**/*.docx` matches `file:/z:/w/a.docx` on
+    // Windows too.
+    let uri_path = if scheme == "file" { crate::uri::Uri::file(&path.to_string_lossy()).path } else { path.to_string_lossy().into_owned() };
+    let full_path = format!("{scheme}:{uri_path}");
     let basename = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     Some(move |pattern: &str| {
         let target = if pattern.contains('/') { full_path.as_str() } else { basename.as_str() };
@@ -1446,6 +1449,10 @@ mod tests {
         assert!(matches("*.png"));
         assert!(matches("**/x/*.png"));
         assert!(!matches("*.bin"));
+        assert!(matches("file:/**/*.png"));
+        assert!(!matches("vscode-vfs:/**/*.png"));
+        #[cfg(windows)]
+        assert!(resource_matcher("file", Path::new(r"Z:\w\Report.docx")).expect("file resources match globs")("file:/**/*.docx"));
         assert!(resource_matcher(WEBVIEW_PANEL_SCHEME, Path::new("webview-panel/a.png")).is_none());
     }
 }

@@ -622,7 +622,7 @@ impl Workbench {
     fn link_modifier(&self, modifiers: Modifiers) -> bool {
         match self.active_editor_option(&MULTI_CURSOR_MODIFIER) == "ctrlCmd" {
             true => modifiers.alt,
-            false => modifiers.platform,
+            false => crate::keybindings::ctrl_cmd(modifiers),
         }
     }
 

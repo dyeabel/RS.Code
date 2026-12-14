@@ -330,6 +330,22 @@ const US_SHIFTED_SYMBOLS: &str = "~!@#$%^&*()_+{}|:\"<>?";
 const US_UNSHIFTED_SYMBOLS: &str = "`1234567890-=[]\\;',./";
 
 /// `KeyCodeUtils.fromUserSettings`: the US labels first, then the general ones; a later key code wins a shared label.
+/// `KeyMod.CtrlCmd` held: Cmd on macOS, Ctrl on Windows and Linux.
+pub fn ctrl_cmd(modifiers: gpui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control }
+}
+
+/// The modifiers of a `KeyMod.CtrlCmd` press alone, for tests.
+#[cfg(test)]
+pub fn ctrl_cmd_modifiers() -> gpui::Modifiers {
+    if cfg!(target_os = "macos") { gpui::Modifiers { platform: true, ..Default::default() } } else { gpui::Modifiers { control: true, ..Default::default() } }
+}
+
+/// `KeyMod.WinCtrl` held: Ctrl on macOS, the Windows or Super key elsewhere.
+pub fn win_ctrl(modifiers: gpui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") { modifiers.control } else { modifiers.platform }
+}
+
 fn key_from_user_settings(label: &str) -> usize {
     let label = label.to_lowercase();
     let us = KEY_CODES.iter().rposition(|key| key.1.to_lowercase() == label);

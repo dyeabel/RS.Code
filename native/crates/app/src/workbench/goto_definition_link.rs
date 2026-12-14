@@ -47,11 +47,11 @@ struct LinkDecoration {
 }
 
 impl Workbench {
-    /// clickLinkGesture.ts `createOptions` on macOS: the trigger and side-by-side modifiers.
+    /// clickLinkGesture.ts `createOptions`: the trigger and side-by-side modifiers.
     pub(super) fn link_modifiers(&self, modifiers: Modifiers) -> (bool, bool) {
         match self.multi_cursor_modifier_is_cmd() {
-            true => (modifiers.alt, modifiers.platform),
-            false => (modifiers.platform, modifiers.alt),
+            true => (modifiers.alt, crate::keybindings::ctrl_cmd(modifiers)),
+            false => (crate::keybindings::ctrl_cmd(modifiers), modifiers.alt),
         }
     }
 

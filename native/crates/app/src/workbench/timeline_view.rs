@@ -435,7 +435,7 @@ impl Workbench {
             ("selectForCompare", "Select for Compare", "2_compare_with", 2., single),
             ("open", "Show Contents", "3_contents", 1., single),
             ("restore", "Restore Contents", "3_contents", 2., single),
-            ("revealInOS", "Reveal in Finder", "4_reveal", 1., &reveal),
+            ("revealInOS", crate::menus::REVEAL_IN_OS_LABEL, "4_reveal", 1., &reveal),
             ("rename", "Rename", "5_edit", 1., single),
             ("delete", "Delete", "5_edit", 2., "timelineItem == 'localHistory:item'"),
         ] {
@@ -545,7 +545,7 @@ impl Workbench {
         let view = &mut self.timeline;
         view.focused = Some(handle.to_string());
         cx.notify();
-        if modifiers.platform {
+        if crate::keybindings::ctrl_cmd(modifiers) {
             match view.selected.iter().position(|selected| selected == handle) {
                 Some(index) => drop(view.selected.remove(index)),
                 None => view.selected.push(handle.to_string()),
@@ -611,7 +611,7 @@ impl Workbench {
                 self.timeline.selected.clear();
                 return cx.notify();
             }
-            "a" if modifiers.platform => {
+            "a" if crate::keybindings::ctrl_cmd(modifiers) => {
                 cx.stop_propagation();
                 self.timeline.selected = handles;
                 return cx.notify();

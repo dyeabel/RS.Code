@@ -289,7 +289,7 @@ impl Workbench {
         let modifiers = event.modifiers();
         // `_createClickLinkGesture` `onExecute`: Cmd+click on text goes to the definition of the projected span (Alt
         // opens it to the side); with several candidates the clicked line is revealed first.
-        if modifiers.platform && !modifiers.control && event.standard_click() {
+        if crate::keybindings::ctrl_cmd(modifiers) && !crate::keybindings::win_ctrl(modifiers) && event.standard_click() {
             let (Some(position), Some((line, columns))) = (position, self.sticky_scroll.projected_span.clone()) else { return };
             if self.sticky_scroll.candidate_definitions > 1 {
                 let start = Position::new(position.line, 0);
@@ -501,7 +501,7 @@ mod tests {
     fn cmd_over_a_sticky_span_with_definitions_underlines_it(cx: &mut gpui::TestAppContext) {
         use crate::workbench::goto_symbol::tests::{answer, link, open};
         let (workbench, cx, receiver, dir) = open(cx, "sticky-link", "function foo() {\n  return 1;\n}\n");
-        let cmd = gpui::Modifiers { platform: true, ..Default::default() };
+        let cmd = crate::keybindings::ctrl_cmd_modifiers();
         let underlined = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.sticky_link_styles(workbench.editors.active().unwrap(), 1, 4).iter().map(|(range, _)| range.clone()).collect::<Vec<_>>());
 
         workbench.update(cx, |workbench, cx| workbench.sticky_link_moved(Some((1, 9..12)), gpui::Modifiers::default(), cx));

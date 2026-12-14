@@ -193,12 +193,17 @@ impl Workbench {
 
     pub(super) fn terminal_link_modifier(&self, modifiers: Modifiers) -> bool {
         // `editor.multiCursorModifier` alt (the default) makes Cmd the link modifier.
-        if self.setting(MULTI_CURSOR_MODIFIER.key) == "ctrlCmd" { modifiers.alt } else { modifiers.platform }
+        if self.setting(MULTI_CURSOR_MODIFIER.key) == "ctrlCmd" { modifiers.alt } else { crate::keybindings::ctrl_cmd(modifiers) }
     }
 
     /// `_getLinkHoverString`: "[Follow link](target) (cmd + click)", the click label after the modifier.
     fn terminal_link_hover_text(&self, hovered: &HoveredLink) -> String {
-        let click = if self.setting(MULTI_CURSOR_MODIFIER.key) == "ctrlCmd" { "option + click" } else { "cmd + click" };
+        let click = match (self.setting(MULTI_CURSOR_MODIFIER.key) == "ctrlCmd", cfg!(target_os = "macos")) {
+            (true, true) => "option + click",
+            (true, false) => "alt + click",
+            (false, true) => "cmd + click",
+            (false, false) => "ctrl + click",
+        };
         // The hover's markdown only links schemes, so a path links through its file URI. Terminal output is
         // untrusted: characters that could end the link and start another are percent-encoded.
         let (target, label) = match &hovered.link {

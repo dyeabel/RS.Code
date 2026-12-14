@@ -272,12 +272,14 @@ fn a_modifier_pressed_together_with_another_key_is_not_a_press(cx: &mut TestAppC
 /// modifiers go up.
 #[gpui::test]
 fn a_single_modifier_chord_lets_the_modifier_release_through(cx: &mut TestAppContext) {
-    let (workbench, cx, calls) = workbench_with(vec![kb_item("meta meta", "metaCommand", None)], cx);
+    // The terminal's link modifier is `KeyMod.CtrlCmd`: Cmd on macOS, Ctrl elsewhere.
+    let (chord, modifier) = if cfg!(target_os = "macos") { ("meta meta", meta()) } else { ("ctrl ctrl", crate::keybindings::ctrl_cmd_modifiers()) };
+    let (workbench, cx, calls) = workbench_with(vec![kb_item(chord, "metaCommand", None)], cx);
     focus_an_element(&workbench, cx);
     let link_modifier = |cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.terminal_view.link_modifier);
-    assert_eq!(tap(meta(), cx, &calls), Vec::<String>::new());
+    assert_eq!(tap(modifier, cx, &calls), Vec::<String>::new());
     assert!(!link_modifier(cx));
-    cx.simulate_modifiers_change(meta());
+    cx.simulate_modifiers_change(modifier);
     assert!(link_modifier(cx), "the terminal's link modifier is down");
     cx.simulate_modifiers_change(gpui::Modifiers::none());
     cx.run_until_parked();

@@ -589,7 +589,7 @@ impl Workbench {
     pub(super) fn find_input_key(&mut self, id: InputId, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let modifiers = keystroke.modifiers;
         match keystroke.key.as_str() {
-            "down" if modifiers.platform && !modifiers.shift && !modifiers.alt => window.focus(&self.editor_focus, cx),
+            "down" if crate::keybindings::ctrl_cmd(modifiers) && !modifiers.shift && !modifiers.alt => window.focus(&self.editor_focus, cx),
             "tab" if id == InputId::Find && !modifiers.shift && self.replace_visible() => self.focus_find_input(InputId::Replace, window, cx),
             "tab" if id == InputId::Replace && modifiers.shift => self.focus_find_input(InputId::Find, window, cx),
             _ => return false,

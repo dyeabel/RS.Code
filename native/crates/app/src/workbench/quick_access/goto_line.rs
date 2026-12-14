@@ -96,14 +96,14 @@ impl Workbench {
     pub(super) fn go_to_location(&mut self, position: Position, in_background: bool, force_side_by_side: bool, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = window.modifiers();
         let open_editor_pinned = self.setting("workbench.editor.enablePreviewFromQuickOpen") != serde_json::json!(true) || self.setting("workbench.editor.enablePreview") == serde_json::json!(false);
-        if !(modifiers.alt || open_editor_pinned && modifiers.platform || force_side_by_side) {
+        if !(modifiers.alt || open_editor_pinned && crate::keybindings::ctrl_cmd(modifiers) || force_side_by_side) {
             return self.go_to_position(position, in_background, window, cx);
         }
         let Some(editor) = self.editors.active() else { return };
         let uri = editor.document().uri();
         let (line, column) = (position.line + 1, crate::editor::utf16_column(&editor.document().lines[position.line], position.column) + 1);
         let selection = serde_json::json!({ "startLineNumber": line, "startColumn": column, "endLineNumber": line, "endColumn": column });
-        let options = serde_json::json!({ "selection": selection, "pinned": modifiers.platform || open_editor_pinned, "preserveFocus": in_background, "position": super::super::webview_panels::SIDE_GROUP });
+        let options = serde_json::json!({ "selection": selection, "pinned": crate::keybindings::ctrl_cmd(modifiers) || open_editor_pinned, "preserveFocus": in_background, "position": super::super::webview_panels::SIDE_GROUP });
         let _ = self.try_show_text_document(&uri, &options, window, cx);
     }
 

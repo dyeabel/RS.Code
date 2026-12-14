@@ -851,8 +851,8 @@ impl Workbench {
             selection = range_selection(&selection, anchor, index);
         } else {
             match selection.iter().position(|selected| *selected == index) {
-                Some(position) if multiple && modifiers.platform => drop(selection.remove(position)),
-                None if multiple && modifiers.platform => selection.push(index),
+                Some(position) if multiple && crate::keybindings::ctrl_cmd(modifiers) => drop(selection.remove(position)),
+                None if multiple && crate::keybindings::ctrl_cmd(modifiers) => selection.push(index),
                 _ => selection = vec![index],
             }
             self.scm.repositories.anchor = Some(id.to_string());

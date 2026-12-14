@@ -2903,7 +2903,7 @@ impl Workbench {
         let classifier = self.word_classifier(false).expect("text is clickable only with an editor open");
         // viewController.ts `_hasMulticursorModifier` and `_hasNonMulticursorModifier`; `ctrlCmd` is Cmd on macOS.
         let (multi_cursor, non_multi_cursor) = match self.multi_cursor_modifier_is_cmd() {
-            true => (modifiers.platform, modifiers.control || modifiers.alt),
+            true => (crate::keybindings::ctrl_cmd(modifiers), crate::keybindings::win_ctrl(modifiers) || modifiers.alt),
             false => (modifiers.alt, modifiers.control || modifiers.platform),
         };
         let editor = self.editors.active_mut().expect("text is clickable only with an editor open");

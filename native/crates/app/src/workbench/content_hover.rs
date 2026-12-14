@@ -287,7 +287,7 @@ impl Workbench {
             "off" => false,
             // isTriggerModifierPressed: the modifier `editor.multiCursorModifier` leaves free.
             _ => match self.editor_option(editor, &MULTI_CURSOR_MODIFIER) == "alt" {
-                true => mouse.modifiers.platform,
+                true => crate::keybindings::ctrl_cmd(mouse.modifiers),
                 false => mouse.modifiers.alt,
             },
         };

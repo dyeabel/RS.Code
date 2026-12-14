@@ -159,7 +159,7 @@ fn rows_show_the_open_editors_menu(cx: &mut TestAppContext) {
     workbench.update_in(cx, |workbench, window, cx| workbench.show_open_editors_context_menu(0, Row::Editor(0, 0), pointer, window, cx));
     assert_eq!(
         menu_titles(&workbench, cx),
-        ["Open to the Side", "Reveal in Finder", "---", "Copy Path", "Copy Relative Path", "---", "Reopen Editor With...", "---", "(Save)", "(Revert File)", "---", "(Compare with Saved)", "Select for Compare", "---", "Close", "Close Others", "Close Saved", "Close All"]
+        ["Open to the Side", crate::menus::REVEAL_IN_OS_LABEL, "---", "Copy Path", "Copy Relative Path", "---", "Reopen Editor With...", "---", "(Save)", "(Revert File)", "---", "(Compare with Saved)", "Select for Compare", "---", "Close", "Close Others", "Close Saved", "Close All"]
     );
     cx.simulate_keystrokes("escape");
     workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("workbench.action.splitEditor", vec![], window, cx)));

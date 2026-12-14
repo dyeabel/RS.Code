@@ -138,7 +138,7 @@ fn goto_preference_walks_the_results_with_f12(cx: &mut TestAppContext) {
 }
 
 fn cmd() -> gpui::Modifiers {
-    gpui::Modifiers { platform: true, ..Default::default() }
+    crate::keybindings::ctrl_cmd_modifiers()
 }
 
 /// goToDefinitionAtPosition.ts: Cmd over a word with one definition links it with a preview of the definition's

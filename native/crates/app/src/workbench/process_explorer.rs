@@ -375,7 +375,7 @@ impl ProcessExplorer {
             return;
         }
         self.anchor = Some(id);
-        if !modifiers.platform {
+        if !crate::keybindings::ctrl_cmd(modifiers) {
             self.selection = vec![id];
             return;
         }
@@ -411,7 +411,7 @@ impl ProcessExplorer {
         let plain = !keystroke.modifiers.modified();
         let only = |modifiers: Modifiers| keystroke.modifiers == modifiers;
         let shift = Modifiers { shift: true, ..Default::default() };
-        let command = Modifiers { platform: true, ..Default::default() };
+        let command = crate::keybindings::ctrl_cmd_modifiers();
         let rows = self.rows();
         let last = rows.len() - 1;
         let focused = self.focused.and_then(|id| rows.iter().position(|row| row.id == id));

@@ -218,7 +218,7 @@ impl Workbench {
     fn link_trigger_modifier(&self, modifiers: Modifiers) -> bool {
         match self.multi_cursor_modifier_is_cmd() {
             true => modifiers.alt,
-            false => modifiers.platform,
+            false => crate::keybindings::ctrl_cmd(modifiers),
         }
     }
 
@@ -328,7 +328,12 @@ impl Workbench {
         let text = &editor.document().lines[anchor.line];
         let column = utf16_column(text, anchor.start) + 1;
         let use_meta_key = !self.multi_cursor_modifier_is_cmd();
-        let kb = if use_meta_key { "cmd + click" } else { "option + click" };
+        let kb = match (use_meta_key, cfg!(target_os = "macos")) {
+            (true, true) => "cmd + click",
+            (true, false) => "ctrl + click",
+            (false, true) => "option + click",
+            (false, false) => "alt + click",
+        };
         let mut parts = Vec::new();
         for link in &self.links.list {
             let line = anchor.line + 1;

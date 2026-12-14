@@ -345,6 +345,8 @@ fn main() -> anyhow::Result<()> {
             cx.activate(true);
         }
     });
+    // The run loop ended: the extension hosts deactivate their extensions before this process exits.
+    extension_host_start::terminate_hosts(std::time::Duration::from_secs(6));
     Ok(())
 }
 

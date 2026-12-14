@@ -191,6 +191,8 @@ pub struct ExtensionHost {
     writer: Arc<Mutex<WriterState>>,
     incoming: Receiver<Incoming>,
     socket_path: PathBuf,
+    /// Whether a drop waits for the process to exit after Terminate: not for a test's silent host.
+    graceful: bool,
 }
 
 pub struct HostOptions<'a> {
@@ -234,7 +236,7 @@ impl ExtensionHost {
         let Inbox { sender, receiver: incoming } = options.inbox;
         spawn_reader(reader_stream, writer.clone(), sender);
 
-        let host = ExtensionHost { child, writer, incoming, socket_path };
+        let host = ExtensionHost { child, writer, incoming, socket_path, graceful: true };
         host.expect_one_byte(MESSAGE_READY)?;
         host.send(serde_json::to_vec(init_data)?);
         host.expect_one_byte(MESSAGE_INITIALIZED)?;
@@ -254,14 +256,43 @@ impl ExtensionHost {
         }
     }
 
+    /// What ends the host gracefully from another thread: a quitting app has no session to drop.
+    pub fn terminator(&self) -> Terminator {
+        Terminator { writer: self.writer.clone(), pid: self.child.id() }
+    }
+
     /// Sends one Regular message (an RPC message after the handshake).
     pub fn send(&self, data: Vec<u8>) {
-        let mut writer = self.writer.lock().unwrap();
+        send_regular(&self.writer, data);
+    }
+}
+
+/// localProcessExtensionHost.ts `dispose` without the session: the Terminate message on the host's socket and the
+/// process to wait for.
+#[derive(Clone)]
+pub struct Terminator {
+    writer: Arc<Mutex<WriterState>>,
+    pub pid: u32,
+}
+
+impl Terminator {
+    /// `MessageType.Terminate`: the host deactivates its extensions (at most 5 s) and exits.
+    pub fn terminate(&self) {
+        send_regular(&self.writer, vec![MESSAGE_TERMINATE]);
+    }
+}
+
+/// One Regular frame on the host's socket.
+fn send_regular(writer: &Mutex<WriterState>, data: Vec<u8>) {
+    {
+        let mut writer = writer.lock().unwrap();
         writer.outgoing_id += 1;
         let frame = Frame { kind: FrameType::Regular, id: writer.outgoing_id, ack: writer.incoming_id, data };
         write_frame(&mut writer.stream, &frame);
     }
+}
 
+impl ExtensionHost {
     pub fn recv_timeout(&self, timeout: Duration) -> Option<Incoming> {
         self.incoming.recv_timeout(timeout).ok()
     }
@@ -285,13 +316,19 @@ impl ExtensionHost {
         // Windows has no sleep command: ping waits a second between its 61 echoes.
         let child = if cfg!(windows) { Command::new("ping").args(["-n", "61", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn() } else { Command::new("sleep").arg("60").spawn() };
         let child = child.unwrap();
-        (ExtensionHost { child, writer, incoming, socket_path: PathBuf::new() }, peer)
+        (ExtensionHost { child, writer, incoming, socket_path: PathBuf::new(), graceful: false }, peer)
     }
 }
 
 impl Drop for ExtensionHost {
+    /// localProcessExtensionHost.ts `dispose`: Terminate, then the host has time to deactivate its extensions and
+    /// exit (it takes at most 5 s) before the process is killed.
     fn drop(&mut self) {
         self.terminate();
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        while self.graceful && std::time::Instant::now() < deadline && matches!(self.child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.socket_path);

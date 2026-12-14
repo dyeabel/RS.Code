@@ -36,6 +36,47 @@ use crate::workbench::Workbench;
 use crate::workbench::extension_host_restart::{serve_host_requests, serve_main_thread_requests};
 use crate::{main_thread_commands, main_thread_status_bar, perf, product};
 
+/// The hosts started in this process, which a quitting app ends gracefully (`terminate_hosts`).
+static RUNNING_HOSTS: std::sync::Mutex<Vec<exthost::Terminator>> = std::sync::Mutex::new(Vec::new());
+
+/// extensionHostStarter.ts `_waitForAllExit` on the main process's shutdown: each host gets Terminate, deactivates
+/// its extensions (Claude Code removes its IDE lock file, GitLens stops its CLI) and exits; the app waits for them
+/// up to `timeout`. Without it the hosts saw only their socket close, after the process had gone.
+pub(crate) fn terminate_hosts(timeout: std::time::Duration) {
+    let hosts = std::mem::take(&mut *RUNNING_HOSTS.lock().unwrap());
+    for host in &hosts {
+        host.terminate();
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    for host in &hosts {
+        wait_for_exit(host.pid, deadline.saturating_duration_since(std::time::Instant::now()));
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_exit(pid: u32, timeout: std::time::Duration) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    // SAFETY: OpenProcess takes plain values; a null handle (the process is gone) is not waited on, and the handle it
+    // returns is closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !process.is_null() {
+            WaitForSingleObject(process, u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX));
+            CloseHandle(process);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_for_exit(pid: u32, timeout: std::time::Duration) {
+    let deadline = std::time::Instant::now() + timeout;
+    // SAFETY: signal 0 only checks that the process exists.
+    while std::time::Instant::now() < deadline && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// How a window's hosts run: set by `open_window`, the same for each restart.
 #[derive(Clone)]
 pub(crate) struct HostLaunch {
@@ -226,6 +267,7 @@ fn run_extension_host(
         }
     };
     let _ = status.unbounded_send(format!("{HANDSHAKE_PREFIX}{}", host.child.id()));
+    RUNNING_HOSTS.lock().unwrap().push(host.terminator());
     let mut session = Session::new(host);
     let folders: Vec<WorkspaceFolder> = workspace.iter().flat_map(|workspace| workspace.folders.clone()).collect();
     let watched = workspace_watches(&folders, &settings.lock().unwrap());

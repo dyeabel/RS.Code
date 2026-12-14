@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   release:
+    # Upstream's CI: a fork (dyeabel/RS.Code) builds with fork-release.yml instead.
+    if: github.repository == 'rokartur/rscode'
     runs-on: ubuntu-latest
     outputs:
       json: ${{ steps.read.outputs.json }}

@@ -9,6 +9,8 @@ permissions:
 
 jobs:
   label:
+    # Upstream's CI: a fork (dyeabel/RS.Code) builds with fork-release.yml instead.
+    if: github.repository == 'rokartur/rscode'
     runs-on: ubuntu-latest
     steps:
       # A form's labels apply only when it is submitted on the web; an issue opened by `gh` or the API with the form's text gets none.

@@ -28,6 +28,8 @@ env:
 
 jobs:
   changes:
+    # Upstream's CI: a fork (dyeabel/RS.Code) builds with fork-release.yml instead.
+    if: github.repository == 'rokartur/rscode'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

@@ -5,10 +5,11 @@
 ;   iscc /DSourceDir=<package folder> /DOutputDir=<dir> /DArch=x64|arm64 /DVersion=<display version>
 ;     /DRawVersion=<a.b.c.d> /DNameLong=RSCode /DNameShort=RSCode /DApplicationName=rscode
 ;     /DRepoDir=<repo> /DUpstream=<VS Code tree> port\tools\windows\code.iss
+; RS.Code (the fork) has its own AppIds, so it installs beside the original RSCode and never over it.
 #if Arch == "arm64"
-  #define AppId "{{F8F0DCDE-7FF8-4EA7-ACCD-EC89BD74389B}"
+  #define AppId "{{12FE98AC-EC6F-420F-906D-A46B97CD24D7}"
 #else
-  #define AppId "{{E0BD6F48-F8CA-41CD-B30A-442D302CE819}"
+  #define AppId "{{C233764C-E0B9-4718-AA74-24C29D6CBA29}"
 #endif
 #define RegValueName NameShort
 
@@ -17,9 +18,9 @@ AppId={#AppId}
 AppName={#NameLong}
 AppVerName={#NameLong} {#Version}
 AppPublisher={#NameLong}
-AppPublisherURL=https://github.com/rokartur/rscode
-AppSupportURL=https://github.com/rokartur/rscode/issues
-AppUpdatesURL=https://github.com/rokartur/rscode/releases
+AppPublisherURL=https://github.com/dyeabel/RS.Code
+AppSupportURL=https://github.com/dyeabel/RS.Code/issues
+AppUpdatesURL=https://github.com/dyeabel/RS.Code/releases
 DefaultGroupName={#NameLong}
 AllowNoIcons=yes
 OutputDir={#OutputDir}

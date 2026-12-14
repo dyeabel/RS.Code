@@ -9,6 +9,8 @@ permissions:
 
 jobs:
   update-template:
+    # Upstream's CI: a fork (dyeabel/RS.Code) builds with fork-release.yml instead.
+    if: github.repository == 'rokartur/rscode'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

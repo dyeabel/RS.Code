@@ -1,0 +1,123 @@
+name: Fork release
+
+# RS.Code (the fork): each push to main that changes code builds the Windows x64 app on windows-latest,
+# smoke-runs the package and publishes it as the latest GitHub release: the portable zip (a `data` folder beside
+# rscode.exe, portable mode), the user setup (port/tools/windows/user-setup, installed and uninstalled here first) and
+# their update feeds, win32-x64.json and win32-x64-user.json, which product.json `updateUrl` names. Also run by hand.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'port/ledger/**'
+      - '.github/ISSUE_TEMPLATE/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# A newer push supersedes a build still running.
+concurrency:
+  group: fork-release
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    if: github.repository == 'dyeabel/RS.Code'
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      # As windows.yml: LF checkouts (patches, webview CSP hashes) and long node_modules paths.
+      - run: git config --global core.autocrlf false && git config --global core.eol lf && git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: cargo build --release -p app --locked
+        working-directory: native
+      - id: version
+        run: |
+          version=$(bun -e "import { buildProduct, displayVersion } from './port/tools/app-files.ts'; console.log(displayVersion(await buildProduct()))")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version-build.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: package
+        run: bun port/tools/package-windows
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+      - name: packaged smoke
+        run: APP=native/target/RSCode-win32-x64/rscode.exe port/tools/linux/smoke
+      # The folder with an empty `data` folder (portable mode), and the feed entry naming that zip.
+      - name: portable zip
+        id: portable
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cd native/target
+          zip="RS.Code-$VERSION-build.$GITHUB_RUN_NUMBER-win32-x64-portable.zip"
+          mkdir -p RSCode-win32-x64/data
+          7z a -tzip -mx=7 -bso0 "$zip" ./RSCode-win32-x64/*
+          sha=$(sha256sum "$zip" | cut -d' ' -f1)
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$zip"
+          bun -e "const f = 'win32-x64.json'; const e = await Bun.file(f).json(); e.url = '$url'; e.sha256hash = '$sha'; await Bun.write(f, JSON.stringify(e, null, '\t'));"
+          cat win32-x64.json
+          echo "zip=native/target/$zip" >> "$GITHUB_OUTPUT"
+      # After the portable zip: user-setup writes `target: "user"` into the folder's product.json.
+      - name: user setup
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! command -v iscc > /dev/null; then
+            [[ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]] || choco install innosetup -y --no-progress > /dev/null
+            export PATH="/c/Program Files (x86)/Inno Setup 6:$PATH"
+          fi
+          bun port/tools/windows/user-setup
+          ls native/target/RS.CodeUserSetup-x64-*.exe
+      # As windows.yml: a silent install, `rscode --version` from the user PATH it wrote, then the uninstall.
+      - name: install the user setup
+        shell: pwsh
+        run: |
+          $setup = Get-Item native/target/RS.CodeUserSetup-x64-*.exe
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode' -Wait
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $version = rscode --version
+          $version
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'rscode --version failed' }
+          $app = "$env:LOCALAPPDATA\Programs\RS.Code"
+          if (-not (Test-Path "$app\rscode.exe")) { throw "no rscode.exe in $app" }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          if (Test-Path "$app\rscode.exe") { throw 'the uninstall left rscode.exe' }
+      - name: rename the setup
+        id: setup
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cd native/target
+          setup="RS.Code-$VERSION-build.$GITHUB_RUN_NUMBER-win32-x64-setup.exe"
+          mv RS.CodeUserSetup-x64-*.exe "$setup"
+          sha=$(sha256sum "$setup" | cut -d' ' -f1)
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$setup"
+          bun -e "const f = 'win32-x64-user.json'; const e = await Bun.file(f).json(); e.url = '$url'; e.sha256hash = '$sha'; await Bun.write(f, JSON.stringify(e, null, '\t'));"
+          cat win32-x64-user.json
+          echo "setup=native/target/$setup" >> "$GITHUB_OUTPUT"
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ZIP: ${{ steps.portable.outputs.zip }}
+          SETUP: ${{ steps.setup.outputs.setup }}
+        run: |
+          cat > notes.md <<EOF
+          Windows x64 build of RS.Code, a fork of [RSCode](https://github.com/rokartur/rscode), built automatically from \`${GITHUB_SHA::7}\`.
+
+          - **Installer** (\`…-setup.exe\`): installs for the current user into \`%LOCALAPPDATA%\\Programs\\RS.Code\`, adds \`rscode\` to PATH and the Start menu, and updates itself from these releases. Settings live in \`%USERPROFILE%\\.rscode\`.
+          - **Portable** (\`…-portable.zip\`): unpack it anywhere and run \`rscode.exe\`. Settings, extensions and logs stay in the \`data\` folder beside it. To update, unpack the new version and move \`data\` into it.
+
+          Both are unsigned, so SmartScreen may warn on the first run.
+          EOF
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "RS.Code $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --notes-file notes.md --generate-notes --latest "$SETUP" "$ZIP" native/target/win32-x64.json native/target/win32-x64-user.json

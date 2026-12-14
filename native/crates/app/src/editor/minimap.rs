@@ -433,7 +433,9 @@ fn clamped(value: f64) -> u8 {
 /// minimapCharSheet.ts `getCharIndex`: outside ASCII, small scales reuse an ASCII shape, larger ones a box.
 fn char_index(code: u32, font_scale: usize) -> usize {
     let code = code as i64 - START_CH_CODE as i64;
-    if code < 0 || code > CHAR_COUNT as i64 {
+    // Upstream checks `code > CHAR_COUNT`: U+0080 (index CHAR_COUNT) reads past the glyph table, `undefined` in a JS
+    // typed array and a panic here (rscode#416), so it counts as unknown too.
+    if code < 0 || code >= CHAR_COUNT as i64 {
         if font_scale <= 2 {
             return (code + CHAR_COUNT as i64).rem_euclid(CHAR_COUNT as i64) as usize;
         }
@@ -931,6 +933,8 @@ mod tests {
         assert_eq!(char_index(0x4E00, 1), (0x4E00 - 32 + 96) % 96);
         assert_eq!(char_index(0x4E00, 3), 95);
         assert_eq!(char_index(9, 1), 73);
+        assert_eq!(char_index(0x80, 1), 0);
+        assert_eq!(char_index(0x80, 3), 95);
     }
 
     #[test]

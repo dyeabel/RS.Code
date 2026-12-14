@@ -334,3 +334,14 @@ fn invalid_views_and_view_containers_are_extension_messages() {
         (Error, "property `when` can be omitted or must be of type `string`"),
     ]));
 }
+
+#[test]
+fn a_view_when_sees_the_workspace_trust_keys() {
+    let keys = std::collections::HashMap::from([("probe.ready".to_owned(), json!(true))]);
+    let context = super::ViewWhenContext { keys: &keys, trust_enabled: json!(true), trusted: json!(true) };
+    let holds = |when: &str| crate::contextkey::Expr::deserialize(when).unwrap().evaluate(&context);
+    assert!(holds("isWorkspaceTrusted"), "#464: a trusted folder shows the view");
+    assert!(holds("isWorkspaceTrustEnabled && probe.ready"));
+    let untrusted = super::ViewWhenContext { keys: &keys, trust_enabled: json!(true), trusted: json!(false) };
+    assert!(!crate::contextkey::Expr::deserialize("isWorkspaceTrusted").unwrap().evaluate(&untrusted));
+}

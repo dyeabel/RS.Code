@@ -266,8 +266,16 @@ impl Workbench {
     /// viewContainerModel.ts `visibleViewDescriptors`: the container's contributed views whose `when` holds and
     /// that are not hidden.
     pub(super) fn shown_views_of(&self, container: &str) -> Vec<&'static str> {
-        let views = self.tree_views.views.iter().filter(|view| view.container == container && view.when.as_ref().is_none_or(|when| when.evaluate(&self.context_keys)) && !self.view_hidden(container, view.id));
+        let context = self.view_when_context();
+        let views = self.tree_views.views.iter().filter(|view| view.container == container && view.when.as_ref().is_none_or(|when| when.evaluate(&context)) && !self.view_hidden(container, view.id));
         views.map(|view| view.id).collect()
+    }
+
+    /// The global context keys a view's `when` sees: the keys extensions set, and WorkspaceTrustContextKeys
+    /// (workspace.contribution.ts) `isWorkspaceTrustEnabled` and `isWorkspaceTrusted`, which the context key service
+    /// holds for every `when` upstream.
+    pub(super) fn view_when_context(&self) -> ViewWhenContext<'_> {
+        ViewWhenContext { keys: &self.context_keys, trust_enabled: json!(self.workspace_trust.enabled), trusted: json!(self.workspace_trust.is_trusted()) }
     }
 
     pub(crate) fn handle_tree_view_request(&mut self, method: &str, args: &[Value], window: &mut Window, cx: &mut Context<Self>) -> Outcome {
@@ -994,5 +1002,22 @@ impl Workbench {
         self.host.send("ExtHostTreeViews", "$setExpanded", vec![json!(id), json!(handle), json!(expanded)]);
         self.fetch_missing_children(cx);
         cx.notify();
+    }
+}
+
+/// `view_when_context`: the extensions' keys, then the workspace trust keys.
+pub(super) struct ViewWhenContext<'a> {
+    keys: &'a HashMap<String, Value>,
+    trust_enabled: Value,
+    trusted: Value,
+}
+
+impl crate::contextkey::Context for ViewWhenContext<'_> {
+    fn value(&self, key: &str) -> Option<&Value> {
+        match key {
+            "isWorkspaceTrustEnabled" => Some(&self.trust_enabled),
+            "isWorkspaceTrusted" => Some(&self.trusted),
+            _ => self.keys.get(key),
+        }
     }
 }

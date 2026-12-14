@@ -912,6 +912,11 @@ impl Workbench {
                         cx.notify();
                     }
                 }))
+                // viewPaneContainer.ts `onContextMenu`: the view's `ViewTitleContext` menu.
+                .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |workbench, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    workbench.show_pane_header_context_menu(container.key(), id, event.position, window, cx);
+                }))
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone())),
         )
     }

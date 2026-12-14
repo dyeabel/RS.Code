@@ -2,8 +2,9 @@
 //! `registerViewsVisibilityActionsForContainer`): a view that `canToggleVisibility` is hidden while its container's
 //! `<storage id>.hidden` profile state says so, else while it is `hideByDefault` (`"visibility": "hidden"` in
 //! `contributes.views`). `<view id>.toggleVisibility` shows or hides it from the container's Views submenu.
-// Not ported yet: the ViewContainerTitleContext and ViewTitleContext menus (right click on the title and on pane
-// headers) with `<view id>.removeView`, workspace-scoped visibility (`visibleWorkspace`).
+// A pane header's right click opens the `ViewTitleContext` menu: `<view id>.removeView` and the toggles. Not ported
+// yet: the ViewContainerTitleContext menu (right click on the container title), the menu's other contributions
+// (Move View, Reset Location), workspace-scoped visibility (`visibleWorkspace`).
 
 use std::collections::HashMap;
 
@@ -145,6 +146,39 @@ impl Workbench {
             actions.push(MenuAction::Command { id: format!("{}.toggleVisibility", entry.id), title: entry.name.clone(), enabled, checked, alt: None });
         }
         actions
+    }
+
+    /// viewPaneContainer.ts `onContextMenu` on a pane header: `MenuId.ViewTitleContext` of `view`, its
+    /// `<view id>.removeView` ("Hide '{0}'", group `1_hide`) then the container's toggles (`2_toggleVisibility`), as
+    /// viewDescriptorService.ts `registerViewsVisibilityActionsForContainer` contributes them (rscode#452).
+    pub(super) fn show_pane_header_context_menu(&mut self, container: &'static str, view: &'static str, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut toggles = self.views_submenu(container);
+        let entries = self.container_view_entries(container);
+        let Some(entry) = entries.iter().find(|entry| entry.id == view) else { return };
+        let command = format!("{view}.removeView");
+        if self.commands.get(&command).is_none() {
+            self.commands.register(command.clone(), move |workbench, _, _, cx| {
+                if !workbench.view_hidden(container, view) {
+                    workbench.toggle_view_visibility(container, view, cx);
+                }
+                Outcome::done()
+            });
+        }
+        // The same precondition as the view's toggle: it can be hidden and is not the container's last visible view.
+        let enabled = toggles.iter().any(|action| matches!(action, MenuAction::Command { id, enabled: true, .. } if *id == format!("{view}.toggleVisibility")));
+        let mut actions = vec![MenuAction::Command { id: command, title: format!("Hide '{}'", entry.name), enabled, checked: false, alt: None }];
+        // A Debug Console item leads the debug container's toggles; the header's menu lists the view toggles only.
+        toggles.retain(|action| !matches!(action, MenuAction::Command { id, .. } if id == "debug.toggleReplIgnoreFocus"));
+        if matches!(toggles.first(), Some(MenuAction::Separator)) {
+            toggles.remove(0);
+        }
+        if !toggles.is_empty() {
+            actions.push(MenuAction::Separator);
+            actions.extend(toggles);
+        }
+        let context = self.view_container_context(container, window);
+        let anchor = gpui::Bounds { origin: position, size: gpui::Size::default() };
+        self.show_context_menu_actions(actions, &context, anchor, Vec::new(), window, cx);
     }
 
     /// Whether the Views submenu shows: `getSecondaryActions` drops it while none of its toggles is enabled.

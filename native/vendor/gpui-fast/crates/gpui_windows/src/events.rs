@@ -1073,6 +1073,12 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        // A caption button's press counts whoever handles the event: the app may take it to dismiss a hover or a
+        // popup, and the release must still minimize, maximize or close.
+        let caption_button = matches!(wparam.0 as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
+        if button == MouseButton::Left && caption_button {
+            self.state.nc_button_pressed.set(Some(wparam.0 as u32));
+        }
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
             let mut cursor_point = POINT {
@@ -1100,17 +1106,7 @@ impl WindowsWindowInner {
         };
 
         // Since these are handled in handle_nc_mouse_up_msg we must prevent the default window proc
-        if button == MouseButton::Left {
-            match wparam.0 as u32 {
-                HTMINBUTTON => self.state.nc_button_pressed.set(Some(HTMINBUTTON)),
-                HTMAXBUTTON => self.state.nc_button_pressed.set(Some(HTMAXBUTTON)),
-                HTCLOSE => self.state.nc_button_pressed.set(Some(HTCLOSE)),
-                _ => return None,
-            };
-            Some(0)
-        } else {
-            None
-        }
+        (button == MouseButton::Left && caption_button).then_some(0)
     }
 
     fn handle_nc_mouse_up_msg(
@@ -1120,6 +1116,7 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        let last_pressed = self.state.nc_button_pressed.take();
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
 
@@ -1137,13 +1134,13 @@ impl WindowsWindowInner {
             let handled = !func(input).propagate;
             self.state.callbacks.input.set(Some(func));
 
-            if handled {
+            // A release on the caption button that was pressed acts below, whoever handled the event.
+            if handled && last_pressed.is_none_or(|pressed| pressed != wparam.0 as u32) {
                 return Some(0);
             }
         } else {
         }
 
-        let last_pressed = self.state.nc_button_pressed.take();
         if button == MouseButton::Left
             && let Some(last_pressed) = last_pressed
         {

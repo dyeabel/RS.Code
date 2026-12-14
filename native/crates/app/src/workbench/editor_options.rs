@@ -41,9 +41,9 @@ impl Workbench {
 /// editorOptions.ts `Constants.MAX_SAFE_SMALL_INTEGER`.
 const MAX_SAFE_SMALL_INTEGER: usize = (1 << 30) - 1;
 /// fontInfo.ts `EDITOR_FONT_DEFAULTS.fontSize`.
-const DEFAULT_FONT_SIZE: f32 = if cfg!(target_os = "macos") { 12. } else { 14. };
+pub(crate) const DEFAULT_FONT_SIZE: f32 = if cfg!(target_os = "macos") { 12. } else { 14. };
 /// fontInfo.ts `EDITOR_FONT_DEFAULTS.fontFamily`.
-const DEFAULT_FONT_FAMILY: &str = if cfg!(target_os = "macos") {
+pub(crate) const DEFAULT_FONT_FAMILY: &str = if cfg!(target_os = "macos") {
     "Menlo, Monaco, 'Courier New', monospace"
 } else if cfg!(windows) {
     "Consolas, 'Courier New', monospace"

@@ -8,8 +8,8 @@ use super::cursor::{column_from_visible, visible_column_from_column};
 use super::minimap::is_full_width_character;
 use super::{Position, Selection};
 
-/// `EDITOR_FONT_DEFAULTS.fontFamily` on macOS.
-pub const DEFAULT_FONT_FAMILY: &str = "Menlo, Monaco, 'Courier New', monospace";
+/// `EDITOR_FONT_DEFAULTS.fontFamily` of the platform.
+pub const DEFAULT_FONT_FAMILY: &str = crate::workbench::editor_options::DEFAULT_FONT_FAMILY;
 
 /// A token of a line for the HTML copy: where it ends (chars), its foreground color id and font style bits
 /// (`MetadataConsts` order: italic 1, bold 2, underline 4, strikethrough 8).

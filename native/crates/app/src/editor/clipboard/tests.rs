@@ -290,12 +290,12 @@ fn rich_text_wraps_the_lines_in_the_editor_font_and_colors() {
     assert_eq!(mode, "typescript");
     assert_eq!(
         html,
-        "<div style=\"color: #000000;background-color: #ffffff;font-family: Menlo, Monaco, 'Courier New', monospace;font-weight: normal;font-size: 12px;line-height: 18px;white-space: pre;\"><div><span style=\"color: #ff0000;\">a;</span></div><br><div><span style=\"color: #ff0000;\">b</span></div></div>"
+        format!("<div style=\"color: #000000;background-color: #ffffff;font-family: {DEFAULT_FONT_FAMILY};font-weight: normal;font-size: 12px;line-height: 18px;white-space: pre;\"><div><span style=\"color: #ff0000;\">a;</span></div><br><div><span style=\"color: #ff0000;\">b</span></div></div>")
     );
     assert!(rich_text_to_copy(&lines, "plaintext", &[sel(1, 1, 1, 2)], true, &font, &color_map(), 4, tokens).is_none());
     assert!(rich_text_to_copy(&lines, "typescript", &[sel(1, 1, 1, 1)], false, &font, &color_map(), 4, tokens).is_none());
     assert!(rich_text_to_copy(&lines, "typescript", &[sel(1, 1, 1, 2), sel(3, 1, 3, 2)], true, &font, &color_map(), 4, tokens).is_none());
     let zoomed = font_info(Some(serde_json::json!("Fira Code")), Some(serde_json::json!("bold")), Some(serde_json::json!(14)), Some(serde_json::json!(1.2)), 1.1);
-    assert_eq!((html_font_family(&zoomed.family), zoomed.weight.as_str(), zoomed.size, zoomed.line_height), ("'Fira Code', Menlo, Monaco, 'Courier New', monospace".to_string(), "bold", 14. * 1.1, 17. * 1.1));
+    assert_eq!((html_font_family(&zoomed.family), zoomed.weight.as_str(), zoomed.size, zoomed.line_height), (format!("'Fira Code', {DEFAULT_FONT_FAMILY}"), "bold", 14. * 1.1, 17. * 1.1));
     assert_eq!(html_font_family("a;b"), DEFAULT_FONT_FAMILY);
 }

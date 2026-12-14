@@ -522,16 +522,25 @@ pub fn byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 
+/// fonts.ts `DEFAULT_FONT_FAMILY`: the workbench's font on each platform.
+const WORKBENCH_FONT_FAMILY: &str = if cfg!(windows) {
+    "\"Segoe WPC\", \"Segoe UI\", sans-serif"
+} else if cfg!(target_os = "macos") {
+    "-apple-system, BlinkMacSystemFont, sans-serif"
+} else {
+    "system-ui, \"Ubuntu\", \"Droid Sans\", sans-serif"
+};
+
 /// themeing.ts `getWebviewThemeData`: the `styles` message of the host page.
 pub fn theme_data(theme: &Theme, theme_label: &str, editor: &Value, underline_links: bool, reduce_motion: bool) -> Value {
     let mut styles = serde_json::Map::new();
     let font = |key: &str| editor[key].as_str().filter(|value| !value.is_empty()).map(str::to_string);
-    styles.insert("vscode-font-family".into(), json!("-apple-system, BlinkMacSystemFont, sans-serif"));
+    styles.insert("vscode-font-family".into(), json!(WORKBENCH_FONT_FAMILY));
     styles.insert("vscode-font-weight".into(), json!("normal"));
     styles.insert("vscode-font-size".into(), json!("13px"));
-    styles.insert("vscode-editor-font-family".into(), json!(font("fontFamily").unwrap_or("Menlo, Monaco, 'Courier New', monospace".into())));
+    styles.insert("vscode-editor-font-family".into(), json!(font("fontFamily").unwrap_or(crate::workbench::editor_options::DEFAULT_FONT_FAMILY.into())));
     styles.insert("vscode-editor-font-weight".into(), json!(font("fontWeight").unwrap_or("normal".into())));
-    let font_size = editor["fontSize"].as_f64().filter(|size| *size != 0.).unwrap_or(12.);
+    let font_size = editor["fontSize"].as_f64().filter(|size| *size != 0.).unwrap_or(f64::from(crate::workbench::editor_options::DEFAULT_FONT_SIZE));
     styles.insert("vscode-editor-font-size".into(), json!(format!("{font_size}px")));
     styles.insert("text-link-decoration".into(), json!(if underline_links { "underline" } else { "none" }));
     for id in include_str!("webview/color_ids.txt").lines() {
@@ -741,7 +750,7 @@ const FIND_SCRIPT: &str = r#"(theme, icons) => {
   const post = (channel, data) => native.postMessage(JSON.stringify({ channel, data }));
   const style = document.createElement('style');
   style.textContent = `
-    .simple-find-part-wrapper { overflow: hidden; z-index: 10; position: absolute; top: 0; right: 18px; max-width: calc(100% - 28px - 28px - 8px); pointer-events: none; padding: 0 10px 10px; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    .simple-find-part-wrapper { overflow: hidden; z-index: 10; position: absolute; top: 0; right: 18px; max-width: calc(100% - 28px - 28px - 8px); pointer-events: none; padding: 0 10px 10px; font-family: var(--vscode-font-family); }
     .simple-find-part { visibility: hidden; z-index: 10; position: relative; top: -45px; display: flex; padding: 4px; align-items: center; pointer-events: all; transition: top 200ms linear; background-color: var(--vscode-editorWidget-background); color: var(--vscode-editorWidget-foreground); box-shadow: 0 0 8px 2px var(--vscode-widget-shadow); border: 1px solid var(--vscode-widget-border, transparent); border-top: none; border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; font-size: 12px; }
     .simple-find-part.visible { visibility: visible; }
     .simple-find-part.visible-transition { top: 0; }

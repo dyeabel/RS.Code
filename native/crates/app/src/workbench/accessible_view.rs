@@ -946,7 +946,7 @@ impl Workbench {
         let selection_color = self.color("editor.selectionBackground");
         let cursor_color = self.color("editorCursor.foreground");
         let view_focused = self.accessibility.view.focus.is_focused(window);
-        let mut text = div().relative().size_full().overflow_hidden().pt(px(PADDING)).pl(px(LINE_DECORATIONS_WIDTH)).font_family("Menlo").text_size(px(12.)).line_height(px(LINE_HEIGHT)).text_color(self.color("editor.foreground"));
+        let mut text = div().relative().size_full().overflow_hidden().pt(px(PADDING)).pl(px(LINE_DECORATIONS_WIDTH)).font_family(super::editor_view::font_info::resolve_family(super::editor_options::DEFAULT_FONT_FAMILY, window)).text_size(px(12.)).line_height(px(LINE_HEIGHT)).text_color(self.color("editor.foreground"));
         let (start, end) = (shown.selection.start(), shown.selection.end());
         for line in shown.top_line..(shown.top_line + visible_lines).min(shown.lines.len()) {
             let chars: Vec<char> = shown.lines[line].chars().collect();

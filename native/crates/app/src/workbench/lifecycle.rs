@@ -102,6 +102,13 @@ impl Workbench {
             if cx.windows().into_iter().filter(|handle| handle.downcast::<Workbench>().is_some()).count() == 1 {
                 let state = workbench.window_state(window, cx);
                 cx.set_global(LastClosedWindow(Some(state)));
+                // rscode#378: on Windows and Linux the last window's close quits the app (`window-all-closed`), and
+                // windowsStateHandler.ts saves on that quit's `onBeforeShutdown`; GPUI's LastWindowClosed quit runs
+                // no `quit_all_windows`, so the state is saved here (this window is checked out, so its state is the
+                // `LastClosedWindow` just set).
+                if cfg!(not(target_os = "macos")) && !workbench.extension_development {
+                    save_windows_state(cx);
+                }
             }
             workbench.lifecycle.window_closed = true;
             workbench.delete_wait_markers();

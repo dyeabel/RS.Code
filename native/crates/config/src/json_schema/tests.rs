@@ -129,3 +129,21 @@ fn referenced_schemas_list_an_installed_extension_s_contributions() {
     assert_eq!(items["oneOf"][0]["properties"]["osx"]["$ref"], "#/definitions/port:launch:platform");
     assert_eq!(items["defaultSnippets"][0]["label"], "Port: Launch");
 }
+
+/// rscode#450: configuration-editing validates .vscode/extensions.json against `vscode://schemas/extensions`, which
+/// has to be served, with its identifier pattern intact.
+#[test]
+fn the_extensions_file_schema_is_served() {
+    let schema: Value = serde_json::from_str(&referenced_schema(&Registry::with_extensions(&[]), "vscode://schemas/extensions").unwrap()).unwrap();
+    assert_eq!(schema["id"], "vscode://schemas/extensions");
+    assert_eq!(schema["additionalProperties"], false);
+    let items = |key: &str| {
+        let items = &schema["properties"][key]["items"];
+        match items["$ref"].as_str() {
+            Some(reference) => schema["$defs"][reference.trim_start_matches("#/$defs/")].clone(),
+            None => items.clone(),
+        }
+    };
+    assert_eq!(items("recommendations")["pattern"], r"^([a-z0-9A-Z][a-z0-9-A-Z]*)\.([a-z0-9A-Z][a-z0-9-A-Z]*)$");
+    assert_eq!(items("unwantedRecommendations")["pattern"], items("recommendations")["pattern"]);
+}

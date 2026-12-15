@@ -46,6 +46,11 @@ pub struct WebviewPanels {
     view_states: Value,
     /// The panel whose `webview/context` menu showed last, where its Cut, Copy and Paste run.
     context_menu_panel: Option<String>,
+    /// The bounds of the GPUI overlays painted this frame (`webview_overlay_marker`), which the webviews leave holes
+    /// for on Windows.
+    overlays: std::rc::Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>>,
+    /// Holes were cut last frame: the next one with no overlay gives the webviews back whole.
+    holes_cut: bool,
 }
 
 /// webviewEditorInput.ts `WebviewInput.resource`: `webview-panel/webview-<providerId>-<resourceId>`, the provider id
@@ -314,9 +319,32 @@ impl Workbench {
     }
 
     /// Native views draw over GPUI's layer: a quick input, menu or dialog on top of a webview would be hidden.
-    /// shortcut: the webview hides under these overlays, where Electron draws them over its iframe.
+    /// shortcut: the webview hides under these overlays, where Electron draws them over its iframe. On Windows a menu
+    /// or the quick input cuts a hole into the webview instead (`apply_webview_holes`).
     pub(super) fn webview_covered(&self) -> bool {
-        self.quick_inputs.current().is_some() || self.keybindings_editor.open || self.context_menu.is_some() || !self.dialogs.is_empty()
+        let holes = cfg!(target_os = "windows");
+        (!holes && (self.quick_inputs.current().is_some() || self.context_menu.is_some())) || self.keybindings_editor.open || !self.dialogs.is_empty()
+    }
+
+    /// An element filling its parent that reports the parent's bounds as an overlay over the webviews.
+    pub(super) fn webview_overlay_marker(&self) -> impl IntoElement {
+        let overlays = self.webview_panels.overlays.clone();
+        canvas(move |bounds, _, _| overlays.borrow_mut().push(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+    }
+
+    /// Windows, after a frame painted: each shown webview leaves a hole where a menu or the quick input is.
+    #[cfg(target_os = "windows")]
+    fn apply_webview_holes(&mut self, window: &Window) {
+        let mut overlays = self.webview_panels.overlays.borrow().clone();
+        if self.quick_inputs.current().is_some() {
+            overlays.push(self.quick_inputs.bounds.get());
+        }
+        self.webview_panels.holes_cut = !overlays.is_empty();
+        for panel in &self.webview_panels.panels {
+            if let Some(webview) = &panel.webview {
+                webview.set_overlay_holes(window, &overlays);
+            }
+        }
     }
 
     /// Runs each render: the active panel's webview exists, the others hide or are released, and a webview
@@ -331,6 +359,13 @@ impl Workbench {
         let modal = self.modal_group_open().then(|| self.editors.group_tabs(crate::editor::MODAL_GROUP)).and_then(|(editors, active)| active.map(|index| &editors[index]));
         let modal = modal.map(|editor| (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id));
         let gpui_focused = window.focused(cx).is_some();
+        // The overlays paint after this render: their holes are cut once the frame is drawn.
+        self.webview_panels.overlays.borrow_mut().clear();
+        #[cfg(target_os = "windows")]
+        if self.context_menu.is_some() || self.quick_inputs.current().is_some() || self.webview_panels.holes_cut {
+            let workbench = cx.entity();
+            window.on_next_frame(move |window, cx| workbench.update(cx, |workbench, _| workbench.apply_webview_holes(window)));
+        }
         let mut created = Vec::new();
         let mut revived = Vec::new();
         for panel in &mut self.webview_panels.panels {

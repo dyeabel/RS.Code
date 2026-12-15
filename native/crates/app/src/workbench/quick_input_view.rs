@@ -66,7 +66,7 @@ pub struct QuickInputs {
     /// The pointer's offset from the widget's top left while the title or header is dragged.
     drag: Option<Point<Pixels>>,
     /// The widget's padding box as last painted.
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl QuickInputs {

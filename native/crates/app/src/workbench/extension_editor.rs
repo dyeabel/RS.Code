@@ -64,6 +64,11 @@ pub struct ExtensionEditor {
 const EXTENSION_PAGE: &str = "extension-page";
 
 impl Workbench {
+    /// The extension editors' readme and changelog webviews.
+    pub(super) fn extension_editor_webviews(&self) -> impl Iterator<Item = &Webview> {
+        self.extension_editors.iter().filter_map(|editor| editor.webview.as_ref().map(|(_, webview)| webview))
+    }
+
     /// `openExtension`: the extension's editor, reused when it is open; a click in the list opens it as preview.
     pub(super) fn open_extension_editor(&mut self, extension: Extension, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = extension.identifier().id;

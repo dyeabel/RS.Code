@@ -68,7 +68,7 @@ pub struct Host {
     /// The webview was dropped: a controller arriving later is closed at once.
     closed: Cell<bool>,
     /// The overlays cut out of the window last, in the parent's physical pixels.
-    holes: RefCell<Vec<RECT>>,
+    holes: RefCell<(Option<RECT>, Vec<RECT>)>,
 }
 
 impl Host {
@@ -87,10 +87,11 @@ impl Host {
     /// Cuts `holes` (the parent's physical pixels) out of the window, so GPUI's menus and quick input drawn under it
     /// show through; none gives the whole window back.
     fn set_holes(&self, holes: Vec<RECT>) {
-        if *self.holes.borrow() == holes {
+        let frame = self.frame.get();
+        // The region is in the window's own coordinates: a moved frame recuts the same holes.
+        if *self.holes.borrow() == (frame, holes.clone()) {
             return;
         }
-        let frame = self.frame.get();
         // SAFETY: GDI regions this function owns until SetWindowRgn takes the combined one; the window is this host's.
         unsafe {
             match frame.filter(|_| !holes.is_empty()) {
@@ -108,7 +109,7 @@ impl Host {
                 }
             }
         }
-        *self.holes.borrow_mut() = holes;
+        *self.holes.borrow_mut() = (frame, holes);
     }
 
     fn set_visible(&self, visible: bool) {

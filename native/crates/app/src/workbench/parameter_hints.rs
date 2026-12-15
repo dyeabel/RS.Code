@@ -414,6 +414,7 @@ impl Workbench {
             })));
         let widget = div()
             .id("parameter-hints")
+            .child(self.webview_overlay_marker())
             .absolute()
             .left(px(left))
             .top(px(top))

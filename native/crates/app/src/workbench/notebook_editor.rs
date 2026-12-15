@@ -119,6 +119,11 @@ pub struct NotebookViews {
 
 impl NotebookViews {
     /// The back layers' webviews.
+    pub(super) fn webviews(&self) -> impl Iterator<Item = &Webview> {
+        self.views.values().filter_map(|view| view.webview.as_ref()).map(|back_layer| &back_layer.webview)
+    }
+
+    /// The back layers' webviews.
     pub(super) fn webviews_mut(&mut self) -> impl Iterator<Item = &mut Webview> {
         self.views.values_mut().filter_map(|view| view.webview.as_mut()).map(|back_layer| &mut back_layer.webview)
     }

@@ -129,6 +129,7 @@ impl Workbench {
         .inset_0();
         let widget = div()
             .id("content-hover")
+            .child(self.webview_overlay_marker())
             .debug_selector(|| "content-hover".into())
             .track_focus(&self.content_hover_focus)
             .absolute()

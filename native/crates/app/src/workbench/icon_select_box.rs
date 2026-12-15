@@ -374,6 +374,7 @@ impl Workbench {
         let radius = 3.;
         let panel = div()
             .id("icon-select-box")
+            .child(self.webview_overlay_marker())
             .absolute()
             .left(px(layout.origin.x))
             .top(px(layout.origin.y))

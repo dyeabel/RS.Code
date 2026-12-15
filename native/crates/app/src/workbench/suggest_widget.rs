@@ -418,6 +418,7 @@ impl Workbench {
         let high_contrast = self.theme.kind.is_high_contrast();
         let mut widget = div()
             .id("suggest-widget")
+            .child(self.webview_overlay_marker())
             .debug_selector(|| "suggest-widget".into())
             .absolute()
             .left(px(left))
@@ -609,6 +610,7 @@ impl Workbench {
         .inset_0();
         let details = div()
             .id("suggest-details")
+            .child(self.webview_overlay_marker())
             .debug_selector(|| "suggest-details".into())
             .absolute()
             .left(px(left))

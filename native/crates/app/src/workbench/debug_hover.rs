@@ -465,6 +465,7 @@ impl Workbench {
         let radius = super::content_hover_view::RADIUS;
         let widget = div()
             .id("debug-hover")
+            .child(self.webview_overlay_marker())
             .debug_selector(|| "debug-hover".into())
             .track_focus(&self.debug_hover_focus)
             .absolute()

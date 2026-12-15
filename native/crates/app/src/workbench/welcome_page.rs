@@ -79,6 +79,11 @@ struct MediaWebview {
 }
 
 impl Workbench {
+    /// The walkthrough step's media webview.
+    pub(super) fn welcome_media_webview(&self) -> Option<&Webview> {
+        self.welcome.media.as_ref().map(|media| &media.webview)
+    }
+
     pub(super) fn register_welcome_page_commands(&mut self) {
         self.commands.register("workbench.action.openWalkthrough", |workbench, args, window, cx| {
             workbench.open_walkthrough(args.first(), window, cx);

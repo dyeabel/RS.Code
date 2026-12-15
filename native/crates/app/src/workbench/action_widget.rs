@@ -344,6 +344,7 @@ impl Workbench {
         });
         let widget = div()
             .id("action-widget")
+            .child(self.webview_overlay_marker())
             .track_focus(&focus)
             .absolute()
             .left(px(left))

@@ -460,6 +460,7 @@ impl Workbench {
         .h(px(ARROW_SIZE));
         let tree = div()
             .id("breadcrumbs-picker-tree")
+            .child(self.webview_overlay_marker())
             .debug_selector(|| "breadcrumbs-picker-tree".into())
             .track_focus(&picker.focus)
             // breadcrumbsPicker.ts `_layout` sets the content-box width; the 1px border is outside it.

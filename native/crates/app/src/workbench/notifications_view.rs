@@ -559,7 +559,7 @@ impl Workbench {
                 }
             }).into_any_element())
         }).collect::<Vec<_>>();
-        let container = div().id("notification-toasts").debug_selector(|| "notification-toasts".into()).role(gpui::Role::List).aria_label("Notification Toast").flex().flex_col().occlude().track_focus(&self.notifications.focus).children(toasts);
+        let container = div().id("notification-toasts").debug_selector(|| "notification-toasts".into()).role(gpui::Role::List).aria_label("Notification Toast").flex().flex_col().occlude().track_focus(&self.notifications.focus).child(self.webview_overlay_marker()).children(toasts);
         Some(place(container, position, TOASTS_OFFSET, self.is_status_bar_visible()).into_any_element())
     }
 
@@ -613,6 +613,7 @@ impl Workbench {
         }).collect::<Vec<_>>();
         div()
             .id("notifications-center")
+            .child(self.webview_overlay_marker())
             .w(px(WIDTH + 2.))
             .border_1()
             .border_color(self.color("notificationCenter.border"))

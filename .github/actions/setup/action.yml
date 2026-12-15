@@ -128,12 +128,23 @@ runs:
       with:
         path: upstream
         key: upstream-1.150.0-pnpm12.16.0-node24-trimmed-${{ runner.os }}-${{ runner.arch }}
+    # Windows keeps its pnpm store instead (RS.Code's fork-release.yml): the install links the packages instead of
+    # downloading them. The store sits on the checkout's drive, where pnpm hard-links from it.
+    - id: pnpm-store
+      if: inputs.upstream-mode == 'full' && runner.os == 'Windows'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pnpm-store
+        key: pnpm-store-1.150.0-pnpm12.16.0-${{ runner.os }}-${{ runner.arch }}
     - name: VS Code 1.150.0
       if: inputs.upstream-mode == 'full' && steps.upstream.outputs.cache-hit != 'true'
       shell: bash
       # @vscode/ripgrep's postinstall downloads from the GitHub API, which answers 403 to runners without a token.
       env:
         GITHUB_TOKEN: ${{ github.token }}
+        # pnpm reads its settings from these; the nested installs of upstream's postinstall share the store too.
+        npm_config_store_dir: ${{ runner.os == 'Windows' && format('{0}/pnpm-store', runner.temp) || '' }}
+        pnpm_config_store_dir: ${{ runner.os == 'Windows' && format('{0}/pnpm-store', runner.temp) || '' }}
       run: |
         git clone --branch 1.150.0 --depth 1 https://github.com/microsoft/vscode upstream
         cd upstream
@@ -141,6 +152,11 @@ runs:
         npx -y pnpm@12.16.0 run compile
         # Nothing the tests, build-exthost or the smoke run read (port/notes.md "CI"): about half of the cache.
         rm -rf .git out build/node_modules node_modules/.pnpm/{electron@,@openai+codex,@github+copilot,@anthropic-ai+claude-agent-sdk,@microsoft+copilot-sdk,foundry-local-sdk}*
+    - if: inputs.upstream-mode == 'full' && runner.os == 'Windows' && steps.pnpm-store.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pnpm-store
+        key: ${{ steps.pnpm-store.outputs.cache-primary-key }}
     # Saved here, not in a post step, so a failing test run later in the job still keeps it.
     - if: inputs.upstream-mode == 'full' && runner.os != 'Windows' && steps.upstream.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

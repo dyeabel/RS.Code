@@ -333,7 +333,7 @@ impl Workbench {
         canvas(move |bounds, _, _| overlays.borrow_mut().push(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
     }
 
-    /// Windows, after a frame painted: each shown webview leaves a hole where a menu or the quick input is.
+    /// Windows, after a frame painted: each shown webview leaves a hole where a menu, hover or the quick input is.
     #[cfg(target_os = "windows")]
     fn apply_webview_holes(&mut self, window: &Window) {
         let mut overlays = self.webview_panels.overlays.borrow().clone();
@@ -363,7 +363,7 @@ impl Workbench {
         // The overlays paint after this render: their holes are cut once the frame is drawn.
         self.webview_panels.overlays.borrow_mut().clear();
         #[cfg(target_os = "windows")]
-        if self.context_menu.is_some() || self.quick_inputs.current().is_some() || !self.dialogs.is_empty() || self.webview_panels.holes_cut {
+        if self.context_menu.is_some() || self.quick_inputs.current().is_some() || !self.dialogs.is_empty() || self.hovers.is_shown() || self.webview_panels.holes_cut {
             let workbench = cx.entity();
             window.on_next_frame(move |window, cx| workbench.update(cx, |workbench, _| workbench.apply_webview_holes(window)));
         }
@@ -1133,7 +1133,8 @@ mod tests {
 
         let dialog = CustomDialog { icon: "warning", message: "Trust?".into(), detail: None, details: Vec::new(), inputs: Vec::new(), checkbox: None, checkbox_checked: false, buttons: vec![DialogButton { label: "OK".into(), detail: None }], cancel: Some(0) };
         let _answer = workbench.update(cx, |workbench, cx| workbench.show_custom_dialog(dialog, cx));
-        assert!(covered(cx));
+        // Windows cuts a hole into the webview for the dialog instead (`apply_webview_holes`).
+        assert_eq!(covered(cx), !cfg!(target_os = "windows"));
 
         workbench.update(cx, |workbench, cx| workbench.close_custom_dialog(0, cx));
         assert!(!covered(cx));

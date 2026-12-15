@@ -737,6 +737,8 @@ impl Workbench {
                 }
             }));
         let caret = layout.pointer.filter(|_| !measuring).map(|offset| self.hover_pointer(layout.side, layout.origin, size, offset));
+        // Windows: the webviews leave a hole where the hover is.
+        let panel = panel.when(!measuring, |panel| panel.child(self.webview_overlay_marker()));
         let widget = div().absolute().inset_0().child(panel).children(caret);
         let element = match hover.fade_in {
             true => widget.with_animation(("hover-fade-in", hover.serial), Animation::new(Duration::from_millis(100)), |widget, delta| widget.opacity(delta)).into_any_element(),

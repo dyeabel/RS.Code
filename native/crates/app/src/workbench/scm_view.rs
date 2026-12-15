@@ -119,6 +119,8 @@ pub struct ScmView {
     collapsed: HashSet<(u64, u64)>,
     /// The selected row: provider, group, resource handle (`None` for the group row).
     pub selected: Option<(u64, u64, Option<u64>)>,
+    /// The resource row under the pointer, whose inline actions show (scm.css `.actions` on `:hover`).
+    hovered: Option<(u64, u64, Option<u64>)>,
     /// The handle the input box shows, so a provider switch reloads it.
     shown_input: Option<u64>,
     /// Collapsed tree-mode folders: provider, group and the folder relative to the root.
@@ -162,6 +164,7 @@ impl ScmView {
             input_models: HashMap::new(),
             collapsed: HashSet::new(),
             selected: None,
+            hovered: None,
             shown_input: None,
             collapsed_folders: HashSet::new(),
             focused: None,
@@ -1340,6 +1343,7 @@ impl Workbench {
         let icon = self.file_icons.as_ref().and_then(|icons| icons.file_icon(&path, &language, self.theme.kind, 13., ROW_HEIGHT, foreground)).unwrap_or_else(|| div().w(px(16.)));
         let key = (provider.handle, group.handle, Some(resource.handle));
         let selected = self.scm.selected == Some(key);
+        let hovered = self.scm.hovered == Some(key);
         let id = gpui::SharedString::from(format!("scm-resource-{}-{}-{}", provider.handle, group.handle, resource.handle));
         let handles = (provider.handle, group.handle, resource.handle);
         let editor_command = resource.command.clone().filter(|command| matches!(command["id"].as_str(), Some("_workbench.open" | "_workbench.diff")));
@@ -1359,6 +1363,14 @@ impl Workbench {
             .when(resource.faded, |row| row.opacity(0.7))
             .when(selected, |row| row.bg(self.color("list.inactiveSelectionBackground")))
             .hover(|row| row.bg(self.color("list.hoverBackground")))
+            .on_hover(cx.listener(move |workbench, hovered: &bool, _, cx| {
+                match (*hovered, workbench.scm.hovered == Some(key)) {
+                    (true, false) => workbench.scm.hovered = Some(key),
+                    (false, true) => workbench.scm.hovered = None,
+                    _ => return,
+                }
+                cx.notify();
+            }))
             .on_click(cx.listener(move |workbench, event: &ClickEvent, window, cx| {
                 workbench.focus_scm_repository(Some(key.0));
                 workbench.scm.selected = Some(key);
@@ -1379,9 +1391,11 @@ impl Workbench {
             .child(self.hover_target(gpui::SharedString::from(format!("{id}-hover")), HoverContent::Text(title), HoverOptions::mouse()))
             .child(icon.mr(px(6.)))
             // scmViewPane.ts `fileDecorations: { colors: false }`: only the letter takes the decoration's color.
-            .child(div().flex_none().whitespace_nowrap().when(resource.strike_through, |name| name.line_through()).child(name))
-            .child(div().flex_1().min_w_0().ml(px(6.)).overflow_hidden().whitespace_nowrap().text_size(px(12.)).opacity(0.7).child(folder))
-            .child(div().invisible().group_hover(id, |actions| actions.visible()).child(actions))
+            // iconLabel.css: the name and description share one ellipsized line; the description gives way first.
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(resource.strike_through, |name| name.line_through()).child(name))
+            .child(div().flex_1().min_w_0().ml(px(6.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.)).opacity(0.7).child(folder))
+            // scm.css `.actions { display: none }` but on a hovered or selected row: hidden ones take no room.
+            .when(selected || hovered, |row| row.child(div().flex_none().child(actions)))
             // scm.css `.monaco-icon-label::after`: a centered 16px box 5px after the label, at fontRamp.css's 11px; 1.148.0
             // `alignBadgeLastCharacter` centers only the last character there, the text before it on its left.
             .children(letter.map(|(letter, color)| {

@@ -762,13 +762,45 @@ mod ref_picker;
 
 pub use ref_picker::RefPicker;
 
-/// scmHistory.ts `toHistoryItemHoverContent` without the injected references: the message, or the tooltip the provider
-/// gives (git's hover.ts `getHistoryItemHover`: author, message, short stats, commands, each section trusted by itself).
+/// scmHistory.ts `toHistoryItemHoverContent` with `includeReferences`: the message, or the tooltip the provider gives
+/// (git's hover.ts `getHistoryItemHover`: author, message, short stats, commands, each section trusted by itself), its
+/// sections with the references as colored labels before the last one, the commands.
 fn history_item_hover(item: &HistoryItem) -> HoverContent {
     match &item.tooltip {
+        Some(Value::Array(sections)) if !item.references.is_empty() => {
+            let mut sections = sections.clone();
+            sections.insert(sections.len().saturating_sub(1), references_markdown(&item.references));
+            HoverContent::Markdown(Value::Array(sections))
+        }
         Some(tooltip) => HoverContent::Markdown(tooltip.clone()),
         None => HoverContent::Text(item.message.clone()),
     }
+}
+
+/// The references section of `toHistoryItemHoverContent`: per reference a span in its color (the default label colors
+/// without one) with its icon and name, then a rule.
+fn references_markdown(references: &[HistoryItemRef]) -> Value {
+    let css = |id: &str| format!("var(--vscode-{})", id.replace('.', "-"));
+    let mut value = String::new();
+    for reference in references {
+        let (foreground, background) = match reference.color {
+            Some(color) => (css("scmGraph.historyItemHoverLabelForeground"), css(color)),
+            None => (css("scmGraph.historyItemHoverDefaultLabelForeground"), css("scmGraph.historyItemHoverDefaultLabelBackground")),
+        };
+        let icon = theme_icon(reference).unwrap_or_default();
+        let title = reference.name.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;").replace('$', "&#36;");
+        value.push_str(&format!("<span title=\"{title}\" style=\"color:{foreground};background-color:{background};border-radius:10px;\">&nbsp;$({icon})&nbsp;"));
+        // MarkdownString.appendText: the name is text, its markdown characters escaped.
+        for c in reference.name.chars() {
+            if "\\`*_{}[]()#+-!~$".contains(c) {
+                value.push('\\');
+            }
+            value.push(c);
+        }
+        value.push_str("&nbsp;&nbsp;</span>");
+    }
+    value.push_str("\n\n---\n\n");
+    serde_json::json!({ "value": value, "supportHtml": true, "supportThemeIcons": true })
 }
 
 #[cfg(test)]

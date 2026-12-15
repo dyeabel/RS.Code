@@ -42,6 +42,9 @@ pub struct Span {
     pub link_index: usize,
     /// The link has the keyboard focus (`a:focus`); the workbench hover sets it, parsing never does.
     pub focused: bool,
+    /// A `<span style>`'s `color` and `background-color` with `supportHtml`: `#hex` or `var(--vscode-<color id>)`.
+    pub color: Option<String>,
+    pub background: Option<String>,
 }
 
 /// `IMarkdownString` with the fields the renderer reads.
@@ -49,11 +52,13 @@ pub struct MarkdownString<'a> {
     pub value: &'a str,
     pub is_trusted: &'a Value,
     pub support_theme_icons: bool,
+    /// `supportHtml`: the `<span style>` the sanitizer keeps (`allowedMarkdownHtmlAttributes`) colors its text.
+    pub support_html: bool,
 }
 
 impl<'a> MarkdownString<'a> {
     pub fn from_value(value: &'a Value) -> Self {
-        MarkdownString { value: value["value"].as_str().unwrap_or_default(), is_trusted: &value["isTrusted"], support_theme_icons: value["supportThemeIcons"] == true }
+        MarkdownString { value: value["value"].as_str().unwrap_or_default(), is_trusted: &value["isTrusted"], support_theme_icons: value["supportThemeIcons"] == true, support_html: value["supportHtml"] == true }
     }
 
     /// `isTrusted`: `true`, or `{ enabledCommands }` naming the command.
@@ -144,6 +149,8 @@ enum Style {
     Italic,
     Strike,
     Link(Option<String>, usize),
+    /// An open `<span>`, with the colors of its kept `style`.
+    Html { color: Option<String>, background: Option<String> },
 }
 
 struct Builder<'a, 'b> {
@@ -166,6 +173,7 @@ impl Builder<'_, '_> {
             Event::SoftBreak => self.text(" ", false),
             Event::HardBreak => self.text("\n", false),
             Event::Rule => self.push_block(Block::Rule),
+            Event::InlineHtml(html) if self.markdown.support_html => self.inline_html(&html),
             Event::Html(_) | Event::InlineHtml(_) | Event::FootnoteReference(_) | Event::TaskListMarker(_) => {}
             Event::InlineMath(text) | Event::DisplayMath(text) => self.text(&text, false),
         }
@@ -281,6 +289,10 @@ impl Builder<'_, '_> {
                 Style::Italic => span.italic = true,
                 Style::Strike => span.strike = true,
                 Style::Link(link, index) => (span.link, span.link_index) = (link.clone(), *index),
+                Style::Html { color, background } => {
+                    span.color = color.clone().or(span.color.take());
+                    span.background = background.clone().or(span.background.take());
+                }
             }
         }
         let support_icons = self.markdown.support_theme_icons && !code;
@@ -303,6 +315,20 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// `<span …>` and `</span>` with `supportHtml`; other tags render nothing, as the sanitizer drops them.
+    fn inline_html(&mut self, html: &str) {
+        let tag = html.trim();
+        if tag.eq_ignore_ascii_case("</span>") {
+            if let Some(index) = self.styles.iter().rposition(|style| matches!(style, Style::Html { .. })) {
+                self.styles.remove(index);
+            }
+            return;
+        }
+        let Some(attributes) = tag.strip_prefix("<span").filter(|rest| rest.starts_with([' ', '>'])).and_then(|rest| rest.strip_suffix('>')) else { return };
+        let (color, background) = span_style(attributes);
+        self.styles.push(Style::Html { color, background });
+    }
+
     /// The link checks of `renderMarkdown`: `data:` and `javascript:` links, and `command:` links the string does not
     /// trust, drop to their text.
     fn allowed_link(&self, href: &str) -> Option<String> {
@@ -319,6 +345,39 @@ impl Builder<'_, '_> {
         }
         Some(href.to_owned())
     }
+}
+
+/// The `color` and `background-color` of a span's `style` attribute when markdownRenderer.ts
+/// `allowedMarkdownHtmlAttributes` keeps it: `color:X;`, `background-color:X;`, `display:inline-block;` and
+/// `border-radius:Npx;` in that order, each optional, X a `#hex` or `var(--vscode-…)`. Any other style is dropped.
+fn span_style(attributes: &str) -> (Option<String>, Option<String>) {
+    let Some(start) = attributes.find("style=\"") else { return (None, None) };
+    let rest = &attributes[start + 7..];
+    let Some(end) = rest.find('"') else { return (None, None) };
+    let mut style = &rest[..end];
+    let is_value = |value: &str| {
+        let hex = value.strip_prefix('#').is_some_and(|digits| !digits.is_empty() && digits.chars().all(|digit| digit.is_ascii_hexdigit()));
+        let variable = value.strip_prefix("var(--vscode").and_then(|name| name.strip_suffix(')')).is_some_and(|name| {
+            !name.is_empty() && name.split('-').skip(1).all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric())) && name.starts_with('-')
+        });
+        hex || variable
+    };
+    let mut take = |property: &str| -> Option<String> {
+        let value = style.strip_prefix(property)?.strip_prefix(':')?;
+        let end = value.find(';')?;
+        let found = value[..end].to_owned();
+        style = &value[end + 1..];
+        Some(found)
+    };
+    let color = take("color");
+    let background = take("background-color");
+    let _ = take("display").filter(|display| display == "inline-block");
+    let radius = take("border-radius");
+    let valid = color.as_deref().is_none_or(is_value)
+        && background.as_deref().is_none_or(is_value)
+        && radius.as_deref().is_none_or(|radius| radius.strip_suffix("px").is_some_and(|number| !number.is_empty() && number.chars().all(|digit| digit.is_ascii_digit())))
+        && style.is_empty();
+    if valid { (color, background) } else { (None, None) }
 }
 
 /// The first `$(name)` or `$(name~modifier)` of `text`: the text before it, the codicon id, the rest.

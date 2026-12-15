@@ -145,6 +145,16 @@ impl Workbench {
         row.into_any_element()
     }
 
+    /// A kept span style's color: `#hex`, or `var(--vscode-<id>)`, colorUtils.ts `asCssVariableName` of a theme
+    /// color whose dots became dashes.
+    pub(super) fn css_color(&self, value: &str) -> Option<gpui::Rgba> {
+        if value.starts_with('#') {
+            return crate::theme::parse_hex(value);
+        }
+        let id = value.strip_prefix("var(--vscode-")?.strip_suffix(')')?.replace('-', ".");
+        self.theme.color(&id)
+    }
+
     /// A paragraph's runs: bold, italic, strikethrough, `code` in the editor font with the style's code colors,
     /// links in the style's link color that open on click, a focused one in a 1px `focusBorder` outline.
     /// `joined`: the text goes on in the row of the one before it.
@@ -175,6 +185,12 @@ impl Workbench {
             }
             if span.link.is_some() {
                 run.color = link_color.into();
+            }
+            if let Some(color) = span.color.as_deref().and_then(|color| self.css_color(color)) {
+                run.color = color.into();
+            }
+            if let Some(background) = span.background.as_deref().and_then(|background| self.css_color(background)) {
+                run.background_color = Some(background.into());
             }
             run.font = font;
             run

@@ -101,7 +101,7 @@ impl Workbench {
             .child(self.icon(if expanded { "chevron-down" } else { "chevron-right" }, TWISTIE, 16., foreground))
             // explorerViewer.ts as the Explorer: a theme without folder icons (Seti) puts the label right after the twistie.
             .children(icon.map(|icon| icon.ml(px(3.))))
-            .child(div().flex_1().min_w_0().ml(px(label_margin)).overflow_hidden().whitespace_nowrap().child(label))
+            .child(div().flex_1().min_w_0().ml(px(label_margin)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(label))
             .child(div().invisible().group_hover(id, |actions| actions.visible()).child(actions))
             .children(badge)
     }

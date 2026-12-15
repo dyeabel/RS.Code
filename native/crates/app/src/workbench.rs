@@ -2294,7 +2294,7 @@ impl Workbench {
         header_case(text, self.setting("workbench.experimental.modernUIUppercaseViewHeaders") == true, preserve_case)
     }
 
-    /// The letterpress of an empty group, `size` wide (256px, 200px in a part of several groups): the RSCode logo
+    /// The letterpress of an empty group, `size` wide (256px, 200px in a part of several groups): the fork icon
     /// in place of upstream's, in the fill and opacity of upstream's letterpress-*.svg for the theme kind.
     fn watermark(&self, size: f32) -> Div {
         let color = match self.theme.kind {
@@ -2491,7 +2491,7 @@ fn is_tahoe_or_newer() -> bool {
     false
 }
 
-/// gpui draws svgs from paths: the letterpress (port/AppIcon.icon's cursor in one fill, its eyes cut out, cropped to the logo) is
+/// gpui draws svgs from paths: the letterpress (the fork icon's tile, port/tools/fork-icon.py, in one fill with its `</>` and cog cut out) is
 /// written once to the temporary folder.
 fn letterpress_path() -> String {
     static PATH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {

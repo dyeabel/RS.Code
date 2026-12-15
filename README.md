@@ -37,6 +37,8 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - Background blur (backdrop blur) now draws on Direct3D 11.
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
 - Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions.
+- Copy and paste work in webviews (Claude Code and others), images included.
+- Menus, dialogs, the command palette and tooltips now show over webviews instead of hiding them or being hidden.
 
 **Extensions**
 - Icons that extensions bring in their own icon fonts now show, for example GitLens in the activity bar.
@@ -53,6 +55,10 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - The cursor stops blinking while the window is inactive.
 - Emoji in extension decorations are no longer cut off (#526).
 - Reverting a hunk between the diff panes always writes into the modified file (#531).
+- A long modified line in the diff editor stays scrolled right past a short original one (#477).
+- The commit hover in the Source Control graph shows colored insertions and deletions and branch and tag labels (#454).
+- Long file names in the Source Control changes list are shortened, so the status letters stay in one column.
+- The empty editor shows the fork icon as its watermark.
 - Ctrl+J moves focus into the panel and back to the editor (#474).
 - The setting inputs in the Settings editor can be clicked and edited.
 - Added context menus on view headers and in the Problems panel.

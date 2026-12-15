@@ -542,3 +542,39 @@ fn a_press_on_a_fill_zone_places_the_cursor_around_it(cx: &mut TestAppContext) {
     assert_eq!(press(3.75), ("a.txt".to_string(), crate::editor::Position::new(3, 0), true));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// rscode#477: a long modified line next to a short original one scrolls right and stays there; the original side
+/// only limits its own left to its width, which moves nothing (diffEditorEditors.ts syncs on scroll events).
+#[gpui::test]
+fn a_long_modified_line_scrolls_right_past_a_short_original_one(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, point, px};
+    let (dir, workbench, _receiver, cx) = workbench_in("diff-horizontal-scroll", cx);
+    std::fs::write(dir.join("a.txt"), "short line\nsame\n").unwrap();
+    std::fs::write(dir.join("b.txt"), format!("short line {}\nsame\n", "long ".repeat(80))).unwrap();
+    let (a, b) = (file_uri(&dir.join("a.txt")), file_uri(&dir.join("b.txt")));
+    workbench.update(cx, |workbench, _| {
+        let mut settings = workbench.settings.lock().unwrap();
+        settings.update_value_derived("diffEditor.useInlineViewWhenSpaceIsLimited", Some(&json!(false))).unwrap();
+        settings.update_value_derived("editor.wordWrap", Some(&json!("off"))).unwrap();
+    });
+    workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("_workbench.diff", vec![a, b], window, cx)));
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let modified = workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().model_id);
+    let selector: &'static str = format!("text-area-{modified}").leak();
+    let area = cx.debug_bounds(selector).expect("the modified side draws as a code editor");
+    cx.simulate_event(ScrollEvent { position: area.center(), delta: ScrollDelta::Pixels(point(px(-300.), px(0.))), ..Default::default() });
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let (original_left, modified_left) = workbench.read_with(cx, |workbench, _| {
+        let diff = workbench.editors.active_diff().unwrap();
+        (diff.original_editor.as_ref().unwrap().scroll.left, diff.modified_editor.as_ref().unwrap().scroll.left)
+    });
+    assert!(modified_left > 0., "the modified side scrolled right and stays there, not snapped back by the original's limit");
+    assert_eq!(original_left, 0., "the short original line fits: its side stays at its start");
+    std::fs::remove_dir_all(dir).unwrap();
+}

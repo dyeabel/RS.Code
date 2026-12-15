@@ -310,7 +310,7 @@ impl Workbench {
                 self.place_unchanged_regions(&mut input);
                 if side_by_side {
                     place_original_zones(&mut input);
-                    self.sync_diff_scroll(&mut input);
+                    self.sync_diff_scroll(&mut input, false);
                 }
             }
             self.editors.diffs.insert(id, input);
@@ -326,18 +326,31 @@ impl Workbench {
         let Some(id) = self.editors.active_tab().map(|tab| tab.model_id) else { return };
         let Some(mut input) = self.editors.diffs.remove(&id) else { return };
         if !input.inline_now {
-            self.sync_diff_scroll(&mut input);
+            self.sync_diff_scroll(&mut input, true);
         }
         self.editors.diffs.insert(id, input);
     }
 
     /// diffEditorViewZones.ts: the zones align both sides' lines, so either side's scroll is the other's too.
-    fn sync_diff_scroll(&mut self, input: &mut DiffInput) {
+    /// diffEditorEditors.ts: each side's `onDidScrollChange` sets the other's scroll top and left, each axis on its own.
+    /// A side that only limited its left to its own width (a short original line next to a long modified one) fires no
+    /// scroll event upstream, so it moves nothing: only a scroll by the user (`by_user`) may move the other side left.
+    pub(super) fn sync_diff_scroll(&mut self, input: &mut DiffInput, by_user: bool) {
         let (Some(original), Some(modified)) = (input.original_editor.as_mut(), self.editors.diff_modified_mut(&mut input.modified_editor, &input.modified)) else { return };
-        let scroll = if original.scroll != input.synced_scroll { original.scroll } else { modified.scroll };
-        original.scroll = scroll;
-        modified.scroll = scroll;
-        input.synced_scroll = scroll;
+        let synced = &mut input.synced_scroll;
+        if modified.scroll.top != synced.top {
+            original.scroll.top = modified.scroll.top;
+        } else if original.scroll.top != synced.top {
+            modified.scroll.top = original.scroll.top;
+        }
+        synced.top = modified.scroll.top;
+        if modified.scroll.left != synced.left {
+            original.scroll.left = modified.scroll.left;
+            synced.left = modified.scroll.left;
+        } else if original.scroll.left != synced.left && (by_user || original.scroll.left > synced.left) {
+            modified.scroll.left = original.scroll.left;
+            synced.left = original.scroll.left;
+        }
     }
 
     /// diffEditorOptions.ts `renderSideBySide` with `useInlineViewWhenSpaceIsLimited` below the 900px breakpoint.

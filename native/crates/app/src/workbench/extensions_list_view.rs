@@ -462,6 +462,8 @@ impl Workbench {
         let button = |label: &str, prominent: bool, command: &'static str, args: Vec<Value>| ButtonSpec { label: label.into(), prominent, command, args, dropdown: Vec::new() };
         let mut buttons = Vec::new();
         match extension.state {
+            // Uninstalled while it runs: only the restart completes it.
+            ExtensionState::Uninstalled if extension.restart_required => buttons.push(button("Restart Extensions", true, "workbench.action.restartExtensionHost", Vec::new())),
             ExtensionState::Uninstalled => {
                 let has_pre_release = extension.gallery.as_ref().is_some_and(|gallery| gallery.has_pre_release_version);
                 buttons.push(install_dropdown(id, has_pre_release, extension.store()));

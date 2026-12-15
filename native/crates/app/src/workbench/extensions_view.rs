@@ -483,6 +483,14 @@ impl Workbench {
         let mut profile = self.profile_storage.lock().unwrap();
         let mut workspace = self.workspace_storage.lock().unwrap();
         let enablement = Enablement { profile: &mut profile, workspace: self.folder.is_some().then_some(&mut *workspace), virtual_workspace: virtual_workspace.is_some() };
+        // extensionsWorkbenchService.ts: an uninstalled extension the host still runs stays listed, uninstalled, until
+        // the extensions restart (`ExtensionRuntimeStateAction`: "restart extensions to complete the uninstallation").
+        let uninstalled_running: Vec<Extension> = self
+            .extensions
+            .iter()
+            .filter(|running| !viewlet.installed.iter().any(|local| local.id.eq_ignore_ascii_case(&running.id)) && keep(running))
+            .map(|running| Extension { local: Some(running.clone()), gallery: viewlet.gallery.get(&running.id.to_lowercase()).cloned(), state: ExtensionState::Uninstalled, enablement: EnablementState::EnabledGlobally, running: true, restart_required: true })
+            .collect();
         viewlet
             .installed
             .iter()
@@ -510,6 +518,7 @@ impl Workbench {
                     restart_required,
                 }
             })
+            .chain(uninstalled_running)
             .collect()
     }
 

@@ -319,11 +319,12 @@ impl Workbench {
     }
 
     /// Native views draw over GPUI's layer: a quick input, menu or dialog on top of a webview would be hidden.
-    /// shortcut: the webview hides under these overlays, where Electron draws them over its iframe. On Windows a menu
-    /// or the quick input cuts a hole into the webview instead (`apply_webview_holes`).
+    /// shortcut: the webview hides under these overlays, where Electron draws them over its iframe. On Windows a menu,
+    /// the quick input or a dialog cuts a hole into the webview instead (`apply_webview_holes`); the dialog's dimming
+    /// does not reach over the webview.
     pub(super) fn webview_covered(&self) -> bool {
         let holes = cfg!(target_os = "windows");
-        (!holes && (self.quick_inputs.current().is_some() || self.context_menu.is_some())) || self.keybindings_editor.open || !self.dialogs.is_empty()
+        (!holes && (self.quick_inputs.current().is_some() || self.context_menu.is_some() || !self.dialogs.is_empty())) || self.keybindings_editor.open
     }
 
     /// An element filling its parent that reports the parent's bounds as an overlay over the webviews.
@@ -362,7 +363,7 @@ impl Workbench {
         // The overlays paint after this render: their holes are cut once the frame is drawn.
         self.webview_panels.overlays.borrow_mut().clear();
         #[cfg(target_os = "windows")]
-        if self.context_menu.is_some() || self.quick_inputs.current().is_some() || self.webview_panels.holes_cut {
+        if self.context_menu.is_some() || self.quick_inputs.current().is_some() || !self.dialogs.is_empty() || self.webview_panels.holes_cut {
             let workbench = cx.entity();
             window.on_next_frame(move |window, cx| workbench.update(cx, |workbench, _| workbench.apply_webview_holes(window)));
         }

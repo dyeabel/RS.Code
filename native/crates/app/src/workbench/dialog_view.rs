@@ -322,7 +322,8 @@ impl Workbench {
             .rounded(px(8.))
             .shadow(vec![BoxShadow { color: rgba(0x00000026).into(), offset: point(px(0.), px(0.)), blur_radius: px(20.), spread_radius: px(0.), inset: false }])
             .child(self.frosted_glass_fill("editorWidget.background", 8.))
-            .child(dialog_box);
+            .child(dialog_box)
+            .child(self.webview_overlay_marker());
         Some(
             div()
                 .id("dialog-modal-block")

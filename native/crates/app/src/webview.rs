@@ -164,6 +164,13 @@ impl Webview {
         self.native.hide();
     }
 
+    /// Windows: a WebView2 is a child window over GPUI's content, so the menus and the quick input GPUI draws over it
+    /// would be hidden; it leaves a hole where they are (Electron draws them over its iframe).
+    #[cfg(target_os = "windows")]
+    pub fn set_overlay_holes(&self, window: &gpui::Window, overlays: &[gpui::Bounds<gpui::Pixels>]) {
+        self.native.set_overlay_holes(window, overlays);
+    }
+
     /// `webviewElement.ts` `focus`: the view takes the keyboard and the host page focuses its content frame.
     pub fn focus(&mut self) {
         self.native.take_keyboard();
@@ -171,12 +178,15 @@ impl Webview {
     }
 
     /// `webviewElement.ts` `cut`, `copy`, `paste`, `selectAll`, `undo`, `redo`. WebView2's Chromium runs the host page's
-    /// `execCommand` as Electron's does; WebKit's needs clipboard access that every page in the webview would get, so it
-    /// runs its own command.
+    /// `execCommand`, but refuses a page's clipboard commands, which Electron runs natively (`webContents.paste()`):
+    /// those go to the view as their keys, which the browser runs. WebKit's needs clipboard access that every page in
+    /// the webview would get, so it runs its own command.
     pub fn edit_command(&mut self, command: &str) {
         self.native.take_keyboard();
         #[cfg(target_os = "windows")]
-        self.send("execCommand", json!(command));
+        if !self.native.press_clipboard_key(command) {
+            self.send("execCommand", json!(command));
+        }
         #[cfg(not(target_os = "windows"))]
         self.native.edit_command(command);
     }
@@ -480,7 +490,10 @@ fn host_page_url(id: &str, origin: &str, extension_id: &str) -> String {
         ("origin", origin),
         ("swVersion", "1"),
         ("extensionId", extension_id),
-        ("platform", "electron"),
+        // index.html `onElectron` blocks Ctrl+C, Ctrl+V and Ctrl+X in the page and leaves them to the workbench, which
+        // Electron's `webContents.paste()` runs; WebView2 has no such call and Chromium refuses a page's
+        // `execCommand('paste')`. As in VS Code for the Web, the browser runs them, images and all.
+        ("platform", if cfg!(target_os = "windows") { "browser" } else { "electron" }),
         ("vscode-resource-base-authority", RESOURCE_AUTHORITY),
         ("parentOrigin", PARENT_ORIGIN),
         ("mountId", id),

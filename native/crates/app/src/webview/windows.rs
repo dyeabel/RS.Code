@@ -67,6 +67,8 @@ pub struct Host {
     frame: Cell<Option<RECT>>,
     /// The webview was dropped: a controller arriving later is closed at once.
     closed: Cell<bool>,
+    /// The overlays cut out of the window last, in the parent's physical pixels.
+    holes: RefCell<Vec<RECT>>,
 }
 
 impl Host {
@@ -80,6 +82,33 @@ impl Host {
         if let Some(controller) = &*self.controller.borrow() {
             fit(controller, frame);
         }
+    }
+
+    /// Cuts `holes` (the parent's physical pixels) out of the window, so GPUI's menus and quick input drawn under it
+    /// show through; none gives the whole window back.
+    fn set_holes(&self, holes: Vec<RECT>) {
+        if *self.holes.borrow() == holes {
+            return;
+        }
+        let frame = self.frame.get();
+        // SAFETY: GDI regions this function owns until SetWindowRgn takes the combined one; the window is this host's.
+        unsafe {
+            match frame.filter(|_| !holes.is_empty()) {
+                None => {
+                    SetWindowRgn(self.hwnd, None, true);
+                }
+                Some(frame) => {
+                    let region = CreateRectRgn(0, 0, frame.right - frame.left, frame.bottom - frame.top);
+                    for hole in &holes {
+                        let part = CreateRectRgn(hole.left - frame.left, hole.top - frame.top, hole.right - frame.left, hole.bottom - frame.top);
+                        CombineRgn(Some(region), Some(region), Some(part), RGN_DIFF);
+                        let _ = DeleteObject(part.into());
+                    }
+                    SetWindowRgn(self.hwnd, Some(region), true);
+                }
+            }
+        }
+        *self.holes.borrow_mut() = holes;
     }
 
     fn set_visible(&self, visible: bool) {
@@ -115,7 +144,7 @@ pub(super) struct Native {
 impl Native {
     pub(super) fn new(window: &Window, resources: Rc<Resources>, url: String) -> Self {
         let parent = gpui_hwnd(window);
-        let host = Rc::new(Host { hwnd: child_window(parent), controller: RefCell::default(), webview: RefCell::default(), frame: Cell::default(), closed: Cell::default() });
+        let host = Rc::new(Host { hwnd: child_window(parent), controller: RefCell::default(), webview: RefCell::default(), frame: Cell::default(), closed: Cell::default(), holes: RefCell::default() });
         create(host.clone(), resources, url);
         Native { host, parent }
     }
@@ -127,6 +156,28 @@ impl Native {
     pub(super) fn hide(&self) {
         self.release_keyboard();
         self.host.set_visible(false);
+    }
+
+    /// The GPUI overlays (window coordinates) the webview leaves a hole for.
+    pub(super) fn set_overlay_holes(&self, window: &Window, overlays: &[Bounds<Pixels>]) {
+        self.host.set_holes(overlays.iter().map(|overlay| physical(window, *overlay)).collect());
+    }
+
+    /// Ctrl+X, Ctrl+C or Ctrl+V into the view, which has the keyboard, for a `cut`, `copy` or `paste` command; false for
+    /// another command.
+    pub(super) fn press_clipboard_key(&self, command: &str) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL};
+        let key = match command {
+            "cut" => VIRTUAL_KEY(u16::from(b'X')),
+            "copy" => VIRTUAL_KEY(u16::from(b'C')),
+            "paste" => VIRTUAL_KEY(u16::from(b'V')),
+            _ => return false,
+        };
+        let input = |key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
+        let inputs = [input(VK_CONTROL, KEYBD_EVENT_FLAGS(0)), input(key, KEYBD_EVENT_FLAGS(0)), input(key, KEYEVENTF_KEYUP), input(VK_CONTROL, KEYEVENTF_KEYUP)];
+        // SAFETY: plain keyboard input structures; the keys reach the focused window, the view's after `take_keyboard`.
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        true
     }
 
     /// Gives the WebView2 the keyboard, as a click into it does.

@@ -368,6 +368,17 @@ impl Workbench {
     }
 
     /// The widget, drawn over the workbench at the top center or where it was dragged.
+    /// quickInput.ts centers the widget in the window, where the title bar's command center is too; the port moves
+    /// the command center aside in a narrow window, and the widget follows it, so it covers it as in VS Code.
+    fn quick_input_default_left(&self, viewport_width: f32, width: f32) -> f32 {
+        let command_center = self.menubar_focus.command_center_bounds.get();
+        let middle = match self.setting("window.commandCenter") != serde_json::Value::Bool(false) && command_center.size.width > gpui::px(0.) {
+            true => f32::from(command_center.center().x),
+            false => viewport_width / 2.,
+        };
+        (middle - width / 2.).min(viewport_width - width).max(0.).round()
+    }
+
     pub(super) fn quick_input_widget(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (input, interactive) = match (self.quick_inputs.current(), self.quick_inputs.closing.as_ref()) {
             (Some(input), _) => (input.clone(), true),
@@ -383,7 +394,7 @@ impl Workbench {
         let width = widget_width(f32::from(viewport.width));
         let (top, left) = match self.quick_inputs.view_state {
             Some((top, left)) => (top.map_or(TOP, |top| (f32::from(viewport.height) * top).round()), (f32::from(viewport.width) * left.unwrap_or(0.5) - width / 2.).round()),
-            None => (TOP, ((f32::from(viewport.width) - width) / 2.).round()),
+            None => (TOP, self.quick_input_default_left(f32::from(viewport.width), width)),
         };
         let widget = div()
             .id("quick-input-widget")

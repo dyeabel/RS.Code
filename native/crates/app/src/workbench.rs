@@ -1530,7 +1530,6 @@ impl Workbench {
             .items_center()
             // .command-center-center is 38vw wide plus its border (titlebarpart.css), narrower where the bar has less.
             .w(px(command_center_width))
-            .overflow_hidden()
             .relative()
             .child(output_view::bounds_tracker(self.menubar_focus.command_center_bounds.clone()))
             .cursor_pointer()
@@ -1553,7 +1552,8 @@ impl Workbench {
                     .child(actions.flex_1().min_w_0().overflow_hidden())
                     .child(div().debug_selector(|| "command-center-spacer".into()).px(px(8.)).opacity(0.5).child(self.icon("circle-small-filled", 16., 16., self.color("commandCenter.foreground"))))
                     .child(div().debug_selector(|| "command-center-label".into()).flex_1().min_w_0().child(div().pl(px(8.)).child(self.command_center_label()))),
-                None => center.child(div().debug_selector(|| "command-center-label".into()).child(self.command_center_label())),
+                // A narrowed command center cuts its label off.
+                None => center.child(div().debug_selector(|| "command-center-label".into()).min_w_0().overflow_hidden().whitespace_nowrap().child(self.command_center_label())),
             })
             .child(self.hover_target("command-center", HoverContent::Text(self.command_center_tooltip()), HoverOptions::instant()))
             .on_mouse_down(MouseButton::Right, cx.listener(show_command_center_context_menu))

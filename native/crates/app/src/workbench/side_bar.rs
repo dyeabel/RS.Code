@@ -155,13 +155,20 @@ impl Workbench {
         }
     }
 
+    /// paneCompositeBar.ts `ViewContainerActivityAction.run`: in the activity bar (`Parts.ACTIVITYBAR_PART`, location
+    /// `default`) the active view's icon hides the side bar unless `workbench.activityBar.iconClickBehavior` is
+    /// `focus`; at the side bar's top or bottom it only opens its view again.
+    pub(super) fn activity_bar_icon_toggles(&self) -> bool {
+        self.setting("workbench.activityBar.location") == "default" && self.setting("workbench.activityBar.iconClickBehavior") != "focus"
+    }
+
     /// paneCompositeBar.ts `ViewContainerActivityAction.run`: a double click runs once, and the active view's icon
-    /// hides the side bar unless `workbench.activityBar.iconClickBehavior` is `focus`.
+    /// hides the side bar as `activity_bar_icon_toggles` says.
     pub(super) fn activity_item_clicked(&mut self, active: bool, command: &'static str, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.click_count() > 1 {
             return;
         }
-        let toggles = active && self.setting("workbench.activityBar.iconClickBehavior") != "focus";
+        let toggles = active && self.activity_bar_icon_toggles();
         let command = if toggles { "workbench.action.closeSidebar" } else { command };
         self.execute_command(command, Vec::new(), window, cx);
     }

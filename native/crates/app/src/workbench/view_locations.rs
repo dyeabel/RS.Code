@@ -426,7 +426,7 @@ impl Workbench {
         if event.click_count() > 1 {
             return;
         }
-        let toggles = active && self.setting("workbench.activityBar.iconClickBehavior") != "focus";
+        let toggles = active && self.activity_bar_icon_toggles();
         match toggles {
             true => self.set_part_hidden(Part::SideBar, true, cx),
             false => {

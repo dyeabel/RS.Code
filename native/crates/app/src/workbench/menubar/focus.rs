@@ -41,6 +41,10 @@ pub struct MenubarFocus {
     title_bounds: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>>,
     /// The Open Recent entries of the menu last opened, which its `openRecentMenuEntry/<index>` items open.
     pub recent: Vec<Value>,
+    /// Where the bar and the title bar's center were drawn last: the titles that fit between them show, the others
+    /// go into the overflow menu (menubar.ts `updateOverflowAction`).
+    pub bar_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub center_bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl MenubarFocus {

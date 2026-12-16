@@ -336,10 +336,17 @@ impl Workbench {
         }
         let focused_bar = self.menubar_focus.state == MenubarState::Focused;
         let context = self.key_context(window);
+        let menus: Vec<String> = menu_actions(&self.menus, MenuId::MenubarMainMenu, &context)
+            .into_iter()
+            .filter_map(|action| match action {
+                MenuAction::Submenu { title, .. } => Some(title),
+                _ => None,
+            })
+            .collect();
+        let shown = self.menubar_titles_shown(&menus, window);
         let mut titles = Vec::new();
         let mut index = 0;
-        for action in menu_actions(&self.menus, MenuId::MenubarMainMenu, &context) {
-            let MenuAction::Submenu { title, .. } = action else { continue };
+        for title in menus.iter().take(shown).cloned() {
             let group: SharedString = format!("menubar-{index}").into();
             let highlighted = self.menubar_focus.highlighted(index);
             let label = match self.menubar_focus.show_mnemonics {
@@ -371,7 +378,42 @@ impl Workbench {
             titles.push(title_button);
             index += 1;
         }
-        Some(menubar.children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))
+        // menubar.ts: the overflow button (`menubar-more`) after the titles shown, the `menu` icon when none is.
+        if shown < menus.len() {
+            let bounds = Rc::new(Cell::new(Bounds::default()));
+            let more = button("menubar-more".into(), bounds.clone())
+                .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, _, window, cx| {
+                    cx.stop_propagation();
+                    workbench.show_overflow_menu(shown, bounds.get(), window, cx)
+                }))
+                .px(px(8.))
+                .w(px(OVERFLOW_BUTTON_WIDTH))
+                .justify_center()
+                .child(div().rounded(px(5.)).hover(|icon| icon.bg(selection)).child(self.icon(if shown == 0 { "menu" } else { "more" }, 22., 16., foreground)));
+            titles.push(more);
+        }
+        Some(menubar.relative().child(output_view::bounds_tracker(self.menubar_focus.bar_bounds.clone())).children(titles).when_some(self.menubar_focus.handle().filter(|_| focused_bar), |menubar, handle| menubar.track_focus(handle)))
+    }
+
+    /// menubar.ts `updateOverflowAction`: how many titles fit before the title bar's center, the rest going into the
+    /// overflow menu; none, only the overflow button as a hamburger, when no more than a quarter would show.
+    fn menubar_titles_shown(&self, menus: &[String], window: &Window) -> usize {
+        let (bar, center) = (self.menubar_focus.bar_bounds.get(), self.menubar_focus.center_bounds.get());
+        if center.size.width <= px(0.) {
+            return menus.len();
+        }
+        // titlebarpart.css: the center keeps 10px from the left part.
+        let available = f32::from(center.origin.x - bar.origin.x) - 10.;
+        let widths: Vec<f32> = menus.iter().map(|title| menu_title_width(&crate::menus::mnemonic_menu_label(title), window)).collect();
+        overflow_titles_shown(&widths, available)
+    }
+
+    /// The overflow button's menu: the menus from `from` on as submenus.
+    fn show_overflow_menu(&mut self, from: usize, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let menubar = self.menubar(window);
+        let actions = menubar.menus.iter().skip(from).map(|(title, actions)| MenuAction::Submenu { title: title.clone(), actions: custom_menu_actions(&menubar, actions), checked: false }).collect();
+        let context = self.key_context(window);
+        self.show_context_menu_actions(actions, &context, anchor, Vec::new(), window, cx);
     }
 
     /// Opens the menu bar's menu `index` below `anchor`, or under `compact` (`None`) a menu of the menus.
@@ -591,6 +633,42 @@ fn truncate_middle(value: &str, max_length: usize) -> String {
 /// The label Electron's Cocoa menu shows: mnemonics dropped and "..." drawn as "…".
 fn native_label(title: &str) -> String {
     mnemonic_menu_label(title).replace("...", "…")
+}
+
+/// menubar.css `.toolbar-toggle-more`: 22px plus 8px of padding on each side.
+const OVERFLOW_BUTTON_WIDTH: f32 = 38.;
+
+/// A menu bar title's width: its label at 13px and 8px of padding on each side.
+fn menu_title_width(label: &str, window: &Window) -> f32 {
+    let run = gpui::TextRun { len: label.len(), font: window.text_style().font(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+    f32::from(window.text_system().shape_line(label.to_string().into(), px(13.), &[run], None).width) + 16.
+}
+
+/// menubar.ts `updateOverflowAction` over the titles' `widths` and the bar's `available` width: the number of titles
+/// shown before the overflow button.
+pub fn overflow_titles_shown(widths: &[f32], available: f32) -> usize {
+    let mut size = 0.;
+    let mut shown = 0;
+    for width in widths {
+        if size + width > available {
+            break;
+        }
+        size += width;
+        shown += 1;
+    }
+    if shown == widths.len() {
+        return shown;
+    }
+    // Below the minimum, only the overflow button shows, as a hamburger.
+    if shown as f32 - 1. <= widths.len() as f32 / 4. {
+        return 0;
+    }
+    // The overflow button has to fit too.
+    while shown > 0 && size + OVERFLOW_BUTTON_WIDTH > available {
+        shown -= 1;
+        size -= widths[shown];
+    }
+    shown
 }
 
 /// The label electron-main/menubar.ts gives a top-level menu, by the menu's English title.

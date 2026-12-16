@@ -520,3 +520,11 @@ fn the_custom_open_recent_menu_lists_the_entries(cx: &mut TestAppContext) {
     let recent = vec![entry(0, "/a"), MenuAction::Separator, entry(1, "/b.txt"), MenuAction::Separator, more];
     assert_eq!(file, [MenuAction::Submenu { title: "Open &&Recent".into(), actions: recent, checked: false }]);
 }
+
+/// menubar.ts `updateOverflowAction`: the titles that fit, then fewer to fit the overflow button, else only the button.
+#[test]
+fn the_titles_that_do_not_fit_go_into_the_overflow_menu() {
+    let widths = [40., 40., 70., 50., 35., 40., 60., 50.];
+    let shown = |available: f32| super::overflow_titles_shown(&widths, available);
+    assert_eq!([shown(500.), shown(385.), shown(300.), shown(200.), shown(120.)], [8, 8, 5, 3, 0]);
+}

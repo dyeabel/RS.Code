@@ -1565,6 +1565,8 @@ impl Workbench {
         });
         // On macOS a right-click or a Cmd+click on the title shows the title's own menu (titlebarPart.ts).
         let title = title
+            .relative()
+            .child(output_view::bounds_tracker(self.menubar_focus.center_bounds.clone()))
             // Windows hit-tests the drag area before any listener runs: the command center blocks it.
             .when(OS == Os::Windows && command_center_visible, |title| title.occlude())
             .on_mouse_down(MouseButton::Right, cx.listener(|workbench, event: &MouseDownEvent, window, cx| {

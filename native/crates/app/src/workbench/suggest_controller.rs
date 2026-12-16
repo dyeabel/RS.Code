@@ -17,7 +17,7 @@ use super::snippet_controller::{SNIPPET_CHOICE_PROVIDER, SnippetInsert};
 use super::model_events::Cursor;
 use crate::editor::Reveal;
 use crate::commands::Outcome;
-use crate::editor::{EditReason, OpenEditor, Position, Selection, pattern_words, utf16_column, word_definition};
+use crate::editor::{EditReason, OpenEditor, Position, Selection, pattern_word_bytes, utf16_column};
 use crate::filters::FuzzyScoreOptions;
 use crate::language_features::Candidate;
 use crate::languages::Languages;
@@ -506,8 +506,7 @@ impl Workbench {
                 }
                 let supports_resolve = registration.supports_resolve;
                 if handle == WORD_BASED_PROVIDER {
-                    let result = self.word_based_completions(editor, editor.selection().head);
-                    calls.push(Call::Ready(ProviderAnswer { provider: handle, supports_resolve, result }));
+                    calls.push(Call::Words(handle, supports_resolve, editor.selection().head));
                     continue;
                 }
                 let args = vec![json!(handle), uri.clone(), position.clone(), completion_context.clone()];
@@ -535,6 +534,13 @@ impl Workbench {
                                 added |= result["b"].as_array().is_some_and(|items| !items.is_empty());
                                 answers.push(ProviderAnswer { provider, supports_resolve, result });
                             }
+                        }
+                        Call::Words(provider, supports_resolve, head) => {
+                            let query = workbench.update(cx, |workbench, _| workbench.editors.all_editors().find(|editor| editor.model_id == model_id).and_then(|editor| workbench.word_query(editor, head)));
+                            let Ok(Some(query)) = query else { continue };
+                            let result = cx.background_executor().spawn(async move { query.suggestions() }).await;
+                            added |= result["b"].as_array().is_some_and(|items| !items.is_empty());
+                            answers.push(ProviderAnswer { provider, supports_resolve, result });
                         }
                     }
                 }
@@ -776,48 +782,42 @@ impl Workbench {
     }
 
     /// `WordBasedCompletionItemProvider` with `editorWebWorker.ts` `$textualSuggest`: the words of this model and,
-    /// as `editor.wordBasedSuggestions` says, of the other models of its language or of all of them.
-    fn word_based_completions(&self, editor: &OpenEditor, head: Position) -> Value {
+    /// as `editor.wordBasedSuggestions` says, of the other models of its language or of all of them. The texts are
+    /// taken here; `WordQuery::suggestions` reads them, off the main thread like the worker.
+    fn word_query(&self, editor: &OpenEditor, head: Position) -> Option<WordQuery> {
         let mode = self.suggest_setting(editor, "editor.wordBasedSuggestions");
         let mode = mode.as_str().unwrap_or("matchingDocuments");
         if mode == "off" {
-            return Value::Null;
+            return None;
         }
-        let text = &editor.document().lines[head.line];
-        let word = editor.document().word_at(&self.languages, head.line, head.column);
+        let document = editor.document();
+        let head = Position::new(head.line.min(document.lines.len().saturating_sub(1)), head.column);
+        let text = document.lines.get(head.line).cloned().unwrap_or_default();
+        let head = Position::new(head.line, head.column.min(text.chars().count()));
+        let word = document.word_at(&self.languages, head.line, head.column);
         let current: Option<String> = word.clone().map(|word| text.chars().skip(word.start).take(word.len()).collect());
         let mut models = vec![editor];
         if mode != "currentDocument" {
             for other in self.editors.all_editors() {
-                if other.model_id != editor.model_id && !models.iter().any(|model| model.model_id == other.model_id) && (mode == "allDocuments" || other.document().language_id == editor.document().language_id) {
+                if other.model_id != editor.model_id && !models.iter().any(|model| model.model_id == other.model_id) && (mode == "allDocuments" || other.document().language_id == document.language_id) {
                     models.push(other);
                 }
             }
         }
-        let pattern = word_definition(&self.languages, &editor.document().language_id);
-        let mut seen: Vec<String> = Vec::new();
-        let mut known = std::collections::HashSet::new();
-        'models: for model in models {
-            for line in &model.document().lines {
-                for word in pattern_words(pattern, line) {
-                    let word: String = line.chars().skip(word.start).take(word.len()).collect();
-                    if current.as_deref() == Some(word.as_str()) || word.parse::<f64>().is_ok() || !known.insert(word.clone()) {
-                        continue;
-                    }
-                    seen.push(word);
-                    if seen.len() > WORD_SUGGESTIONS_LIMIT {
-                        break 'models;
-                    }
-                }
-            }
-        }
+        let pattern = self.languages.rules(&document.language_id).and_then(|rules| rules.word_pattern.clone());
         let line_number = head.line + 1;
-        let column = |chars: usize| utf16_column(text, chars) + 1;
+        let column = |chars: usize| utf16_column(&text, chars) + 1;
         let (start, end) = word.map_or((head.column, head.column), |word| (word.start, word.end));
         let replace = json!({ "startLineNumber": line_number, "startColumn": column(start), "endLineNumber": line_number, "endColumn": column(end) });
         let insert = json!({ "startLineNumber": line_number, "startColumn": column(start), "endLineNumber": line_number, "endColumn": column(head.column) });
-        let suggestions: Vec<Value> = seen.into_iter().map(|word| json!({ "a": word, "b": KIND_TEXT, "j": { "insert": insert, "replace": replace } })).collect();
-        json!({ "a": { "insert": insert, "replace": replace }, "b": suggestions })
+        drop(document);
+        let texts = models.iter().map(|model| model.document().lines.clone()).collect();
+        Some(WordQuery { texts, pattern, current, insert, replace })
+    }
+
+    /// `word_query` answered on the main thread.
+    fn word_based_completions(&self, editor: &OpenEditor, head: Position) -> Value {
+        self.word_query(editor, head).map_or(Value::Null, WordQuery::suggestions)
     }
 
     fn accept_selected_suggestion(&mut self, alternative: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1034,6 +1034,43 @@ enum Call {
     Reuse(Vec<CompletionItem>),
     Ready(ProviderAnswer),
     Host(u64, bool, oneshot::Receiver<Result<Value, Value>>),
+    /// The word-based provider, asked only when the groups before it gave nothing.
+    Words(u64, bool, Position),
+}
+
+/// The inputs of `$textualSuggest`: the lines of the models to read, the language's word pattern (the default
+/// when none), the word at the cursor, which is left out, and the ranges every item takes.
+struct WordQuery {
+    texts: Vec<Vec<String>>,
+    pattern: Option<std::sync::Arc<onig::Regex>>,
+    current: Option<String>,
+    insert: Value,
+    replace: Value,
+}
+
+impl WordQuery {
+    fn suggestions(self) -> Value {
+        let pattern = self.pattern.as_deref().unwrap_or(&crate::editor::in_place_replace::DEFAULT_WORD_REGEXP);
+        let mut seen: Vec<String> = Vec::new();
+        let mut known = std::collections::HashSet::new();
+        'models: for lines in &self.texts {
+            for line in lines {
+                for word in pattern_word_bytes(pattern, line) {
+                    let word = &line[word];
+                    if self.current.as_deref() == Some(word) || word.parse::<f64>().is_ok() || !known.insert(word.to_string()) {
+                        continue;
+                    }
+                    seen.push(word.to_string());
+                    if seen.len() > WORD_SUGGESTIONS_LIMIT {
+                        break 'models;
+                    }
+                }
+            }
+        }
+        let (insert, replace) = (self.insert, self.replace);
+        let suggestions: Vec<Value> = seen.into_iter().map(|word| json!({ "a": word, "b": KIND_TEXT, "j": { "insert": insert, "replace": replace } })).collect();
+        json!({ "a": { "insert": insert, "replace": replace }, "b": suggestions })
+    }
 }
 
 /// `InsertFlags` of suggestController.ts.

@@ -1,6 +1,8 @@
 //! outlineModel.ts: the document symbols of a model as a tree, one group per provider, compacted to the elements
 //! when only one provider gave symbols; markers are counted per element for the Outline view.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 /// `DocumentSymbol` as the extension host sends it: 1-based ranges (`IRange`).
@@ -95,8 +97,8 @@ pub struct OutlineModel {
 }
 
 /// `TreeElement.findId`: the container's id and the name, then the start position, then a counter for duplicates.
-fn find_id(candidate: &str, start: Option<(usize, usize)>, container_id: &str, siblings: &[String]) -> String {
-    let taken = |id: &str| siblings.iter().any(|sibling| sibling == id);
+fn find_id(candidate: &str, start: Option<(usize, usize)>, container_id: &str, siblings: &HashSet<String>) -> String {
+    let taken = |id: &str| siblings.contains(id);
     let mut candidate_id = format!("{container_id}/{candidate}");
     if let Some((line, column)) = start
         && taken(&candidate_id)
@@ -112,12 +114,15 @@ fn find_id(candidate: &str, start: Option<(usize, usize)>, container_id: &str, s
     id
 }
 
-fn make_element(symbol: DocumentSymbol, container_id: &str, siblings: &[String]) -> OutlineElement {
+fn make_element(symbol: DocumentSymbol, container_id: &str, siblings: &HashSet<String>) -> OutlineElement {
     let id = find_id(&symbol.name, Some(symbol.range.start), container_id, siblings);
     let mut children = Vec::new();
+    // The sibling ids in a set: a symbol with many children costs one pass, not one pass per child.
+    let mut ids = HashSet::new();
     for child in &symbol.children {
-        let ids: Vec<String> = children.iter().map(|child: &OutlineElement| child.id.clone()).collect();
-        children.push(make_element(child.clone(), &id, &ids));
+        let element = make_element(child.clone(), &id, &ids);
+        ids.insert(element.id.clone());
+        children.push(element);
     }
     OutlineElement { id, symbol, children, marker: None }
 }
@@ -128,12 +133,14 @@ impl OutlineModel {
     pub fn new(answers: Vec<(String, Vec<DocumentSymbol>)>) -> Self {
         let mut groups = Vec::new();
         for (order, (label, symbols)) in answers.into_iter().enumerate() {
-            let group_ids: Vec<String> = groups.iter().map(|group: &OutlineGroup| group.id.clone()).collect();
+            let group_ids: HashSet<String> = groups.iter().map(|group: &OutlineGroup| group.id.clone()).collect();
             let id = find_id(&format!("provider_{order}"), None, "root", &group_ids);
             let mut children = Vec::new();
+            let mut ids = HashSet::new();
             for symbol in symbols {
-                let ids: Vec<String> = children.iter().map(|child: &OutlineElement| child.id.clone()).collect();
-                children.push(make_element(symbol, &id, &ids));
+                let element = make_element(symbol, &id, &ids);
+                ids.insert(element.id.clone());
+                children.push(element);
             }
             if !children.is_empty() {
                 groups.push(OutlineGroup { id, label, children });

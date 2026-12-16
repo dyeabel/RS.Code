@@ -28,9 +28,9 @@ fn quick_suggestions_read_bools_and_kinds() {
 
 #[test]
 fn line_words_split_at_the_word_definition() {
-    let words = |pattern: &onig::Regex, line: &str| pattern_words(pattern, line).into_iter().map(|word| line.chars().skip(word.start).take(word.len()).collect::<String>()).collect::<Vec<_>>();
+    let words = |pattern: &onig::Regex, line: &str| crate::editor::pattern_words(pattern, line).into_iter().map(|word| line.chars().skip(word.start).take(word.len()).collect::<String>()).collect::<Vec<_>>();
     let languages = Languages::new(&[]);
-    assert_eq!(words(word_definition(&languages, "plaintext"), "foo.bar(baz, 12)"), ["foo", "bar", "baz", "12"]);
+    assert_eq!(words(crate::editor::word_definition(&languages, "plaintext"), "foo.bar(baz, 12)"), ["foo", "bar", "baz", "12"]);
     // `_wordenize` stops at the first empty match.
     assert_eq!(words(&onig::Regex::new("[a-z]*").unwrap(), "ab cd"), ["ab"]);
 }

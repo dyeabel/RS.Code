@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::{CompletionItem, KIND_KEYWORD};
-use crate::editor::{Position, TextDocument, pattern_words, word_definition};
+use crate::editor::{Position, TextDocument, pattern_word_ranges, word_definition};
 use crate::languages::Languages;
 
 /// A range with 0-based lines and 1-based columns, as smart_select.rs's `Span`.
@@ -64,8 +64,8 @@ impl WordDistance {
 fn compute_word_ranges(lines: &[String], word_definition: &onig::Regex, start: usize, end: usize) -> HashMap<String, Vec<Span>> {
     let mut result: HashMap<String, Vec<Span>> = HashMap::new();
     for (line_index, line) in lines.iter().enumerate().take(end).skip(start) {
-        for word in pattern_words(word_definition, line) {
-            let text: String = line.chars().skip(word.start).take(word.len()).collect();
+        for (bytes, word) in pattern_word_ranges(word_definition, line) {
+            let text = line[bytes].to_string();
             if text.parse::<f64>().is_ok() {
                 continue;
             }

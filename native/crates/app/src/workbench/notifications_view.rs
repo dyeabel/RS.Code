@@ -531,9 +531,9 @@ impl Workbench {
                     .border_color(self.color("notificationToast.border"))
                     .rounded(px(8.))
                     .relative()
+                    // The glass outside the clip below: a rounded overflow clip drew no backdrop blur, nor its tint.
                     .child(self.frosted_glass("notifications.background", 8.))
                     .shadow(vec![shadow()])
-                    .overflow_hidden()
                     .on_hover(cx.listener(move |workbench, hovered: &bool, _, cx| {
                         let ui = &mut workbench.notifications;
                         if *hovered {
@@ -543,7 +543,7 @@ impl Workbench {
                         }
                         cx.notify();
                     }))
-                    .child(toast);
+                    .child(div().rounded(px(7.)).overflow_hidden().child(toast));
             if !animate {
                 return Some(element.into_any_element());
             }
@@ -618,17 +618,22 @@ impl Workbench {
             .border_1()
             .border_color(self.color("notificationCenter.border"))
             .rounded(px(8.))
-            .overflow_hidden()
             .shadow(vec![shadow()])
             .relative()
+            // As a toast's: the glass outside the clip of the header and list.
             .child(self.frosted_glass("notifications.background", 8.))
             .text_color(self.color("notifications.foreground"))
             .occlude()
             .role(gpui::Role::List)
             .aria_label("Notifications List")
             .track_focus(&self.notifications.focus)
-            .child(header)
-            .child(self.scrollable("notifications-center-list", None, div().id("notifications-center-list").children(rows), cx).h(px(list_height)))
+            .child(
+                div()
+                    .rounded(px(7.))
+                    .overflow_hidden()
+                    .child(header)
+                    .child(self.scrollable("notifications-center-list", None, div().id("notifications-center-list").children(rows), cx).h(px(list_height))),
+            )
     }
 
     /// `NotificationsListDelegate.getHeight`: a row, plus the message's extra lines and the details row when expanded.

@@ -66,6 +66,8 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - Ctrl+J moves focus into the panel and back to the editor (#474).
 - The setting inputs in the Settings editor can be clicked and edited.
 - Added context menus on view headers and in the Problems panel.
+- Large files no longer freeze the window while you type. Word suggestions and links are computed off the main thread, and the outline and minimap section headers are built faster. A JSON file minified onto one long line used to hang the app.
+- Notifications have a solid, frosted background instead of a see-through one.
 
 The full list is in the [commit history](https://github.com/dyeabel/RS.Code/commits/main).
 

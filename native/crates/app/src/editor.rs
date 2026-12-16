@@ -545,14 +545,32 @@ pub fn word_definition_source<'a>(languages: &'a Languages, language: &str) -> (
 
 /// `_wordenize` (textModelSync.impl.ts): the char ranges of the matches of `pattern` in `line`, up to the first
 /// empty one.
+#[cfg(test)]
 pub fn pattern_words(pattern: &onig::Regex, line: &str) -> Vec<Range<usize>> {
+    pattern_word_ranges(pattern, line).into_iter().map(|(_, chars)| chars).collect()
+}
+
+/// `pattern_words` in both byte and char ranges.
+pub fn pattern_word_ranges(pattern: &onig::Regex, line: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    // Chars counted on from the last word, so a long line costs one pass.
+    let (mut byte, mut chars) = (0, 0);
+    let mut char_at = |at: usize| {
+        chars += line[byte..at].chars().count();
+        byte = at;
+        chars
+    };
+    pattern_word_bytes(pattern, line).into_iter().map(|word| (word.clone(), char_at(word.start)..char_at(word.end))).collect()
+}
+
+/// `pattern_words` in byte ranges.
+pub fn pattern_word_bytes(pattern: &onig::Regex, line: &str) -> Vec<Range<usize>> {
     // Not `find_iter`: it skips the empty match right after a word, where `exec` returns it.
     let mut words = Vec::new();
     let mut region = onig::Region::new();
     let mut from = 0;
     while pattern.search_with_options(line, from, line.len(), onig::SearchOptions::SEARCH_OPTION_NONE, Some(&mut region)).is_some() {
         let Some((start, end)) = region.pos(0).filter(|(start, end)| start < end) else { break };
-        words.push(line[..start].chars().count()..line[..end].chars().count());
+        words.push(start..end);
         from = end;
     }
     words

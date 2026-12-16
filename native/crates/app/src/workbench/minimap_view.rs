@@ -40,6 +40,8 @@ const SHADOW_ALPHA: f32 = 0.08;
 const SHADOW_SIGMA: f32 = 3.;
 /// sectionHeaders.ts `onDidChangeModelTokens`: `computeSectionHeaders.schedule(1000)`.
 const TOKENS_CHANGED_DELAY: Duration = Duration::from_millis(1000);
+/// sectionHeaders.ts `onDidChangeModelContent`: the `computeSectionHeaders` scheduler's 250ms.
+const CONTENT_CHANGED_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(super) struct Minimap {
@@ -567,7 +569,9 @@ impl Workbench {
         };
         let mut cached = self.minimap.section_headers.borrow_mut();
         let fresh = cached.as_ref().filter(|(cached_key, tokens_at, found, _)| {
-            *cached_key == key && (*tokens_at == first_untrusted || (first_untrusted.is_some() && found.elapsed() < TOKENS_CHANGED_DELAY))
+            // An edit finds them again `CONTENT_CHANGED_DELAY` after the last search, not on every keystroke.
+            let edited = (cached_key.0, cached_key.2, &cached_key.3) == (key.0, key.2, &key.3) && found.elapsed() < CONTENT_CHANGED_DELAY;
+            edited || *cached_key == key && (*tokens_at == first_untrusted || (first_untrusted.is_some() && found.elapsed() < TOKENS_CHANGED_DELAY))
         });
         let headers = match fresh {
             Some((.., headers)) => headers.clone(),
@@ -579,8 +583,11 @@ impl Workbench {
         };
         let header_lines = options.font_size * pixel_ratio / info.line_height;
         let first_line = (layout.start_line_number as f64 - header_lines).max(1.).floor() as usize;
+        let line_count = editor.document().lines.len();
         let mut labels: Vec<SectionLabel> = headers
             .iter()
+            // Headers found before an edit that has since removed their lines.
+            .filter(|header| header.start.line < line_count)
             .map(|header| {
                 let view_line = editor.view_line(header.start.line) + 1;
                 let view_line = sampling.map_or(view_line, |sampling| sampling.minimap_line(view_line));

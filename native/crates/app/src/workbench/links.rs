@@ -91,7 +91,7 @@ impl Workbench {
     fn schedule_links(&mut self, delay: Duration, cx: &mut Context<Self>) {
         self.links.compute = Some(cx.spawn(async move |workbench, cx| {
             cx.background_executor().timer(delay).await;
-            let Ok(request) = workbench.update(cx, |workbench, _| workbench.request_links()) else { return };
+            let Ok(request) = workbench.update(cx, |workbench, cx| workbench.request_links(cx)) else { return };
             let Some((model_id, version_id, calls)) = request else { return };
             let mut lists = Vec::new();
             for (handle, call) in calls {
@@ -106,7 +106,7 @@ impl Workbench {
     }
 
     /// `computeLinksNow`: every provider of the model, newest first (`ordered(model).reverse()`).
-    fn request_links(&mut self) -> Option<(u32, u32, Vec<(u64, futures::channel::oneshot::Receiver<Result<Value, Value>>)>)> {
+    fn request_links(&mut self, cx: &mut Context<Self>) -> Option<(u32, u32, Vec<(u64, futures::channel::oneshot::Receiver<Result<Value, Value>>)>)> {
         let editor = self.editors.active()?;
         if !self.links_enabled(editor) {
             return None;
@@ -124,19 +124,24 @@ impl Workbench {
             .map(|registration| registration.handle)
             .filter(|handle| synchronized || matches!(*handle, WORKER_LINK_PROVIDER | OUTPUT_LINK_PROVIDER))
             .collect();
-        let lines = editor.document().lines.clone();
+        let lines = std::sync::Arc::new(editor.document().lines.clone());
         let folders = self.workspace_folders();
+        // The worker's links and the output's are found off the main thread, as upstream's worker does: a large
+        // model took long enough to stall typing.
+        let background = cx.background_executor().clone();
         let calls = handles
             .into_iter()
             .map(|handle| match handle {
                 WORKER_LINK_PROVIDER => {
                     let (sender, receiver) = futures::channel::oneshot::channel();
-                    let _ = sender.send(Ok(worker_links(&lines)));
+                    let lines = lines.clone();
+                    background.spawn(async move { drop(sender.send(Ok(worker_links(&lines)))) }).detach();
                     (handle, receiver)
                 }
                 OUTPUT_LINK_PROVIDER => {
                     let (sender, receiver) = futures::channel::oneshot::channel();
-                    let _ = sender.send(Ok(crate::output::links::compute_links(&lines, &folders)));
+                    let (lines, folders) = (lines.clone(), folders.clone());
+                    background.spawn(async move { drop(sender.send(Ok(crate::output::links::compute_links(&lines, &folders)))) }).detach();
                     (handle, receiver)
                 }
                 _ => (handle, self.host.call_cancellable("ExtHostLanguageFeatures", "$provideDocumentLinks", vec![json!(handle), uri.clone()])),

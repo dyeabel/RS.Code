@@ -892,6 +892,17 @@ fn registry_default(key: &str, kind: ThemeKind) -> ColorValue {
             Transparent(&Key("titleBar.inactiveForeground"), 0.25),
         ),
         "commandCenter.background" => (Hex("#FFFFFF0D"), Hex("#0000000D"), None),
+        // theme.ts: the command center's hover colors and the menu bar's selection they fall back on.
+        "menubar.selectionForeground" => (Key("titleBar.activeForeground"), Key("titleBar.activeForeground"), Key("titleBar.activeForeground")),
+        "menubar.selectionBackground" => (Key("toolbar.hoverBackground"), Key("toolbar.hoverBackground"), None),
+        "commandCenter.activeForeground" => (Key("menubar.selectionForeground"), Key("menubar.selectionForeground"), Key("menubar.selectionForeground")),
+        "commandCenter.inactiveForeground" => (Key("titleBar.inactiveForeground"), Key("titleBar.inactiveForeground"), Key("titleBar.inactiveForeground")),
+        "commandCenter.activeBackground" => (Hex("#FFFFFF14"), Hex("#00000014"), Key("menubar.selectionBackground")),
+        "commandCenter.activeBorder" => (
+            Transparent(&Key("titleBar.activeForeground"), 0.3),
+            Transparent(&Key("titleBar.activeForeground"), 0.3),
+            Key("titleBar.activeForeground"),
+        ),
         "commandCenter.border" => (
             Transparent(&Key("titleBar.activeForeground"), 0.2),
             Transparent(&Key("titleBar.activeForeground"), 0.2),
@@ -1330,6 +1341,11 @@ fn hc_light_default(key: &str) -> ColorValue {
         "modernUI.shellBackground" => Key("titleBar.activeBackground"),
         "modernUI.inactiveShellBackground" => Key("titleBar.inactiveBackground"),
         "commandCenter.inactiveBorder" => Transparent(&Key("titleBar.inactiveForeground"), 0.25),
+        "menubar.selectionForeground" => Key("titleBar.activeForeground"),
+        "commandCenter.activeForeground" => Key("menubar.selectionForeground"),
+        "commandCenter.inactiveForeground" => Key("titleBar.inactiveForeground"),
+        "commandCenter.activeBackground" => Key("menubar.selectionBackground"),
+        "commandCenter.activeBorder" => Key("titleBar.activeForeground"),
         "editor.selectionBackground" => Hex("#0F4A85"),
         "editor.selectionForeground" => Hex("#FFFFFF"),
         "editor.inactiveSelectionBackground" => Transparent(&Key("editor.selectionBackground"), 0.5),
@@ -2032,6 +2048,8 @@ mod tests {
             ("Default High Contrast Light", "tab.activeForeground", "#292929ff"),
             // 2026-dark.json (1.150.0, #350022) outlines the current find match.
             ("Dark 2026", "editor.findMatchBorder", "#3994bcff"),
+            // theme.ts: a theme without the command center's hover colors gets their defaults, not transparent.
+            ("Dark Modern", "commandCenter.activeBackground", "#ffffff14"),
         ];
         for (theme, key, expected) in cases {
             assert_eq!(builtin_theme(theme).color(key).map(hex).as_deref(), Some(expected), "{theme} {key}");

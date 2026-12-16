@@ -1531,6 +1531,8 @@ impl Workbench {
             // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css), narrower where
             // the bar has less.
             .w(px(command_center_width))
+            // The quick input opens over it: hidden meanwhile, so no edge of it shows beside the widget.
+            .when(self.quick_inputs.current().is_some(), |center| center.invisible())
             .relative()
             .child(output_view::bounds_tracker(self.menubar_focus.command_center_bounds.clone()))
             .cursor_pointer()

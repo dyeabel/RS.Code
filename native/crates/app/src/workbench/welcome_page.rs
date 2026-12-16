@@ -1469,6 +1469,9 @@ impl Workbench {
 
     /// The media webview's `onMessage` (the theme picker's `setTheme:` and `command:`) and `onDidClickLink`.
     fn handle_welcome_webview_event(&mut self, event: WebviewEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.channel == crate::webview::NATIVE_FOCUS_CHANNEL {
+            return self.webview_pressed(window, cx);
+        }
         let Some(media) = &mut self.welcome.media else { return };
         match event.channel.as_str() {
             "webview-ready" => media.webview.did_become_ready(),

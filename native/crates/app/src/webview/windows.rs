@@ -18,7 +18,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2, ICoreWebView2_22, ICoreWebView2Controller, ICoreWebView2Controller2, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
     ICoreWebView2ExecuteScriptCompletedHandler, ICoreWebView2Settings3, ICoreWebView2WebResourceRequestedEventArgs,
 };
-use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr};
+use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, FocusChangedEventHandler, NavigationCompletedEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr};
 use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, RGN_OR, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -300,6 +300,7 @@ fn attach(host: &Host, environment: &ICoreWebView2Environment, controller: ICore
         let mut token = 0;
         let requested_environment = environment.clone();
         let requested_resources = resources.clone();
+        let focused_resources = resources.clone();
         webview.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, args| match args {
                 Some(args) => answer(&requested_environment, &requested_resources, args).inspect_err(|error| eprintln!("[webview] WebView2: {error}")),
@@ -321,6 +322,13 @@ fn attach(host: &Host, environment: &ICoreWebView2Environment, controller: ICore
                     return Ok(());
                 }
                 resources.receive(&take_pwstr(text));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        controller.add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                focused_resources.got_focus();
                 Ok(())
             })),
             &mut token,

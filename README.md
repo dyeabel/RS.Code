@@ -38,6 +38,7 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
 - Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions.
 - Copy and paste work in webviews (Claude Code and others), images included.
+- A menu over a webview closes when you click into the webview, as on a click anywhere else.
 - Menus, dialogs, the command palette, tooltips, suggestions and notifications now show over every webview (panels, the extension details page, notebooks, the walkthroughs) instead of hiding them or being hidden.
 
 **Extensions**

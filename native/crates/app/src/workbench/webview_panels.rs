@@ -527,11 +527,25 @@ impl Workbench {
         sender
     }
 
+    /// A press into a webview, which GPUI does not see (`webview::NATIVE_FOCUS_CHANNEL`): the menus close as on a
+    /// press outside them.
+    pub(super) fn webview_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context_menu.is_some() {
+            self.hide_context_menu(window, cx);
+        }
+        if self.action_widget_visible() {
+            self.hide_action_widget(cx);
+        }
+    }
+
     /// webviewElement.ts `on(...)` handlers, with mainThreadWebviews.ts forwarding to the extension host.
     fn handle_webview_event(&mut self, event: WebviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(read) = event.read {
             let bytes = self.host.read_file(read.resource);
             return cx.spawn(async move |_, _| (read.respond)(bytes.await.ok().and_then(Result::ok))).detach();
+        }
+        if event.channel == webview::NATIVE_FOCUS_CHANNEL {
+            return self.webview_pressed(window, cx);
         }
         if event.id.starts_with("extension-editor-") {
             return self.handle_extension_editor_event(&event.id, &event.channel, &event.data, window, cx);

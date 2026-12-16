@@ -238,6 +238,9 @@ impl Webview {
     }
 }
 
+/// The channel of the event a view sends when it took the focus natively (`Resources::got_focus`).
+pub const NATIVE_FOCUS_CHANNEL: &str = "native-got-focus";
+
 type Response = (u16, Vec<(&'static str, String)>, Vec<u8>);
 
 /// What one webview's request and message handlers answer with.
@@ -251,6 +254,13 @@ struct Resources {
 }
 
 impl Resources {
+    /// Windows: the view took the focus, as a press into it gives it (WebView2's `GotFocus`). The press reaches the
+    /// view's own window, not GPUI's, so GPUI's menus learn of it from this (`NATIVE_FOCUS_CHANNEL`).
+    #[cfg(target_os = "windows")]
+    fn got_focus(&self) {
+        let _ = self.events.unbounded_send(WebviewEvent { id: self.id.clone(), channel: NATIVE_FOCUS_CHANNEL.into(), data: Value::Null, read: None });
+    }
+
     /// A `{ channel, data }` text the bridge script posted to the native message handler.
     fn receive(&self, text: &str) {
         if let Some(event) = host_message(&self.id, text) {

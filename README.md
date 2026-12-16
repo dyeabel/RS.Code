@@ -60,7 +60,7 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - The commit hover in the Source Control graph shows colored insertions and deletions and branch and tag labels (#454).
 - Long file names in the Explorer and the Source Control changes list are shortened, so the status letters stay in one column.
 - The empty editor shows the fork icon as its watermark.
-- In a narrow window the menus that do not fit go into a "…" button, or all of them into the ☰ button, instead of overlapping the title bar.
+- In a narrow window the menus that do not fit go into a "…" button, or all of them into the ☰ button, and the command center moves aside and narrows instead of overlapping the title bar.
 - With the activity bar at the top or bottom, clicking the active view's icon keeps the side bar open, as in VS Code.
 - Ctrl+J moves focus into the panel and back to the editor (#474).
 - The setting inputs in the Settings editor can be clicked and edited.

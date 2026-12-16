@@ -510,7 +510,7 @@ impl OpenEditor {
     /// The model line and chars that view line `view_line` shows.
     pub fn segment(&self, view_line: usize) -> Segment {
         let line = self.model_line(view_line);
-        let end = self.document().lines[line].chars().count();
+        let end = self.line_chars(line);
         let breaks = if self.wraps() { self.word_wrap.breaks[line].as_ref() } else { None };
         let Some(breaks) = breaks else {
             let end_injected = self.injected_text_on(line).iter().filter(|injection| injection.position.column == end).map(|injection| injection.columns).sum();

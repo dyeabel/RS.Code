@@ -599,7 +599,9 @@ pub fn x_offset_for_column(text: &str, column: usize, tab_size: usize, char_widt
     if column as f64 * char_width >= canvas_inner_width {
         return canvas_inner_width;
     }
+    let mut taken = 0;
     for c in text.chars().take(column) {
+        taken += 1;
         x += match c {
             '\t' => tab_size as f64 * char_width,
             _ if is_full_width_character(c as u32) => 2. * char_width,
@@ -609,7 +611,7 @@ pub fn x_offset_for_column(text: &str, column: usize, tab_size: usize, char_widt
             return canvas_inner_width;
         }
     }
-    if column > text.chars().count() {
+    if column > taken {
         return canvas_inner_width;
     }
     x
@@ -749,17 +751,23 @@ pub fn decoration_fills<'a>(info: &MinimapLayoutInfo, layout: &MinimapLayout, se
             fills.push(Fill { x: MINIMAP_GUTTER_WIDTH, y: layout.y_for_line_number(line_number, line_height), width: canvas_width, height: line_height, color: half(*color) });
         }
     }
-    let on_line = |fills: &mut Vec<Fill>, range: &MinimapRange, color: Rgba, line_number: usize| {
+    // Each line's text and char count, taken once: a long line can hold thousands of decorations.
+    let mut texts: std::collections::HashMap<usize, (std::borrow::Cow<'a, str>, usize)> = std::collections::HashMap::new();
+    let mut on_line = |fills: &mut Vec<Fill>, range: &MinimapRange, color: Rgba, line_number: usize| {
         let y = layout.y_for_line_number(line_number, line_height);
         if y + line_height < 0. || y > info.canvas_inner_height {
             return;
         }
-        let text = line(line_number);
+        let (text, chars) = texts.entry(line_number).or_insert_with(|| {
+            let text = line(line_number);
+            let chars = text.chars().count();
+            (text, chars)
+        });
         let start_column = if range.start.0 == line_number { range.start.1 } else { 0 };
-        let end_column = if range.end.0 == line_number { range.end.1 } else { text.chars().count() };
+        let end_column = if range.end.0 == line_number { range.end.1 } else { *chars };
         let char_width = (BASE_CHAR_WIDTH * info.scale) as f64;
-        let x1 = x_offset_for_column(&text, start_column, tab_size, char_width, canvas_width);
-        let x2 = x_offset_for_column(&text, end_column, tab_size, char_width, canvas_width);
+        let x1 = x_offset_for_column(text, start_column, tab_size, char_width, canvas_width);
+        let x2 = x_offset_for_column(text, end_column, tab_size, char_width, canvas_width);
         fills.push(Fill { x: x1, y, width: x2 - x1, height: line_height, color });
     };
     let colored = selections.iter().filter_map(|range| selection_color.map(|color| (range, color))).chain(decorations.iter().filter(|(_, color)| color.a > 0.).map(|(range, color)| (range, *color)));

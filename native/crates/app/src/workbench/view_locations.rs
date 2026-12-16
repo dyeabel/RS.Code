@@ -83,13 +83,23 @@ enum Destination {
 impl Workbench {
     /// `views.customizations` with its three maps, as `getStoredViewCustomizationsValue` parses it.
     pub(super) fn view_customizations(&self) -> Value {
-        let stored: Option<Value> = self.profile_storage.lock().unwrap().get(VIEWS_CUSTOMIZATIONS_KEY).and_then(|stored| serde_json::from_str(stored).ok());
+        let storage = self.profile_storage.lock().unwrap();
+        let text = storage.get(VIEWS_CUSTOMIZATIONS_KEY);
+        // Read for every view on every frame: parsed again only when the stored text changes.
+        let mut parsed = self.view_customizations_parsed.borrow_mut();
+        if let Some((parsed_text, customizations)) = parsed.as_ref()
+            && parsed_text.as_deref() == text
+        {
+            return customizations.clone();
+        }
+        let stored: Option<Value> = text.and_then(|stored| serde_json::from_str(stored).ok());
         let mut customizations = stored.filter(Value::is_object).unwrap_or_else(|| json!({}));
         for key in ["viewContainerLocations", "viewLocations", "viewContainerBadgeEnablementStates"] {
             if !customizations[key].is_object() {
                 customizations[key] = json!({});
             }
         }
+        *parsed = Some((text.map(str::to_string), customizations.clone()));
         customizations
     }
 

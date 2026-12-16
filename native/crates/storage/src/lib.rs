@@ -1,6 +1,7 @@
 //! base/parts/storage/node/storage.ts: `SQLiteStorageDatabase` with the `Storage` cache in front of it, the
-//! `state.vscdb` files of the global and workspace storage scopes. Writes go to disk on every change, where
-//! upstream batches them for 100 ms; the cache is the source of truth and rebuilds a database that broke at runtime.
+//! `state.vscdb` files of the global and workspace storage scopes. The cache is the source of truth and rebuilds a
+//! database that broke at runtime; changes reach the file from a writer thread in batches of 100 ms (storage.ts
+//! `flushDelay`), so the UI thread never waits on the disk. Reads of the file wait for the writes before them.
 
 #![forbid(unsafe_code)]
 
@@ -8,6 +9,10 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use rusqlite::types::{ToSql, ValueRef};
 use rusqlite::{Connection, params};
@@ -15,16 +20,33 @@ use rusqlite::{Connection, params};
 pub mod profiles;
 pub mod state;
 
+/// storage.ts `DEFAULT_FLUSH_DELAY`: how long the writer gathers changes before it writes them together.
+const FLUSH_DELAY: Duration = Duration::from_millis(100);
+
 pub struct Storage {
     items: BTreeMap<String, String>,
-    /// `None` once dropped.
-    connection: Option<Connection>,
+    /// `None` once dropped. The writer thread shares it.
+    connection: Option<Arc<Mutex<Connection>>>,
+    /// The thread that writes the changes; `None` for a storage in memory.
+    writer: Option<Writer>,
     /// The database file; `None` for a storage that lives in memory by request.
     path: Option<PathBuf>,
     /// The file could not be opened or created and the data lives in memory until close.
     in_memory_fallback: bool,
-    /// An SQLite call failed, so the file is rebuilt from `items` on close.
-    erroneous: bool,
+    /// An SQLite call failed, so the file is rebuilt from `items` on close. The writer thread sets it too.
+    erroneous: Arc<AtomicBool>,
+}
+
+/// A change for the writer thread, or a request to answer once the changes before it are written.
+enum Write {
+    Set(String, String),
+    Delete(String),
+    Flush(mpsc::Sender<()>),
+}
+
+struct Writer {
+    sender: mpsc::Sender<Write>,
+    thread: JoinHandle<()>,
 }
 
 impl Storage {
@@ -32,13 +54,18 @@ impl Storage {
     /// database; a path that cannot be written falls back to memory.
     pub fn open(path: &Path) -> Storage {
         let (connection, in_memory_fallback) = connect(path);
-        let mut storage = Storage { items: BTreeMap::new(), connection: Some(connection), path: Some(path.to_owned()), in_memory_fallback, erroneous: false };
+        let connection = Arc::new(Mutex::new(connection));
+        let mut storage = Storage { items: BTreeMap::new(), connection: Some(connection.clone()), writer: None, path: Some(path.to_owned()), in_memory_fallback, erroneous: Arc::default() };
         storage.items = storage.stored_items();
+        let (sender, receiver) = mpsc::channel();
+        let (erroneous, name) = (storage.erroneous.clone(), storage.name());
+        let thread = std::thread::Builder::new().name("storage writer".into()).spawn(move || write_changes(&connection, &receiver, &erroneous, &name)).expect("a thread starts");
+        storage.writer = Some(Writer { sender, thread });
         storage
     }
 
     pub fn in_memory() -> Storage {
-        Storage { items: BTreeMap::new(), connection: None, path: None, in_memory_fallback: false, erroneous: false }
+        Storage { items: BTreeMap::new(), connection: None, writer: None, path: None, in_memory_fallback: false, erroneous: Arc::default() }
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -58,21 +85,34 @@ impl Storage {
         if self.items.get(key) == Some(&value) {
             return;
         }
+        if let Some(writer) = &self.writer {
+            let _ = writer.sender.send(Write::Set(key.to_owned(), value.clone()));
+        }
         self.items.insert(key.to_owned(), value);
-        let Some(connection) = self.connection.as_ref() else { return };
-        let value = &self.items[key];
-        let sql = "INSERT INTO ItemTable VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value != excluded.value";
-        let result = connection.execute(sql, params![key, value]);
-        self.check(result, "updateItems()");
     }
 
     pub fn delete(&mut self, key: &str) {
         if self.items.remove(key).is_none() {
             return;
         }
-        let Some(connection) = self.connection.as_ref() else { return };
-        let result = connection.execute("DELETE FROM ItemTable WHERE key = ?1", params![key]);
-        self.check(result, "updateItems()");
+        if let Some(writer) = &self.writer {
+            let _ = writer.sender.send(Write::Delete(key.to_owned()));
+        }
+    }
+
+    /// Waits until the writer has written every change made so far.
+    pub fn flush(&self) {
+        let Some(writer) = &self.writer else { return };
+        let (sender, receiver) = mpsc::channel();
+        if writer.sender.send(Write::Flush(sender)).is_ok() {
+            let _ = receiver.recv();
+        }
+    }
+
+    /// Whether an SQLite call failed, the writes so far included.
+    pub fn erroneous(&self) -> bool {
+        self.flush();
+        self.erroneous.load(Ordering::Relaxed)
     }
 
     /// The database file; `None` for a storage in memory.
@@ -89,26 +129,32 @@ impl Storage {
     /// Rereads the cache from the file, which another process may have written.
     pub fn refresh(&mut self) {
         if self.connection.is_some() {
+            // The file holds this storage's own changes first.
+            self.flush();
             self.items = self.stored_items();
         }
     }
 
     /// `checkIntegrity(full)`: SQLite's verdict, `ok` for a healthy file.
     pub fn check_integrity(&mut self, full: bool) -> String {
-        let Some(connection) = self.connection.as_ref() else { return "ok".into() };
+        if self.connection.is_none() {
+            return "ok".into();
+        }
+        self.flush();
         let sql = if full { "PRAGMA integrity_check" } else { "PRAGMA quick_check" };
-        let result = connection.query_row(sql, [], |row| row.get::<_, String>(0));
+        let result = self.connection().query_row(sql, [], |row| row.get::<_, String>(0));
         self.check(result, "checkIntegrity()").unwrap_or_else(|| "error".into())
     }
 
     /// `getItems()` read from the database, not the cache.
     fn stored_items(&mut self) -> BTreeMap<String, String> {
-        let result = read_items(self.connection());
+        self.flush();
+        let result = read_items(&self.connection());
         self.check(result, "getItems()").unwrap_or_default()
     }
 
-    fn connection(&self) -> &Connection {
-        self.connection.as_ref().expect("the connection lives until drop")
+    fn connection(&self) -> MutexGuard<'_, Connection> {
+        self.connection.as_ref().expect("the connection lives until drop").lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// `handleSQLiteError`: logs the failure and marks the file for a rebuild on close.
@@ -117,7 +163,7 @@ impl Storage {
             Ok(value) => Some(value),
             Err(error) => {
                 eprintln!("[storage {}] {operation}: {error}", self.name());
-                self.erroneous = true;
+                self.erroneous.store(true, Ordering::Relaxed);
                 None
             }
         }
@@ -132,14 +178,20 @@ impl Storage {
 /// is written to a fresh file from the cache.
 impl Drop for Storage {
     fn drop(&mut self) {
+        // The writer writes what is queued once its sender is gone, then ends and lets go of the connection.
+        if let Some(Writer { sender, thread }) = self.writer.take() {
+            drop(sender);
+            let _ = thread.join();
+        }
         let Some(connection) = self.connection.take() else { return };
-        let closed = connection.close();
+        let Ok(connection) = Arc::try_unwrap(connection) else { return };
+        let closed = connection.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner).close();
         let Some(path) = self.path.clone() else { return };
         if let Err((_, error)) = closed {
             eprintln!("[storage {}] close(): {error}", path.display());
-            self.erroneous = true;
+            self.erroneous.store(true, Ordering::Relaxed);
         }
-        let result = match self.erroneous || self.in_memory_fallback {
+        let result = match self.erroneous.load(Ordering::Relaxed) || self.in_memory_fallback {
             false => fs::copy(&path, backup_path(&path)).map(drop).map_err(Box::from),
             true => recover(&path, &self.items),
         };
@@ -147,6 +199,62 @@ impl Drop for Storage {
             eprintln!("[storage {}] close(): {error}", path.display());
         }
     }
+}
+
+/// The writer thread: each change waits up to `FLUSH_DELAY` for the ones after it, or a flush request, then they
+/// are written in one transaction (storage.ts `doFlush` with SQLiteStorageDatabase `updateItems`). It ends once the
+/// storage drops its sender, after writing what was queued.
+fn write_changes(connection: &Mutex<Connection>, receiver: &mpsc::Receiver<Write>, erroneous: &AtomicBool, name: &str) {
+    while let Ok(first) = receiver.recv() {
+        let (mut changes, mut answers) = (Vec::new(), Vec::new());
+        let gather = |write, changes: &mut Vec<Write>, answers: &mut Vec<mpsc::Sender<()>>| match write {
+            Write::Flush(answer) => answers.push(answer),
+            change => changes.push(change),
+        };
+        gather(first, &mut changes, &mut answers);
+        let deadline = Instant::now() + FLUSH_DELAY;
+        let mut ended = false;
+        while answers.is_empty() {
+            match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(write) => gather(write, &mut changes, &mut answers),
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    ended = true;
+                    break;
+                }
+            }
+        }
+        if !changes.is_empty() {
+            let mut connection = connection.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Err(error) = write_batch(&mut connection, &changes) {
+                eprintln!("[storage {name}] updateItems(): {error}");
+                erroneous.store(true, Ordering::Relaxed);
+            }
+        }
+        for answer in answers {
+            let _ = answer.send(());
+        }
+        if ended {
+            return;
+        }
+    }
+}
+
+fn write_batch(connection: &mut Connection, changes: &[Write]) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    for change in changes {
+        match change {
+            Write::Set(key, value) => {
+                let sql = "INSERT INTO ItemTable VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value != excluded.value";
+                transaction.execute(sql, params![key, value])?;
+            }
+            Write::Delete(key) => {
+                transaction.execute("DELETE FROM ItemTable WHERE key = ?1", params![key])?;
+            }
+            Write::Flush(_) => {}
+        }
+    }
+    transaction.commit()
 }
 
 /// One item of a database another app owns (an import): opened read-only, so neither the file nor its journal
@@ -220,7 +328,7 @@ fn backup_path(path: &Path) -> PathBuf {
 }
 
 /// The SQLiteStorageDatabase and Storage cases of base/parts/storage/test/node/storage.integrationTest.ts.
-/// Left out: event, flush-timing and concurrency cases (writes here are synchronous) and `optimize`.
+/// Left out: event, flush-timing and concurrency cases and `optimize`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,7 +353,7 @@ mod tests {
     /// `testDBBasics`, checked against the file rather than the cache.
     fn db_basics(path: &Path) -> bool {
         let mut storage = Storage::open(path);
-        let opened_erroneous = storage.erroneous || storage.in_memory_fallback;
+        let opened_erroneous = storage.erroneous() || storage.in_memory_fallback;
         assert_eq!(storage.stored_items().len(), 0);
         let items = sample_items();
         insert(&mut storage, &items);
@@ -268,7 +376,7 @@ mod tests {
             storage.delete(key);
         }
         assert_eq!(storage.stored_items().len(), 0);
-        assert!(!storage.erroneous);
+        assert!(!storage.erroneous());
         opened_erroneous
     }
 
@@ -301,7 +409,7 @@ mod tests {
         let stored = storage.stored_items();
         assert_eq!(stored.len(), 3);
         assert_eq!(stored["some/foo/path"], "some/bar/path");
-        assert!(!storage.erroneous);
+        assert!(!storage.erroneous());
     }
 
     #[test]
@@ -325,7 +433,7 @@ mod tests {
         let mut storage = Storage::open(&path);
         fs::write(&path, "This is now a broken DB").unwrap();
         assert_ne!(storage.check_integrity(true), "ok");
-        assert!(storage.erroneous);
+        assert!(storage.erroneous());
         fs::remove_file(backup_path(&path)).unwrap();
         drop(storage);
         assert!(backup_path(&path).exists());
@@ -335,7 +443,7 @@ mod tests {
         assert_eq!(stored.len(), 3);
         assert_eq!(stored["foo"], "bar");
         assert_eq!(stored[r#"{"foo":"bar"}"#], r#"{"bar":"foo"}"#);
-        assert!(!storage.erroneous);
+        assert!(!storage.erroneous());
     }
 
     #[test]

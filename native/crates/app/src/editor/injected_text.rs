@@ -3,6 +3,8 @@
 //! its line right, so every x of a model column goes through `LineLayout`. A cursor head keeps its model position
 //! plus how many injections at its column it sits after (upstream's view position).
 
+use std::rc::Rc;
+
 use super::cursor::Position;
 use super::folding::tracked;
 use super::{OpenEditor, char_advance, char_columns, edit::end_of};
@@ -126,6 +128,21 @@ pub struct InjectedText {
     /// `AlwaysGrowsWhenTypingAtEdges` on the owner's range: an injection at the range's start keeps to the
     /// char before it when text is typed at it, one at the end moves with the typed text.
     pub at_range_start: bool,
+}
+
+/// Lines from this many bytes keep their `LineLayout` (`OpenEditor::line_layout`).
+const LONG_LINE_LAYOUT: usize = 10_000;
+/// How many long lines' layouts an editor keeps.
+const LONG_LINE_LAYOUTS_KEPT: usize = 8;
+
+/// What a kept long line's `LineLayout` was built from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineLayoutKey {
+    version: u32,
+    line: usize,
+    len: usize,
+    tab_size: usize,
+    injections: Vec<(usize, u32, String)>,
 }
 
 /// The x of every model column of one line, in editor columns from the line's start: `column_x`, the injected
@@ -352,7 +369,7 @@ impl OpenEditor {
     }
 
     /// The x of every column of model line `line`.
-    pub fn line_layout(&self, line: usize) -> LineLayout {
+    pub fn line_layout(&self, line: usize) -> Rc<LineLayout> {
         let document = self.document();
         let splits = self.hint_splits(line);
         let columns = |index: usize, injection: &InjectedText| {
@@ -362,7 +379,32 @@ impl OpenEditor {
             };
             injection.columns + splits.iter().filter(|(split, _)| *split == index).map(split_padding).sum::<f32>()
         };
-        LineLayout::new(&document.lines[line], document.indentation.tab_size, self.injected_text_on(line).iter().enumerate().map(|(index, injection)| (injection.position.column, columns(index, injection), injection.content.as_str())))
+        let injections: Vec<(usize, f32, &str)> = self.injected_text_on(line).iter().enumerate().map(|(index, injection)| (injection.position.column, columns(index, injection), injection.content.as_str())).collect();
+        let text = &document.lines[line];
+        let tab_size = document.indentation.tab_size;
+        if text.len() < LONG_LINE_LAYOUT {
+            return Rc::new(LineLayout::new(text, tab_size, injections));
+        }
+        // A long line's layout holds an entry per char and is asked for several times a frame: it is kept until
+        // the model, the line's injections or the tab size change.
+        let key = LineLayoutKey {
+            version: self.text_model().version_id,
+            line,
+            len: text.len(),
+            tab_size,
+            injections: injections.iter().map(|(column, width, content)| (*column, width.to_bits(), content.to_string())).collect(),
+        };
+        let mut cache = self.long_line_layouts.borrow_mut();
+        if let Some((_, layout)) = cache.iter().find(|(cached, _)| *cached == key) {
+            return layout.clone();
+        }
+        let layout = Rc::new(LineLayout::new(text, tab_size, injections));
+        cache.retain(|(cached, _)| cached.version == key.version);
+        if cache.len() >= LONG_LINE_LAYOUTS_KEPT {
+            cache.remove(0);
+        }
+        cache.push((key, layout.clone()));
+        layout
     }
 
     /// `changeDecorations` of one owner's injected text: replaces what it injected before; the lines with

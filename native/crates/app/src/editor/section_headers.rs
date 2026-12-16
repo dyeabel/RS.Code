@@ -45,10 +45,14 @@ pub fn find_section_headers(lines: &[String], options: &FindOptions) -> Vec<Sect
 fn collect_region_headers(lines: &[String], start: &Regex) -> Vec<SectionHeader> {
     let label = group_index(start, "label");
     let mut headers = Vec::new();
+    // One region for every line: `captures` allocated one per line, most of the search's time in a large file.
+    let mut region = Region::new();
     for (line, content) in lines.iter().enumerate() {
-        let Some(captures) = start.captures(content) else { continue };
-        let whole = captures.pos(0).expect("a match has group 0");
-        let (label_start, label_end) = label.and_then(|index| captures.pos(index)).unwrap_or((whole.1, content.len()));
+        if start.search_with_options(content, 0, content.len(), SearchOptions::SEARCH_OPTION_NONE, Some(&mut region)).is_none() {
+            continue;
+        }
+        let whole = region.pos(0).expect("a match has group 0");
+        let (label_start, label_end) = label.and_then(|index| region.pos(index)).unwrap_or((whole.1, content.len()));
         if label_end <= label_start {
             continue;
         }

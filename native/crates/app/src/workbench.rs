@@ -614,6 +614,8 @@ pub struct Workbench {
     application_storage: Arc<Mutex<Storage>>,
     /// StorageScope.WORKSPACE of the opened folder, shared with the extension host's MainThreadStorage.
     pub(crate) workspace_storage: Arc<Mutex<Storage>>,
+    /// `view_customizations` parsed from the stored text it was parsed from.
+    view_customizations_parsed: std::cell::RefCell<Option<(Option<String>, Value)>>,
     pub(crate) user_data_profiles: user_data_profile::UserDataProfiles,
     icon_select: icon_select_box::IconSelect,
     /// The terminal Appearance item or panel the context menu shows.
@@ -1019,6 +1021,7 @@ impl Workbench {
             profile_storage: Arc::new(Mutex::new(Storage::in_memory())),
             application_storage: Arc::new(Mutex::new(Storage::in_memory())),
             workspace_storage: Arc::new(Mutex::new(Storage::in_memory())),
+            view_customizations_parsed: Default::default(),
             user_data_profiles: Default::default(),
             icon_select: Default::default(),
             appearance: None,

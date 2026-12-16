@@ -442,7 +442,7 @@ impl Workbench {
     fn outline_position(&self, editor: &crate::editor::OpenEditor) -> Option<(usize, usize)> {
         let Some(panel) = self.custom_editor_over(editor) else {
             let head = editor.selection().head;
-            return Some((head.line + 1, crate::editor::utf16_column(&editor.document().lines[head.line], head.column) + 1));
+            return Some((head.line + 1, editor.utf16_column_at(head.line, head.column) + 1));
         };
         let selection = custom_navigation(panel)?;
         Some((selection["positionLineNumber"].as_u64()? as usize, selection["positionColumn"].as_u64()? as usize))

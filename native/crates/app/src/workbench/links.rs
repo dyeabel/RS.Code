@@ -126,23 +126,27 @@ impl Workbench {
             .collect();
         let lines = std::sync::Arc::new(editor.document().lines.clone());
         let folders = self.workspace_folders();
-        // The worker's links and the output's are found off the main thread, as upstream's worker does: a large
-        // model took long enough to stall typing.
-        let background = cx.background_executor().clone();
+        // A large model's links are found off the main thread, as upstream's worker finds them: they took long
+        // enough to stall typing. A small one's answer right away, as before.
+        let background = (lines.iter().map(String::len).sum::<usize>() > BACKGROUND_LINKS_SIZE).then(|| cx.background_executor().clone());
+        let answer = move |compute: Box<dyn FnOnce() -> Value + Send>| {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            match &background {
+                Some(background) => background.spawn(async move { drop(sender.send(Ok(compute()))) }).detach(),
+                None => drop(sender.send(Ok(compute()))),
+            }
+            receiver
+        };
         let calls = handles
             .into_iter()
             .map(|handle| match handle {
                 WORKER_LINK_PROVIDER => {
-                    let (sender, receiver) = futures::channel::oneshot::channel();
                     let lines = lines.clone();
-                    background.spawn(async move { drop(sender.send(Ok(worker_links(&lines)))) }).detach();
-                    (handle, receiver)
+                    (handle, answer(Box::new(move || worker_links(&lines))))
                 }
                 OUTPUT_LINK_PROVIDER => {
-                    let (sender, receiver) = futures::channel::oneshot::channel();
                     let (lines, folders) = (lines.clone(), folders.clone());
-                    background.spawn(async move { drop(sender.send(Ok(crate::output::links::compute_links(&lines, &folders)))) }).detach();
-                    (handle, receiver)
+                    (handle, answer(Box::new(move || crate::output::links::compute_links(&lines, &folders))))
                 }
                 _ => (handle, self.host.call_cancellable("ExtHostLanguageFeatures", "$provideDocumentLinks", vec![json!(handle), uri.clone()])),
             })
@@ -411,6 +415,9 @@ impl Workbench {
         Outcome::Pending(receiver)
     }
 }
+
+/// The model size from which the links are found on a background thread.
+const BACKGROUND_LINKS_SIZE: usize = 1024 * 1024;
 
 /// `EditorWorker.computeLinks` as an `ILinksList`.
 fn worker_links(lines: &[String]) -> Value {

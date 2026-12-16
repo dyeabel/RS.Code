@@ -4,7 +4,7 @@
 //! `isLinux` false). Relative patterns (`IRelativePattern`) are not ported: callers pass folder-relative paths.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
 use serde_json::Value;
@@ -51,7 +51,7 @@ enum Matcher {
 }
 
 pub fn match_pattern(pattern: &str, path: &str, options: Options) -> bool {
-    !pattern.is_empty() && parse(pattern, options).matches(path, None, None).is_some()
+    !pattern.is_empty() && shared_pattern(pattern, options).matches(path, None, None).is_some()
 }
 
 pub fn parse(pattern: &str, options: Options) -> Glob {
@@ -348,17 +348,23 @@ static T5: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^({WORD}+(/{
 
 /// glob.ts `CACHE`: a pattern is parsed, and its regex compiled, once per options.
 fn parse_pattern(pattern: &str, options: Options) -> Glob {
+    Glob::clone(&shared_pattern(pattern, options))
+}
+
+/// `parse_pattern` shared with the cache: a cloned `Regex` starts without the lazy DFA its matches build, so a
+/// pattern matched through a clone each time (the custom editors' globs, on every frame) built it each time.
+fn shared_pattern(pattern: &str, options: Options) -> Arc<Glob> {
     // shortcut: emptied when full where upstream's LRUCache drops the oldest entry; LRU if a workspace nears 10000 patterns.
-    static CACHE: LazyLock<Mutex<HashMap<(String, Options), Glob>>> = LazyLock::new(Mutex::default);
+    static CACHE: LazyLock<Mutex<HashMap<(String, Options), Arc<Glob>>>> = LazyLock::new(Mutex::default);
     let pattern = pattern.trim();
     if pattern.len() > MAX_REGEX_LENGTH {
-        return parse_uncached(pattern, options);
+        return Arc::new(parse_uncached(pattern, options));
     }
     let key = (pattern.to_string(), options);
     if let Some(glob) = CACHE.lock().unwrap().get(&key) {
         return glob.clone();
     }
-    let glob = parse_uncached(pattern, options);
+    let glob = Arc::new(parse_uncached(pattern, options));
     if glob.is_empty() {
         return glob;
     }

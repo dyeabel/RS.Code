@@ -287,25 +287,24 @@ fn default_eol(settings: &Settings, path: &Path, language_id: &str) -> &'static 
 /// Lines split at `\r\n`, `\r` or `\n`; the EOL is CRLF when most line breaks hold a CR, else LF, and none for a
 /// text without line breaks (PieceTreeTextBufferBuilder `_getEOL`).
 pub(crate) fn split_lines(text: &str) -> (Vec<String>, Option<&'static str>) {
-    let (mut lines, mut line) = (Vec::new(), String::new());
+    // Each line is copied whole between the breaks, not grown char by char: a large file opens on the main thread.
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
     let (mut breaks, mut with_cr) = (0, 0);
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\r' => {
-                breaks += 1;
-                with_cr += 1;
-                chars.next_if_eq(&'\n');
-                lines.push(std::mem::take(&mut line));
+    let mut start = 0;
+    while let Some(found) = bytes[start..].iter().position(|&byte| byte == b'\n' || byte == b'\r') {
+        let at = start + found;
+        lines.push(text[start..at].to_string());
+        breaks += 1;
+        start = at + 1;
+        if bytes[at] == b'\r' {
+            with_cr += 1;
+            if bytes.get(start) == Some(&b'\n') {
+                start += 1;
             }
-            '\n' => {
-                breaks += 1;
-                lines.push(std::mem::take(&mut line));
-            }
-            _ => line.push(c),
         }
     }
-    lines.push(line);
+    lines.push(text[start..].to_string());
     let eol = match breaks {
         0 => None,
         _ if with_cr * 2 > breaks => Some("\r\n"),
@@ -843,6 +842,14 @@ pub struct OpenEditor {
     /// A peek widget's embedded editor (`PeekEditor`): `scrollBeyondLastLine` false, no minimap.
     /// The number is the `$model` id of its current model, a new one per model it shows (`TextEditorSnapshot.id`).
     pub peek_preview: Option<u32>,
+    /// The char count of the line `line_chars` last counted: the model version, the line, its byte length and its
+    /// chars. Converting the thousands of decorations of one long line (a minified file) counted it for each.
+    line_chars: Cell<Option<(u32, usize, usize, usize)>>,
+    /// The layouts of long lines, newest last (`line_layout`).
+    pub(crate) long_line_layouts: RefCell<Vec<(injected_text::LineLayoutKey, Rc<injected_text::LineLayout>)>>,
+    /// The UTF-16 column `utf16_column_at` last found: the model version, the line, its byte length, the char
+    /// column and the UTF-16 one.
+    utf16_column: Cell<Option<(u32, usize, usize, usize, usize)>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -880,7 +887,7 @@ impl OpenEditor {
             let model = model.borrow();
             (model.version_id, word_wrap::WordWrap::new(&model.document.lines, model.document.too_large_for_tokenization))
         };
-        let mut editor = OpenEditor { seen_version, model, preview, sticky: false, model_id, selections: vec![Selection::default()], cursor_changed: false, last_added: 0, leftovers: Vec::new(), past_injections: None, column_select: None, selection_start: None, smart_select: None, cursor_states: Default::default(), highlights: Vec::new(), value_set_replacement: None, selection_anchor: None, folding: FoldingModel::default(), syntax_folding: false, folded_imports: false, folding_stale: false, sticky_model: Default::default(), folding_limit: folding::MAX_FOLDING_REGIONS_FOR_INDENT, folding_limited: None, sticky_outline: None, scroll: Scroll::default(), max_line_width: 0., view_zones: Vec::new(), snippet_session: None, auto_closed: Vec::new(), word_wrap, text_decorations: Vec::new(), injected_text: Vec::new(), cursor_style_override: None, line_numbers_override: None, peek_preview: None };
+        let mut editor = OpenEditor { seen_version, model, preview, sticky: false, model_id, selections: vec![Selection::default()], cursor_changed: false, last_added: 0, leftovers: Vec::new(), past_injections: None, column_select: None, selection_start: None, smart_select: None, cursor_states: Default::default(), highlights: Vec::new(), value_set_replacement: None, selection_anchor: None, folding: FoldingModel::default(), syntax_folding: false, folded_imports: false, folding_stale: false, sticky_model: Default::default(), folding_limit: folding::MAX_FOLDING_REGIONS_FOR_INDENT, folding_limited: None, sticky_outline: None, scroll: Scroll::default(), max_line_width: 0., view_zones: Vec::new(), snippet_session: None, auto_closed: Vec::new(), word_wrap, text_decorations: Vec::new(), injected_text: Vec::new(), cursor_style_override: None, line_numbers_override: None, peek_preview: None, line_chars: Default::default(), long_line_layouts: Default::default(), utf16_column: Default::default() };
         editor.refresh_highlights();
         editor.refresh_folding_ranges();
         editor
@@ -896,6 +903,37 @@ impl OpenEditor {
 
     pub fn text_model(&self) -> Ref<'_, TextModel> {
         self.model.borrow()
+    }
+
+    /// `utf16_column` of char `column` of model line `line`, kept for the last one asked: the cursor's, which
+    /// the breadcrumbs ask for several times a frame.
+    pub fn utf16_column_at(&self, line: usize, column: usize) -> usize {
+        let model = self.text_model();
+        let text = &model.document.lines[line];
+        let key = (model.version_id, line, text.len(), column);
+        match self.utf16_column.get() {
+            Some((version, cached_line, len, cached_column, utf16)) if (version, cached_line, len, cached_column) == key => utf16,
+            _ => {
+                let utf16 = utf16_column(text, column);
+                self.utf16_column.set(Some((key.0, key.1, key.2, key.3, utf16)));
+                utf16
+            }
+        }
+    }
+
+    /// The chars of model line `line`, counted once per line and model version.
+    pub fn line_chars(&self, line: usize) -> usize {
+        let model = self.text_model();
+        let text = &model.document.lines[line];
+        let key = (model.version_id, line, text.len());
+        match self.line_chars.get() {
+            Some((version, cached_line, len, chars)) if (version, cached_line, len) == key => chars,
+            _ => {
+                let chars = text.chars().count();
+                self.line_chars.set(Some((key.0, key.1, key.2, chars)));
+                chars
+            }
+        }
     }
 
     pub fn text_model_mut(&mut self) -> RefMut<'_, TextModel> {

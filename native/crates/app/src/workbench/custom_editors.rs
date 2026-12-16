@@ -388,7 +388,8 @@ impl Workbench {
     fn editor_contributions(&self) -> Vec<Contribution> {
         let mut contributions = self.registered_editor_contributions();
         if contributions.iter().any(|contribution| contribution.when.is_some()) {
-            let context = self.resolver_context();
+            let config = self.settings.lock().unwrap().configuration.shared_context_keys();
+            let context = ResolverContext { set: &self.context_keys, edit_context: json!(crate::webview::EDIT_CONTEXT_SUPPORTED), config: &config };
             contributions.retain(|contribution| crate::walkthroughs::when_holds(contribution.when.as_deref(), &context));
         }
         contributions
@@ -403,15 +404,6 @@ impl Workbench {
         contributions
     }
 
-    /// The root context service's keys an editor's `when` reads: the configuration's, the extensions' and
-    /// `isEditContextSupported`. The focus-scoped keys of `key_context` live in scoped services upstream.
-    fn resolver_context(&self) -> std::collections::HashMap<String, Value> {
-        let mut context = self.settings.lock().unwrap().configuration.context_keys();
-        context.insert("isEditContextSupported".into(), json!(crate::webview::EDIT_CONTEXT_SUPPORTED));
-        // `setContext` writes the same global service, so it overrides a built-in key.
-        context.extend(self.context_keys.clone());
-        context
-    }
 
     /// `isUnavailableEditor`: the editor is registered, but its `when` does not hold.
     fn is_unavailable_editor(&self, view_type: &str) -> bool {
@@ -1271,6 +1263,21 @@ pub(super) fn resource_matcher(scheme: &str, path: &Path) -> Option<impl Fn(&str
         let target = if pattern.contains('/') { full_path.as_str() } else { basename.as_str() };
         glob::match_pattern(pattern, target, Options { ignore_case: true, ..Options::default() })
     })
+}
+
+/// The root context service's keys an editor's `when` reads: the extensions' (`setContext` writes the same global
+/// service, so it overrides a built-in key), `isEditContextSupported` and the configuration's. The focus-scoped keys
+/// of `key_context` live in scoped services upstream. Looked up in place: the editors are asked for on every frame.
+struct ResolverContext<'a> {
+    set: &'a std::collections::HashMap<String, Value>,
+    edit_context: Value,
+    config: &'a std::collections::HashMap<String, Value>,
+}
+
+impl crate::contextkey::Context for ResolverContext<'_> {
+    fn value(&self, key: &str) -> Option<&Value> {
+        self.set.get(key).or_else(|| (key == "isEditContextSupported").then_some(&self.edit_context)).or_else(|| self.config.get(key))
+    }
 }
 
 /// A `contributes.customEditors` entry as contributedCustomEditors.ts reads it.

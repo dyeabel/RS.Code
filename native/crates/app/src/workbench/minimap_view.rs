@@ -70,6 +70,8 @@ pub(super) struct Minimap {
     active: Option<Task<()>>,
     /// The section headers of a model version and the find options they were found with.
     section_headers: RefCell<Option<FoundSectionHeaders>>,
+    /// The model and version the minimap last saw and when it first saw that version: the last edit's time.
+    edited: Cell<Option<(u32, u32, Instant)>>,
 }
 
 /// A section header in the minimap's lines: its view line (1-based), label and separator line.
@@ -489,7 +491,7 @@ impl Workbench {
             if editor.folding.is_hidden(line) {
                 let view_line = editor.view_line(line);
                 let fold_line = editor.segment(view_line).line;
-                let (view_line, column) = editor.view_column(Position::new(fold_line, editor.document().lines[fold_line].chars().count()));
+                let (view_line, column) = editor.view_column(Position::new(fold_line, editor.line_chars(fold_line)));
                 return (view_line + 1, column);
             }
             let (view_line, column) = editor.view_column(Position::new(line, column));
@@ -567,10 +569,17 @@ impl Workbench {
             let document = editor.document();
             document.tokens.first_untrusted_line(&document.lines)
         };
+        let since_edit = match self.minimap.edited.get() {
+            Some((model, version, at)) if (model, version) == (key.0, key.1) => at.elapsed(),
+            _ => {
+                self.minimap.edited.set(Some((key.0, key.1, Instant::now())));
+                Duration::ZERO
+            }
+        };
         let mut cached = self.minimap.section_headers.borrow_mut();
         let fresh = cached.as_ref().filter(|(cached_key, tokens_at, found, _)| {
-            // An edit finds them again `CONTENT_CHANGED_DELAY` after the last search, not on every keystroke.
-            let edited = (cached_key.0, cached_key.2, &cached_key.3) == (key.0, key.2, &key.3) && found.elapsed() < CONTENT_CHANGED_DELAY;
+            // An edit finds them again once `CONTENT_CHANGED_DELAY` passes without another, not on every keystroke.
+            let edited = (cached_key.0, cached_key.2, &cached_key.3) == (key.0, key.2, &key.3) && since_edit < CONTENT_CHANGED_DELAY;
             edited || *cached_key == key && (*tokens_at == first_untrusted || (first_untrusted.is_some() && found.elapsed() < TOKENS_CHANGED_DELAY))
         });
         let headers = match fresh {
@@ -761,7 +770,8 @@ fn section_headers(editor: &OpenEditor, options: &SectionHeaderOptions) -> Vec<S
     let document = &editor.document();
     let options = FindOptions {
         region_start: document.folding_markers.as_deref().map(|markers| &markers.start_with_flags).filter(|_| options.show_region),
-        mark_regex: options.mark_regex.as_deref(),
+        // A mark header counts only in a comment token, and a model too large for tokenization has none.
+        mark_regex: options.mark_regex.as_deref().filter(|_| !document.too_large_for_tokenization),
         block_comment: document.block_comment.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
     };
     let mut headers = find_section_headers(&document.lines, &options);

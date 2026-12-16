@@ -67,6 +67,9 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - The setting inputs in the Settings editor can be clicked and edited.
 - Added context menus on view headers and in the Problems panel.
 - Large files no longer freeze the window while you type. Word suggestions and links are computed off the main thread, and the outline and minimap section headers are built faster. A JSON file minified onto one long line used to hang the app.
+- A very long line (a minified file) draws and scrolls smoothly: the minimap, the line layout and the syntax colors no longer walk the whole line several times every frame.
+- Opening a large file is faster, and the window state is written to disk from a background thread in batches, as in VS Code, so saving it no longer stalls the UI.
+- Less work on every frame: cached glob patterns are matched in place, and the view layout and editor `when` clauses no longer copy the settings each time.
 - Notifications have a solid, frosted background instead of a see-through one.
 
 The full list is in the [commit history](https://github.com/dyeabel/RS.Code/commits/main).

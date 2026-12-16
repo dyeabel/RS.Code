@@ -1477,6 +1477,24 @@ impl Workbench {
         }
     }
 
+    /// titlebarpart.css: the center sits in the middle of the bar but between the left part (the app icon and at
+    /// least the menu bar's hamburger) and the right toolbar, 10px from each; where it does not fit there it moves
+    /// off the middle, then its command center narrows. The center's left edge and width, from the parts' places in
+    /// the last frame (none before the first), and the command center's width.
+    fn title_center_place(&self, viewport_width: f32) -> (Option<(f32, f32)>, f32) {
+        let full = viewport_width * 0.38 + 2.;
+        let (title, command_center, right) = (self.menubar_focus.center_bounds.get(), self.menubar_focus.command_center_bounds.get(), self.menubar_focus.right_bounds.get());
+        if title.size.width <= px(0.) || right.size.width <= px(0.) {
+            return (None, full);
+        }
+        // The navigation buttons beside the command center keep their width.
+        let others = f32::from(title.size.width - command_center.size.width).max(0.);
+        let left_part = if OS == Os::Macintosh { 70. } else { 35. + 38. };
+        let (start, end) = (left_part + 10., f32::from(right.origin.x) - 10.);
+        let (left, width) = title_center_span(viewport_width, others + full, start, end);
+        (Some((left, width)), (full - (others + full - width)).max(0.))
+    }
+
     fn title_bar(&self, viewport_width: f32, window: &Window, editor_window: Option<auxiliary_windows::EditorWindowTitle>, cx: &mut Context<Self>) -> Div {
         let active = window.is_window_active();
         let auxiliary = editor_window.is_some();
@@ -1502,13 +1520,19 @@ impl Workbench {
             && (self.native_title_bar || !self.window_controls_hidden);
         let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);
         let disabled = self.color("disabledForeground");
+        let (center_place, command_center_width) = match command_center_visible {
+            true => self.title_center_place(viewport_width),
+            false => (None, 0.),
+        };
         let command_center = div()
             .id("command-center-center")
             .flex()
             .items_center()
-            // .command-center-center is 38vw wide plus its border (titlebarpart.css).
-            .w(px(viewport_width * 0.38 + 2.))
+            // .command-center-center is 38vw wide plus its border (titlebarpart.css), narrower where the bar has less.
+            .w(px(command_center_width))
+            .overflow_hidden()
             .relative()
+            .child(output_view::bounds_tracker(self.menubar_focus.command_center_bounds.clone()))
             .cursor_pointer()
             .h(px(24.))
             .pl(px(8.))
@@ -1591,7 +1615,11 @@ impl Workbench {
             false => (6.5 - lift + 0.5, 22.),
         };
         // titlebarpart.css `.mac .titlebar-container`: line-height 22px.
-        let center = div().absolute().top(px(top)).w_full().h(px(line)).flex().justify_center().items_center().line_height(px(22.)).opacity(opacity).child(title);
+        let center = div().absolute().top(px(top)).h(px(line)).flex().justify_center().items_center().line_height(px(22.)).opacity(opacity).child(title);
+        let center = match center_place {
+            Some((left, width)) => center.left(px(left)).w(px(width)).overflow_hidden(),
+            None => center.w_full(),
+        };
         // titlebarPart.ts `createActionToolBarMenus`: the editor actions and a separator before the layout actions, whose
         // Customize Layout moves into the overflow then (layoutActions.ts `EditorActionsInTitleBar`).
         let editor_actions = !auxiliary && self.title_bar_has_editor_actions();
@@ -1680,6 +1708,7 @@ impl Workbench {
         }
         let right = div()
             .absolute()
+            .child(output_view::bounds_tracker(self.menubar_focus.right_bounds.clone()))
             .top(px(7.5 - lift))
             // On Windows and in a frameless Linux window the toolbar ends at the window controls.
             .right(px(if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. }))
@@ -2521,6 +2550,13 @@ mod scroll_frame_time;
 mod tests {
     use std::path::Path;
 
+    /// titlebarpart.css: the center stays in the middle while it fits, moves off it, then narrows.
+    #[test]
+    fn the_title_bar_center_keeps_between_the_left_part_and_the_toolbar() {
+        let span = |viewport: f32| super::title_center_span(viewport, 400., 83., viewport - 260.);
+        assert_eq!([span(1600.), span(900.), span(600.)], [(600., 400.), (240., 400.), (83., 257.)]);
+    }
+
     use config::workspace::Workspace;
     use exthost::scan::scan_extension;
     use gpui::{Modifiers, TestAppContext, point, px};
@@ -3215,4 +3251,12 @@ mod tests {
         assert_eq!(blurred, (true, true));
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+/// The title bar center's left edge and width: `wanted` wide in the middle of a `viewport` wide bar, moved and then
+/// narrowed to stay within `start..end`.
+fn title_center_span(viewport: f32, wanted: f32, start: f32, end: f32) -> (f32, f32) {
+    let width = wanted.min(end - start).max(0.);
+    let left = ((viewport - width) / 2.).min(end - width).max(start);
+    (left, width)
 }

@@ -45,6 +45,10 @@ pub struct MenubarFocus {
     /// go into the overflow menu (menubar.ts `updateOverflowAction`).
     pub bar_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub center_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the command center's box and the title bar's right toolbar were drawn last, which the center stays
+    /// between (`Workbench::title_center_place`).
+    pub command_center_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub right_bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl MenubarFocus {

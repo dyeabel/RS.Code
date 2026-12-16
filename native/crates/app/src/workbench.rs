@@ -1482,7 +1482,7 @@ impl Workbench {
     /// off the middle, then its command center narrows. The center's left edge and width, from the parts' places in
     /// the last frame (none before the first), and the command center's width.
     fn title_center_place(&self, viewport_width: f32) -> (Option<(f32, f32)>, f32) {
-        let full = viewport_width * 0.38 + 2.;
+        let full = command_center_full_width(viewport_width);
         let (title, command_center, right) = (self.menubar_focus.center_bounds.get(), self.menubar_focus.command_center_bounds.get(), self.menubar_focus.right_bounds.get());
         if title.size.width <= px(0.) || right.size.width <= px(0.) {
             return (None, full);
@@ -1522,13 +1522,14 @@ impl Workbench {
         let disabled = self.color("disabledForeground");
         let (center_place, command_center_width) = match command_center_visible {
             true => self.title_center_place(viewport_width),
-            false => (None, 0.),
+            false => (None, command_center_full_width(viewport_width)),
         };
         let command_center = div()
             .id("command-center-center")
             .flex()
             .items_center()
-            // .command-center-center is 38vw wide plus its border (titlebarpart.css), narrower where the bar has less.
+            // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css), narrower where
+            // the bar has less.
             .w(px(command_center_width))
             .relative()
             .child(output_view::bounds_tracker(self.menubar_focus.command_center_bounds.clone()))
@@ -3259,4 +3260,9 @@ fn title_center_span(viewport: f32, wanted: f32, start: f32, end: f32) -> (f32, 
     let width = wanted.min(end - start).max(0.);
     let left = ((viewport - width) / 2.).min(end - width).max(start);
     (left, width)
+}
+
+/// titlebarpart.css `.command-center-center`: 38vw wide, at most 600px, plus its 1px border on each side.
+fn command_center_full_width(viewport: f32) -> f32 {
+    (viewport * 0.38).min(600.) + 2.
 }

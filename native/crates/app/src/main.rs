@@ -210,12 +210,6 @@ fn main() -> anyhow::Result<()> {
     let runtime = if cfg!(target_os = "windows") || args.iter().any(|arg| arg == "--node") { Runtime::Node } else { Runtime::Bun };
     let flag_value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|i| args.get(i + 1)).cloned();
     let startup_args = &args[if cli_start { 2 } else { 1 }..];
-    let user_data = match argv::user_data_dir(startup_args) {
-        Some(dir) => PathBuf::from(dir),
-        None => default_user_data()?,
-    };
-    std::fs::create_dir_all(&user_data).with_context(|| format!("creating {}", user_data.display()))?;
-    workbench::command_line::USER_DATA.set(user_data.clone()).expect("set once");
     // Packaged (product::BUNDLED_APP) the app files sit beside the binary's folder; run from the
     // checkout they are the VS Code tree (VSCODE_SRC, native/vscode_src.rs).
     #[cfg(target_os = "macos")]
@@ -225,7 +219,8 @@ fn main() -> anyhow::Result<()> {
     let bundled = bundled.filter(|app| app.join("product.json").is_file());
     // main.ts `configurePortable`: a `data` folder beside a packaged app on Windows and Linux.
     let portable = if cfg!(target_os = "macos") { None } else { portable::configure(bundled.as_deref()) };
-    let user_data = match (flag_value("--user-data-dir"), &portable) {
+    // `--user-data-dir` as argv.ts parses it (`--user-data-dir=<dir>` too), else the portable data folder.
+    let user_data = match (argv::user_data_dir(startup_args), &portable) {
         (Some(dir), _) => PathBuf::from(dir),
         (None, Some(data)) => portable::user_data(data),
         (None, None) => default_user_data()?,

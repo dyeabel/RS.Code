@@ -27,11 +27,11 @@ RSCode is VS Code 1.150.0 rebuilt as a native app in Rust on [GPUI](https://www.
 
 ## What this fork changes
 
-The fork's branch is based on the original's `main`. Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
+The fork's branch is based on the original's `main`, last merged at RSCode 1.151.0.3 (VS Code 1.151.0). Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
 
 **Windows**
 - Fixed the extension host, webviews and extensions not working on Windows.
-- Fixed the crash when opening a folder: each window now gets its own hot-key window.
+- Fixed the crash when opening a folder in a new window (the original now shares one hot-key window between them).
 - Hidden the console windows that popped up from background `curl`/`git` calls.
 - Keyboard shortcuts show Windows labels and the shell's name.
 - Background blur (backdrop blur) now draws on Direct3D 11.

@@ -166,6 +166,21 @@ impl WindowsWindowInner {
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
+            WM_WINDOWPOSCHANGED if lparam.0 != 0 => {
+                // WM_SHOWWINDOW runs before WS_VISIBLE is set. Re-arm after the show
+                // commits, even for SW_SHOWNA and a hide/show in one UI turn.
+                // SAFETY: WM_WINDOWPOSCHANGED supplies a WINDOWPOS for this dispatch.
+                let position = unsafe { &*(lparam.0 as *const WINDOWPOS) };
+                if position.flags.contains(SWP_SHOWWINDOW)
+                    || position.flags.contains(SWP_HIDEWINDOW)
+                {
+                    self.report_visibility();
+                }
+                if position.flags.contains(SWP_SHOWWINDOW) {
+                    self.state.fast_frame_request.resume();
+                }
+                None // DefWindowProc still needs to deliver WM_SIZE and WM_MOVE.
+            }
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
@@ -882,6 +897,16 @@ impl WindowsWindowInner {
                     func(activated);
                     this.state.callbacks.active_status_change.set(Some(func));
                 }
+                // Activation can reach a previously hidden window before the
+                // uncloak event. Normal invalidations cannot resume it.
+                if activated
+                    && (this.state.fast_frame_request.is_suspended()
+                        || this.state.last_visibility.get() == Some(WindowVisibility::Hidden))
+                    && !this.destroyed.get()
+                    && this.visibility().is_visible()
+                {
+                    this.state.fast_frame_request.resume();
+                }
             })
             .detach();
 
@@ -1438,9 +1463,7 @@ impl WindowsWindowInner {
         None
     }
 
-    /// The vsync thread saw the window become presentable or stop being so.
-    /// Cloaking, e.g. switching virtual desktops, sends the window no message
-    /// of its own.
+    /// The worker already handled this transition. Only notify observers here.
     fn handle_presentability_changed(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
         if wparam.0 != self.validation_number {
             return None;
@@ -1453,7 +1476,7 @@ impl WindowsWindowInner {
     // `ShowWindow` from an action handler), so deliver observers after that
     // update completes, as activation does. The state is read at delivery so
     // a burst of messages collapses to the final value.
-    fn report_visibility(self: &Rc<Self>) {
+    pub(crate) fn report_visibility(self: &Rc<Self>) {
         if self.state.last_visibility.get().is_none() {
             return;
         }

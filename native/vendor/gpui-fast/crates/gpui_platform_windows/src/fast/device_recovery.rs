@@ -7,12 +7,12 @@ use gpui::{DevicePixels, Size};
 use crate::WindowsWindowInner;
 use crate::graphics::GraphicsSession;
 
-/// Forwarded to by `WindowsWindowInner::handle_size_change`. Requests a frame either way: it
-/// retries a pending resize, or wakes the VSync worker to act on devices a failed resize
-/// invalidated.
+/// Restore and maximize reach here even when the drawable size is unchanged.
+/// Resume suspended frames. The removal notification or one-second fallback
+/// wakes the worker for device loss even when a frame is already pending.
 pub(crate) fn resize(window: &WindowsWindowInner, size: Size<DevicePixels>) {
     window.state.renderer.borrow_mut().resize(size);
-    crate::fast::frame_schedule::FrameRequest::request(&window.state.fast_frame_request);
+    window.state.fast_frame_request.resume();
 }
 
 /// Forwarded to by `WindowsWindowInner::draw_window`: retries a resize that failed. Retrying
@@ -31,7 +31,7 @@ pub(crate) fn recover(window: &WindowsWindowInner, graphics: &GraphicsSession) -
         &mut window.state.renderer.borrow_mut(),
     );
     if !recovered {
-        crate::fast::frame_schedule::FrameRequest::request(&window.state.fast_frame_request);
+        window.state.fast_frame_request.retry_device_recovery();
     }
     recovered
 }

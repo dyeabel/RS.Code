@@ -34,6 +34,7 @@ use windows::{
     core::*,
 };
 
+use crate::fast::frame_schedule::FrameStatus;
 use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
 use crate::*;
 use gpui::*;
@@ -61,6 +62,7 @@ pub struct WindowsPlatform {
     initial_windowing: RefCell<Option<WindowingRequest>>,
     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
+    cloak_notifications: Cell<bool>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -269,6 +271,7 @@ impl WindowsPlatform {
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
+            cloak_notifications: Cell::new(false),
             headless,
             icon,
             foreground_executor,
@@ -474,6 +477,7 @@ impl WindowsPlatform {
         *self.vsync_stop.borrow_mut() = Some(stop.clone());
         let validation_number = self.inner.validation_number;
         let all_windows = Arc::downgrade(&self.raw_window_handles);
+        let cloak_notifications = self.cloak_notifications.get();
         let fast_frame_wake =
             crate::fast::frame_schedule::frame_wake(&self.inner.state.draw_coordinator);
 
@@ -487,8 +491,14 @@ impl WindowsPlatform {
                     fast_frame_wake,
                     &crate::fast::frame_schedule::WatchedDevice::device(&fast_device),
                 );
-                while crate::fast::frame_schedule::Worker::wait(&fast_worker, &stop) {
-                    let signal_source = crate::fast::frame_schedule::next(&vsync_provider);
+                let mut suspended = false;
+                let mut retrying_uncloak = false;
+                let mut last_frame = None;
+                while fast_worker.wait(&stop, !cloak_notifications && suspended, retrying_uncloak) {
+                    // Never hold the registry lock across DwmFlush. Only a requested
+                    // frame below advances the idle clock, even on fallback wakes.
+                    let signal_source =
+                        crate::fast::frame_schedule::next(&vsync_provider, last_frame);
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -503,8 +513,24 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
-                    for hwnd in all_windows.read().iter() {
-                        let presentable = is_window_presentable(hwnd.as_raw());
+                    let windows = all_windows.read();
+                    // The worker may have retired during device recovery. Check under
+                    // the registry lock before touching a replacement worker's windows.
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    suspended = false;
+                    retrying_uncloak = false;
+                    for hwnd in windows.iter() {
+                        let status = crate::fast::frame_schedule::take_request(
+                            hwnd.as_raw(),
+                            &hwnd.fast_frame_request,
+                        );
+                        if status == FrameStatus::Invalid {
+                            continue;
+                        }
+                        let presentable =
+                            matches!(status, FrameStatus::Idle | FrameStatus::Requested);
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
                             unsafe {
                                 PostMessageW(
@@ -517,19 +543,17 @@ impl WindowsPlatform {
                             .log_err();
                         }
                         if !presentable {
-                            // A hidden, minimized or cloaked window gets no
-                            // frames until it can be seen, as `WindowVisibility::Hidden`
-                            // promises, so don't latch a signal or invalidate it.
-                            // The first vsync that finds it presentable does both.
+                            // Discard stale timing without invalidating or self-waking.
+                            // Show, restore and uncloak request a fresh frame.
+                            suspended = true;
+                            retrying_uncloak |= status == FrameStatus::UncloakPending;
                             hwnd.frame_signal.take();
                             continue;
                         }
-                        if !crate::fast::frame_schedule::take_request(
-                            hwnd.as_raw(),
-                            &hwnd.fast_frame_request,
-                        ) {
+                        if status != FrameStatus::Requested {
                             continue;
                         }
+                        last_frame = Some(std::time::Instant::now());
                         if let Some(signal_at) = signal_at {
                             hwnd.frame_signal.record(signal_at, signal_source);
                         }
@@ -630,7 +654,10 @@ impl Platform for WindowsPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
-        if !self.headless {
+        let cloak_watch =
+            (!self.headless).then(|| crate::fast::frame_schedule::watch_cloaking(&self.inner));
+        if let Some(watch) = &cloak_watch {
+            self.cloak_notifications.set(watch.registered());
             self.connect_initially();
         }
         on_finish_launching();
@@ -1230,7 +1257,7 @@ impl WindowsPlatformInner {
         }))
     }
 
-    fn window_from_hwnd(&self, hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
+    pub(crate) fn window_from_hwnd(&self, hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
         self.raw_window_handles
             .upgrade()?
             .read()

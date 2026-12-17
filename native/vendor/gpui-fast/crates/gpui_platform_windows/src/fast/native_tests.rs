@@ -1,5 +1,5 @@
 //! Opt-in native Windows regression checks. Run one case per process on an interactive desktop.
-//! Select `GPUI_NATIVE_CASE=paint_race`, `input_restore`, or `recovery`, and
+//! Select `GPUI_NATIVE_CASE=paint_race`, `input_restore`, `hidden_wake`, or `recovery`, and
 //! `GPUI_NATIVE_DCOMP=1` or `0`. Recovery additionally requires explicit reset opt-in.
 
 use gpui::{
@@ -19,14 +19,18 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{HWND, POINT},
-    Graphics::Gdi::{ClientToScreen, GetUpdateRect},
+    Graphics::{
+        Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute},
+        Gdi::{ClientToScreen, GetUpdateRect},
+    },
     UI::{
         Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
+            GetActiveWindow, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
             MOUSEEVENTF_MOVE_NOCOALESCE, MOUSEINPUT, SendInput,
         },
         WindowsAndMessaging::{
-            GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SetCursorPos,
+            GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_MINIMIZE,
+            SW_RESTORE, SW_SHOWNA, SetCursorPos, ShowWindow,
         },
     },
 };
@@ -42,7 +46,14 @@ static PAINT_RETAINED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static COUNTED_PRESENTS: Cell<Option<(HWND, usize)>> = const { Cell::new(None) };
+    static AWAITING_UNCLOAK: Cell<Option<HWND>> = const { Cell::new(None) };
     static DRAWS_AFTER_DESTROY: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(crate) fn uncloaked(hwnd: HWND) {
+    if AWAITING_UNCLOAK.get() == Some(hwnd) {
+        AWAITING_UNCLOAK.set(None);
+    }
 }
 
 pub(crate) fn about_to_draw(window: &crate::WindowsWindow) {
@@ -304,6 +315,165 @@ fn chain(window: &Window, completed: Arc<AtomicUsize>, left: usize) {
     });
 }
 
+async fn wait_until(cx: &AsyncApp, condition: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {condition}"
+        );
+        pause(cx, 10).await;
+    }
+}
+
+async fn wait_for_idle(cx: &AsyncApp, id: usize) {
+    let mut count = successes(id).len();
+    let mut last_change = Instant::now();
+    wait_until(cx, "presentation to settle", || {
+        let current = successes(id).len();
+        if current != count {
+            count = current;
+            last_change = Instant::now();
+        }
+        last_change.elapsed() >= Duration::from_millis(150)
+    })
+    .await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Transition {
+    Hide,
+    Cloak,
+    Minimize,
+}
+
+impl Transition {
+    fn set_hidden(self, hwnd: HWND, hidden: bool) {
+        let command = match (self, hidden) {
+            (Self::Hide, true) => SW_HIDE,
+            (Self::Hide, false) => SW_SHOWNA,
+            (Self::Minimize, true) => SW_MINIMIZE,
+            (Self::Minimize, false) => SW_RESTORE,
+            (Self::Cloak, _) => {
+                // SAFETY: GetActiveWindow queries this test's UI thread.
+                assert_ne!(unsafe { GetActiveWindow() }, hwnd);
+                let cloak = windows::core::BOOL::from(hidden);
+                // SAFETY: The live test HWND belongs to this thread and the BOOL
+                // remains valid for the synchronous DWMWA_CLOAK call.
+                unsafe {
+                    DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_CLOAK,
+                        (&raw const cloak).cast(),
+                        std::mem::size_of_val(&cloak) as u32,
+                    )
+                }
+                .expect("setting DWMWA_CLOAK");
+                return;
+            }
+        };
+        // SAFETY: This task keeps the test window open on its UI thread.
+        let _ = unsafe { ShowWindow(hwnd, command) };
+    }
+}
+
+async fn hidden_wake(
+    cx: &mut AsyncApp,
+    window: WindowHandle<View>,
+    id: usize,
+    renders: &AtomicUsize,
+) {
+    let hwnd = HWND(id as _);
+    let notify = |cx: &mut AsyncApp| {
+        window
+            .update(cx, |view, _, cx| {
+                view.value = !view.value;
+                cx.notify();
+            })
+            .unwrap();
+    };
+    let request = crate::window_from_hwnd(hwnd)
+        .unwrap()
+        .state
+        .fast_frame_request
+        .clone();
+    let counts = || (renders.load(Ordering::SeqCst), successes(id).len());
+    let presented = |(renders_before, presents_before)| {
+        let (renders, presents) = counts();
+        renders > renders_before && presents > presents_before
+    };
+
+    // Exercise the fresh window first. Neither opening paints nor synchronous
+    // ShowWindow paints should be able to satisfy the later notify checks.
+    wait_for_idle(cx, id).await;
+    let before = counts();
+    notify(cx);
+    wait_until(cx, "first idle notify to present", || presented(before)).await;
+    mark("fresh window presented after notify without a move or resize");
+
+    // Cloak before SW_RESTORE can activate this second window.
+    for transition in [Transition::Hide, Transition::Cloak, Transition::Minimize] {
+        wait_for_idle(cx, id).await;
+        transition.set_hidden(hwnd, true);
+        wait_until(cx, "window to become hidden", || {
+            !crate::is_window_presentable(hwnd)
+        })
+        .await;
+        let before = counts();
+        let callbacks = Arc::new(AtomicUsize::new(0));
+        notify(cx);
+        window
+            .update(cx, |_, window, _| chain(window, callbacks.clone(), 2))
+            .unwrap();
+        wait_until(cx, "worker to suspend hidden demand", || {
+            request.is_suspended()
+        })
+        .await;
+        for _ in 0..4 {
+            notify(cx);
+            assert!(request.is_suspended(), "{transition:?} dirty wake");
+            pause(cx, 20).await;
+            assert_eq!(callbacks.load(Ordering::SeqCst), 0);
+            assert_eq!(counts(), before, "{transition:?} drew a hidden frame");
+        }
+
+        if matches!(transition, Transition::Cloak) {
+            // A fallback poll can resume frames without delivering the hook.
+            AWAITING_UNCLOAK.set(Some(hwnd));
+        }
+        transition.set_hidden(hwnd, false);
+        wait_until(cx, "resumed frame chain and presentation", || {
+            crate::is_window_presentable(hwnd)
+                && callbacks.load(Ordering::SeqCst) == 2
+                && presented(before)
+        })
+        .await;
+        if matches!(transition, Transition::Cloak) {
+            wait_until(cx, "uncloak hook for the test window", || {
+                AWAITING_UNCLOAK.get().is_none()
+            })
+            .await;
+            // SAFETY: This task runs on the UI thread that owns the window.
+            assert_ne!(
+                unsafe { GetActiveWindow() },
+                hwnd,
+                "activation masked uncloak"
+            );
+        }
+
+        wait_for_idle(cx, id).await;
+        let before = counts();
+        notify(cx);
+        wait_until(cx, "subsequent idle notify to present", || {
+            presented(before)
+        })
+        .await;
+        mark(&format!(
+            "{transition:?} resumed and presented a later notify"
+        ));
+    }
+}
+
 #[allow(
     clippy::disallowed_methods,
     reason = "The reset tool blocks only a dedicated native-test OS thread."
@@ -326,7 +496,7 @@ fn interactive_frame_lifecycle() {
     let case = std::env::var("GPUI_NATIVE_CASE").unwrap_or_else(|_| "input_restore".into());
     assert!(matches!(
         case.as_str(),
-        "input_restore" | "paint_race" | "recovery"
+        "input_restore" | "paint_race" | "hidden_wake" | "recovery"
     ));
     let recovery = case == "recovery";
     if recovery {
@@ -377,8 +547,14 @@ fn interactive_frame_lifecycle() {
             let second = second.await.unwrap();
             let a = first.update(cx, |_, window, _| { window.activate_window(); native(window) }).unwrap();
             let b = second.update(cx, |_, window, _| native(window)).unwrap();
-            pause(cx, 3000).await;
-            assert!(!successes(a).is_empty() && !successes(b).is_empty());
+            if case == "hidden_wake" {
+                wait_until(cx, "initial DXGI presents", || {
+                    !successes(a).is_empty() && !successes(b).is_empty()
+                }).await;
+            } else {
+                pause(cx, 3000).await;
+                assert!(!successes(a).is_empty() && !successes(b).is_empty());
+            }
             {
                 let trace = state().lock();
                 for hwnd in [a, b] {
@@ -386,7 +562,13 @@ fn interactive_frame_lifecycle() {
                 }
             }
             mark("initial DXGI Present S_OK and actual DirectComposition state verified");
-            if std::env::var("GPUI_NATIVE_CASE").as_deref() == Ok("paint_race") {
+            if case == "hidden_wake" {
+                hidden_wake(cx, second, b, &second_renders).await;
+                DONE.store(true, Ordering::SeqCst);
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            if case == "paint_race" {
                 let callbacks = Arc::new(AtomicUsize::new(0));
                 PAINT_TARGET.store(a, Ordering::SeqCst);
                 PAINT_PHASE.store(1, Ordering::SeqCst);

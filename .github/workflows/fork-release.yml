@@ -45,11 +45,11 @@ jobs:
         working-directory: native
       - id: version
         run: |
-          version=$(bun -e "import { buildProduct, displayVersion } from './port/tools/app-files.ts'; console.log(displayVersion(await buildProduct()))")
+          version=$(bun -e "import { buildProduct, displayVersion } from './port/tools/package/app-files.ts'; console.log(displayVersion(await buildProduct()))")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version-build.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
       - name: package
-        run: bun port/tools/package-windows
+        run: bun port/tools/windows/package-windows
         env:
           TAG: ${{ steps.version.outputs.tag }}
       - name: packaged smoke

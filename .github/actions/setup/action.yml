@@ -130,16 +130,16 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: upstream
-          key: upstream-1.151.0-pnpm12.26.0-node24-${{ inputs.macos-reference == 'true' && 'electron' || 'trimmed' }}-${{ runner.os }}-${{ runner.arch }}
-      # Windows keeps its pnpm store instead (RS.Code's fork-release.yml): the install links the packages instead of
-      # downloading them. The store sits on the checkout's drive, where pnpm hard-links from it.
-      - id: pnpm-store
-        if: inputs.upstream-mode == 'full' && runner.os == 'Windows'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/pnpm-store
-          key: pnpm-store-1.151.0-pnpm12.26.0-${{ runner.os }}-${{ runner.arch }}
-      - name: VS Code 1.151.0
+        key: upstream-1.151.0-pnpm12.26.0-node24-${{ inputs.macos-reference == 'true' && 'electron' || 'trimmed' }}-${{ runner.os }}-${{ runner.arch }}
+    # Windows keeps its pnpm store instead (RS.Code's fork-release.yml): the install links the packages instead of
+    # downloading them. The store sits on the checkout's drive, where pnpm hard-links from it.
+    - id: pnpm-store
+      if: inputs.upstream-mode == 'full' && runner.os == 'Windows'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pnpm-store
+        key: pnpm-store-1.151.0-pnpm12.26.0-${{ runner.os }}-${{ runner.arch }}
+    - name: VS Code 1.151.0
       if: inputs.upstream-mode == 'full' && steps.upstream.outputs.cache-hit != 'true'
       shell: bash
       # @vscode/ripgrep's postinstall downloads from the GitHub API, which answers 403 to runners without a token.

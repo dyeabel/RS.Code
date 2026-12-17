@@ -929,7 +929,8 @@ impl Workbench {
                     .overflow_hidden()
                     .child(watermark)
                     .children(toolbar)
-                    .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_empty_group_context_menu(group, event.position, window, cx)));
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_empty_group_context_menu(group, event.position, window, cx)))
+                    .on_mouse_down(MouseButton::Left, Self::empty_group_double_click(group, cx));
                 return card.flex().flex_col().child(self.group_drop_area(group, empty, cx)).children(strokes);
             }
             let body = if group == self.editors.id { self.editor_group_body(window, cx) } else { self.inactive_group_body(group, window, cx) };
@@ -1011,8 +1012,21 @@ impl Workbench {
                     .child(self.watermark(200.))
                     .children(self.empty_group_toolbar(group, cx))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_empty_group_context_menu(group, event.position, window, cx)))
+                    .on_mouse_down(MouseButton::Left, Self::empty_group_double_click(group, cx))
             }
         }
+    }
+
+    /// editorGroupView.ts `registerContainerListeners`: a double click on an empty group opens a new untitled editor in it.
+    fn empty_group_double_click(group: u32, cx: &mut Context<Self>) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
+            if event.click_count != 2 {
+                return;
+            }
+            cx.stop_propagation();
+            workbench.focus_group(group, window, cx);
+            drop(workbench.execute_command("workbench.action.files.newUntitledFile", Vec::new(), window, cx));
+        })
     }
 
     fn inactive_group_body(&mut self, group: u32, window: &mut Window, cx: &mut Context<Self>) -> Div {

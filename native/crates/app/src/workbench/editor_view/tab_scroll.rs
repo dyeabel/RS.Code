@@ -144,6 +144,7 @@ impl Workbench {
         let laid_out = scroll.clone();
         let add_width = add_tab.as_ref().map(|_| self.tab_wrap(group).add_tab_width);
         let end = tabs.end;
+        let (empty_space, scrolled_count) = (scroll.handle.clone(), scrolled.len());
         div()
             .relative()
             .flex_1()
@@ -151,6 +152,19 @@ impl Workbench {
             .h_full()
             .flex()
             .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_tabs_bar_context_menu(group, event.position, window, cx)))
+            // multiEditorTabsControl.ts: a double click on the bar's empty space, after its last tab, opens a new untitled editor in the group.
+            .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
+                let last_right = match scrolled_count {
+                    0 => empty_space.bounds().left(),
+                    count => empty_space.bounds_for_item(count - 1).map_or(empty_space.bounds().left(), |tab| tab.right()),
+                };
+                if event.click_count != 2 || event.position.x <= last_right {
+                    return;
+                }
+                cx.stop_propagation();
+                workbench.focus_group(group, window, cx);
+                drop(workbench.execute_command("workbench.action.files.newUntitledFile", Vec::new(), window, cx));
+            }))
             // multiEditorTabsControl.ts: files dropped on the bar's empty space go after its last tab.
             .on_drop(cx.listener(move |workbench, paths: &ExternalPaths, window, cx| workbench.drop_external_paths_on_tabs(paths.paths().to_vec(), group, end, window, cx)))
             .child(div().flex_none().h_full().flex().children((tabs.start..fixed).map(|index| self.measured_tab(index, index == active, row(index), sizing, window, cx))))

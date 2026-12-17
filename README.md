@@ -34,6 +34,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - Fixed the crash when opening a folder in a new window (the original now shares one hot-key window between them).
 - Hidden the console windows that popped up from background `curl`/`git` calls.
 - Keyboard shortcuts show Windows labels and the shell's name.
+- The Recent list on the Welcome page and Open Recent (Ctrl+R) show a folder's name with its parent path beside it, as in VS Code, instead of the whole path followed by a dot.
 - Background blur (backdrop blur) now draws on Direct3D 11.
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
 - Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions.

@@ -367,3 +367,23 @@ fn an_opened_or_recent_folder_with_a_trailing_separator_is_sanitized(cx: &mut Te
     assert_eq!(super::recent_openable(&recent).path().as_os_str(), dir.join("project").as_os_str());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recent_labels_split_into_name_and_parent_like_labels_ts() {
+    let split = |label: &str| super::split_recent_label(label);
+    let pair = |name: &str, parent: &str| (name.to_string(), parent.to_string());
+    // Windows paths take win32 `basename`/`dirname`: no "." parent after the whole path.
+    assert_eq!(split(r"Z:\VSrustium\.local\ws-big"), pair("ws-big", r"Z:\VSrustium\.local"));
+    assert_eq!(split(r"Z:\VSrustium"), pair("VSrustium", r"Z:\"));
+    assert_eq!(split(r"C:\"), pair(r"C:\", ""));
+    assert_eq!(split(r"C:\a\b\"), pair("b", r"C:\a"));
+    assert_eq!(split(r"\\server\share\dir"), pair("dir", r"\\server\share\"));
+    assert_eq!(split(r"Z:\a\b (Workspace)"), pair("b (Workspace)", r"Z:\a"));
+    // Posix paths.
+    assert_eq!(split("/home/u/project"), pair("project", "/home/u"));
+    assert_eq!(split("/project/"), pair("project", "/"));
+    assert_eq!(split("/"), pair("/", ""));
+    assert_eq!(split("project"), pair("project", "."));
+    // A remote suffix stays on the name.
+    assert_eq!(split("/home/u/project [SSH: host]"), pair("project [SSH: host]", "/home/u"));
+}

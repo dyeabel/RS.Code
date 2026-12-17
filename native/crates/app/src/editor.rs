@@ -531,13 +531,13 @@ impl TextDocument {
     /// languages, the word of the language on the left.
     pub fn word_at(&self, languages: &Languages, line: usize, column: usize) -> Option<Range<usize>> {
         let text = &self.lines[line];
-        let column = column.min(text.chars().count());
+        let offset = char_byte(text, column);
+        let column = chars_before(text, offset);
         let runs = self.language_runs(line);
-        let offset = text.char_indices().nth(column).map_or(text.len(), |(offset, _)| offset);
         let run = runs.iter().position(|run| offset < run.1).unwrap_or(runs.len() - 1);
         let word_in = |run: usize| {
             let (start, end, language) = &runs[run];
-            let first = text[..*start].chars().count();
+            let first = chars_before(text, *start);
             let word = smart_select::pattern_word_at(word_definition(languages, language), &text[*start..*end], column - first)?;
             Some(first + word.start..first + word.end)
         };
@@ -609,8 +609,13 @@ thread_local! {
     pub(crate) static OCCURRENCE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Whole-word, case-sensitive occurrences of `word` in char ranges, as `TextualDocumentHighlightProvider` finds them.
-/// The lines are searched as UTF-8, whose matches start on char boundaries; only a match's char columns are counted.
+/// `model.findMatches`' default `limitResultCount` (`LIMIT_FIND_COUNT`), which textualHighlightProvider.ts keeps.
+const WORD_OCCURRENCES_LIMIT: usize = 999;
+
+/// Whole-word, case-sensitive occurrences of `word` in char ranges, as `TextualDocumentHighlightProvider` finds them:
+/// the first `WORD_OCCURRENCES_LIMIT`, so a word on every line of a minified file does not read all of it on each
+/// cursor move. The lines are searched as UTF-8, whose matches start on char boundaries; only a match's char columns
+/// are counted.
 pub fn word_occurrences(lines: &[String], word: &str) -> Vec<(usize, Range<usize>)> {
     #[cfg(test)]
     OCCURRENCE_SCANS.with(|scans| scans.set(scans.get() + 1));
@@ -631,6 +636,9 @@ pub fn word_occurrences(lines: &[String], word: &str) -> Vec<(usize, Range<usize
                 column += line[counted..start].chars().count();
                 counted = start;
                 found.push((line_index, column..column + word_chars));
+                if found.len() == WORD_OCCURRENCES_LIMIT {
+                    return found;
+                }
                 from = end;
             } else {
                 from = start + line[start..].chars().next().map_or(1, char::len_utf8);
@@ -680,7 +688,34 @@ pub fn column_x(line: &str, column: usize, tab_size: usize) -> f32 {
 
 /// `CursorColumns.toStatusbarColumn`: tabs expanded, every other char one column, for Col.
 pub fn logical_visible_column(line: &str, column: usize, tab_size: usize) -> usize {
+    // Fork: an ASCII prefix without tabs, nearly every line's, is a column a char; the status bar asks each frame.
+    if let Some(prefix) = line.as_bytes().get(..column)
+        && prefix.is_ascii()
+        && !prefix.contains(&b'\t')
+    {
+        return column;
+    }
     line.chars().take(column).fold(0, |visible, c| if c == '\t' { visible + tab_size - visible % tab_size } else { visible + 1 })
+}
+
+/// Fork: the byte offset of char `column` of `text`, its length past the end. An ASCII prefix is read as bytes, so a
+/// cursor far into a minified file's line costs no walk from the line's start.
+pub(crate) fn char_byte(text: &str, column: usize) -> usize {
+    match text.as_bytes().get(..column) {
+        Some(prefix) if prefix.is_ascii() => column,
+        _ => text.char_indices().nth(column).map_or(text.len(), |(byte, _)| byte),
+    }
+}
+
+/// Fork: the chars of `text` before byte `byte`, an ASCII prefix read as bytes.
+pub(crate) fn chars_before(text: &str, byte: usize) -> usize {
+    let prefix = &text[..byte];
+    if prefix.is_ascii() { byte } else { prefix.chars().count() }
+}
+
+/// Fork: `text.encode_utf16().count()`, an ASCII text read as bytes.
+pub(crate) fn utf16_len(text: &str) -> usize {
+    if text.is_ascii() { text.len() } else { text.encode_utf16().count() }
 }
 
 /// viewLineRenderer.ts `isControlCharacter` past C0 and DEL: the bidi format characters, drawn as `[U+XXXX]`.
@@ -835,6 +870,8 @@ pub struct TextModel {
     pub might_contain_unusual_line_terminators: bool,
     /// Fork: the unicode highlights of the text by chunk of lines, keyed by the options they were found with.
     pub unicode_chunks: RefCell<line_chunks::LineChunks<unicode_highlighter::ChunkMarks>>,
+    /// Fork: the UTF-16 length of each chunk of lines with their EOLs, for a change's `rangeOffset`.
+    pub line_offsets: RefCell<line_chunks::LineChunks<usize>>,
 }
 
 /// One model shared by the editors of its resource in every group.
@@ -958,7 +995,7 @@ impl OpenEditor {
         let indentation = document.indentation;
         let guides = indent_guides(&document.lines, indentation.tab_size, indentation.indent_size(), document.off_side);
         let might_contain_unusual_line_terminators = unusual_line_terminators::has_unusual_line_terminators(&document.lines);
-        let model = TextModel { document, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default(), word_index: Default::default(), might_contain_unusual_line_terminators, unicode_chunks: Default::default() };
+        let model = TextModel { document, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default(), word_index: Default::default(), might_contain_unusual_line_terminators, unicode_chunks: Default::default(), line_offsets: Default::default() };
         Self::of_model(Rc::new(RefCell::new(model)), preview, model_id)
     }
 
@@ -2320,6 +2357,14 @@ mod tests {
 
     /// The occurrences are char ranges: multi-byte chars before and inside a match count once, and a match touching a
     /// word char on either side is skipped.
+    /// textualHighlightProvider.ts `findMatches` keeps its default limit: the first 999 occurrences.
+    #[test]
+    fn word_occurrences_stop_at_the_find_limit() {
+        let text = lines(&"item ".repeat(5000));
+        let found = word_occurrences(&text, "item");
+        assert_eq!((found.len(), found.last().cloned()), (999, Some((0, 4990..4994))));
+    }
+
     #[test]
     fn finds_whole_word_occurrences_by_char_column() {
         let text = lines("über über_x xüber über\nü über\nüberüber über");

@@ -381,7 +381,7 @@ impl OpenEditor {
         let text = &document.lines[start.line];
         let word_pattern = document.word_pattern.as_deref().unwrap_or(&super::in_place_replace::DEFAULT_WORD_REGEXP);
         let word = super::smart_select::pattern_word_at(word_pattern, text, start.column).filter(|word| start.line == end.line && word.start <= start.column && end.column <= word.end);
-        let word = word.map(|range| text.chars().skip(range.start).take(range.len()).collect::<String>());
+        let word = word.map(|range| text[super::char_byte(text, range.start)..super::char_byte(text, range.end)].to_owned());
         drop(document);
         let Some(word) = word else {
             self.highlights = Vec::new();
@@ -518,6 +518,13 @@ impl OpenEditor {
         let document = self.document();
         // `_isAutoIndentType`: no reindent on a line that is not cheap to tokenize, such as a minified file's.
         if !self.selections.iter().all(|selection| document.tokens.is_cheap_to_tokenize(&document.lines, selection.end().line)) {
+            return None;
+        }
+        // Fork: nor on a line past `editor.maxTokenizationLineLength`, which has no tokens: the rules would read the
+        // whole line, megabytes in a minified file, for each typed char.
+        let limit = crate::syntax::MAX_TOKENIZATION_LINE_LENGTH;
+        let long = |line: &str| line.len() >= 3 * limit || (line.len() >= limit && line.encode_utf16().count() >= limit);
+        if self.selections.iter().any(|selection| long(&document.lines[selection.end().line])) {
             return None;
         }
         let model = auto.model(&document);
@@ -1244,12 +1251,13 @@ impl OpenEditor {
     fn replace(&mut self, start: Position, end: Position, text: &str) -> ContentChange {
         let mut model = self.model.borrow_mut();
         let version = model.version_id;
-        let start_line_len = model.document.lines[start.line].chars().count();
+        let start_line_len = super::cursor::line_len(&model.document.lines, start.line);
         model.edits.push((version, start, end, end_of(start, text), start_line_len));
         if model.edits.len() > MAX_LOGGED_EDITS {
             model.edits.remove(0);
         }
         let eol = model.document.eol;
+        let line_offset = line_start_offset(&mut model.line_offsets.borrow_mut(), &model.document.lines, eol.len(), start.line);
         let lines = &mut model.document.lines;
         let removed = text_between(lines, start, end);
         let change = ContentChange {
@@ -1257,7 +1265,7 @@ impl OpenEditor {
             start_column: utf16_column(&lines[start.line], start.column) + 1,
             end_line: end.line + 1,
             end_column: utf16_column(&lines[end.line], end.column) + 1,
-            range_offset: lines[..start.line].iter().map(|line| line.encode_utf16().count() + eol.len()).sum::<usize>() + utf16_column(&lines[start.line], start.column),
+            range_offset: line_offset + utf16_column(&lines[start.line], start.column),
             range_length: removed.replace('\n', eol).encode_utf16().count(),
             text: text.replace('\n', eol),
         };
@@ -1278,17 +1286,22 @@ impl OpenEditor {
         }
         let mut model = self.model.borrow_mut();
         let lines = &mut model.document.lines;
-        let prefix: String = lines[start.line].chars().take(start.column).collect();
-        let suffix: String = lines[end.line].chars().skip(end.column).collect();
-        let start_byte = prefix.len();
-        let joined = prefix + text + &suffix;
-        lines.splice(start.line..=end.line, joined.split('\n').map(String::from));
+        let start_byte = super::char_byte(&lines[start.line], start.column);
+        let end_byte = super::char_byte(&lines[end.line], end.column).max(if start.line == end.line { start_byte } else { 0 });
+        // Fork: typing in a line edits it in place, without copying it into a prefix and a suffix.
+        if start.line == end.line && !text.contains('\n') {
+            lines[start.line].replace_range(start_byte..end_byte, text);
+        } else {
+            let joined = format!("{}{text}{}", &lines[start.line][..start_byte], &lines[end.line][end_byte..]);
+            lines.splice(start.line..=end.line, joined.split('\n').map(String::from));
+        }
         self.word_wrap.lines_replaced(lines, start.line, end.line, text.split('\n').count(), &self.injected_text);
         let document = &mut model.document;
         document.tokens.accept_edit(&document.lines, start.line, start_byte, &removed, text);
         model.semantic_tokens.accept_edit(&change);
         model.word_index.get_mut().accept_edit(start.line, end.line, text.split('\n').count());
         model.unicode_chunks.get_mut().accept_edit(start.line, end.line, text.split('\n').count());
+        model.line_offsets.get_mut().accept_edit(start.line, end.line, text.split('\n').count());
         model.might_contain_unusual_line_terminators |= super::unusual_line_terminators::contains_unusual_line_terminators(text);
         {
             let model = &mut *model;
@@ -1497,16 +1510,37 @@ fn valid_position(lines: &[String], position: Position) -> Position {
 
 pub fn text_between(lines: &[String], start: Position, end: Position) -> String {
     if start.line == end.line {
-        return lines[start.line].chars().skip(start.column).take(end.column - start.column).collect();
+        let line = &lines[start.line];
+        let from = super::char_byte(line, start.column);
+        return line[from..super::char_byte(line, end.column).max(from)].to_owned();
     }
-    let mut text: String = lines[start.line].chars().skip(start.column).collect();
+    let first = &lines[start.line];
+    let mut text = first[super::char_byte(first, start.column)..].to_owned();
     for line in &lines[start.line + 1..end.line] {
         text.push('\n');
         text.push_str(line);
     }
     text.push('\n');
-    text.extend(lines[end.line].chars().take(end.column));
+    let last = &lines[end.line];
+    text.push_str(&last[..super::char_byte(last, end.column)]);
     text
+}
+
+/// Fork: the UTF-16 offset of the start of `line`, each line break counted as `eol_len`, from the lengths of the
+/// chunks of lines before it as `TextModel::line_offsets` keeps them; summing every line before was a walk of the
+/// file on each typed key.
+fn line_start_offset(chunks: &mut super::line_chunks::LineChunks<usize>, lines: &[String], eol_len: usize, line: usize) -> usize {
+    let length = |lines: &[String]| lines.iter().map(|text| super::utf16_len(text) + eol_len).sum::<usize>();
+    let totals = chunks.fill(lines.len(), eol_len as u64, |range| length(&lines[range]));
+    let mut offset = 0;
+    for (index, &(first, total)) in totals.iter().enumerate() {
+        let next = totals.get(index + 1).map_or(lines.len(), |&(next, _)| next);
+        if line < next {
+            return offset + length(&lines[first..line]);
+        }
+        offset += total;
+    }
+    offset
 }
 
 /// Where text inserted at `start` ends.
@@ -1615,6 +1649,49 @@ pub(super) mod tests {
 
     fn text(editor: &OpenEditor) -> String {
         editor.document().lines.join("\n")
+    }
+
+    /// Fork: a change's `rangeOffset` from the kept chunk lengths is the one counted over every line before it, across
+    /// edits that add and remove lines, with CRLF and non-ASCII text.
+    #[test]
+    fn range_offsets_from_chunk_lengths_match_the_counted_ones() {
+        let shapes = ["plain", "h\u{e9}\u{1F600}x", "", "tab\there"];
+        let text: Vec<&str> = (0..1500).map(|line| shapes[line % shapes.len()]).collect();
+        let mut editor = editor(&text.join("\n"), "\r\n");
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for step in 0..200 {
+            let before = editor.document().lines.clone();
+            let line = next(before.len());
+            let column = next(before[line].chars().count() + 1);
+            editor.move_to(at(line, column), false);
+            let change = match step % 3 {
+                0 => editor.type_text("a\nb"),
+                1 => editor.type_text("\u{e9}"),
+                _ => editor.delete_left(&word_operations::NO_AUTO_CLOSING),
+            };
+            let Some(change) = change else { continue };
+            let start = change.changes[0].start_line - 1;
+            let start_column = char_column(&before[start], change.changes[0].start_column - 1);
+            assert_eq!(change.changes[0].range_offset, document_offset(&before, 2, at(start, start_column)), "step {step} at {line}:{column}");
+        }
+    }
+
+    /// Fork: the text between two positions and the status bar's column, read by bytes where a prefix is ASCII.
+    #[test]
+    fn text_between_and_the_visible_column_read_ascii_prefixes_as_bytes() {
+        let lines: Vec<String> = ["ab\u{e9}cd", "x\ty", "plain"].map(String::from).to_vec();
+        assert_eq!(text_between(&lines, at(0, 1), at(0, 4)), "b\u{e9}c");
+        assert_eq!(text_between(&lines, at(0, 3), at(2, 2)), "cd\nx\ty\npl");
+        assert_eq!(text_between(&lines, at(2, 3), at(2, 99)), "in", "past the line's end");
+        assert_eq!(crate::editor::logical_visible_column("abc", 2, 4), 2);
+        assert_eq!(crate::editor::logical_visible_column("x\ty", 3, 4), 5, "a tab to the next stop");
+        assert_eq!(crate::editor::logical_visible_column("\u{e9}\u{e9}a", 3, 4), 3);
     }
 
     #[test]

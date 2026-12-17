@@ -225,7 +225,8 @@ fn textual_highlights(editor: &OpenEditor, languages: &crate::languages::Languag
     let line = (position["lineNumber"].as_u64().unwrap_or(1) as usize).saturating_sub(1).min(lines.len() - 1);
     let column = char_column(&lines[line], (position["column"].as_u64().unwrap_or(1) as usize).saturating_sub(1));
     let Some(word) = document.word_at(languages, line, column) else { return Vec::new() };
-    let word: String = lines[line].chars().skip(word.start).take(word.len()).collect();
+    let text = &lines[line];
+    let word = text[crate::editor::char_byte(text, word.start)..crate::editor::char_byte(text, word.end)].to_owned();
     let mut highlights = Vec::new();
     for (line, columns) in crate::editor::word_occurrences(lines, &word) {
         let text = &lines[line];

@@ -370,7 +370,7 @@ impl Workbench {
         if word.end != head.column && word.start + 1 != head.column {
             return false;
         }
-        let word: String = text.chars().skip(word.start).take(word.len()).collect();
+        let word = &text[crate::editor::char_byte(text, word.start)..crate::editor::char_byte(text, word.end)];
         word.trim().parse::<f64>().is_err()
     }
 
@@ -381,8 +381,13 @@ impl Workbench {
         }
         let editor = self.editors.active().expect("can_show_suggest_on_trigger_characters checked it");
         let head = editor.selection().head;
-        let text: String = editor.document().lines[head.line].chars().take(head.column).collect();
-        self.trigger_on_last_character(&text, cx);
+        // Fork: the char before the cursor alone, not a copy of the line up to it.
+        let last: String = {
+            let document = editor.document();
+            let line = &document.lines[head.line];
+            line[..crate::editor::char_byte(line, head.column)].chars().last().map(String::from).unwrap_or_default()
+        };
+        self.trigger_on_last_character(&last, cx);
     }
 
     /// `_triggerOnLastCharacter`: the providers of the text's last character trigger as typing it does; false when it

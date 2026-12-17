@@ -26,7 +26,7 @@ use tree_sitter::{TreeSitterBackend, TreeSitterJob, TreeSitterResult};
 const BRACKET_TOKENIZE_LINES: usize = 20;
 
 /// `editor.maxTokenizationLineLength`: a longer line gets no tokens and passes the state through.
-const MAX_TOKENIZATION_LINE_LENGTH: usize = 20_000;
+pub(crate) const MAX_TOKENIZATION_LINE_LENGTH: usize = 20_000;
 
 /// `ColorThemeData.tokenColors`: the editor colors as the default rule, then the theme's rules, then
 /// the `token.*-token` defaults unless the theme sets `token.info-token`.

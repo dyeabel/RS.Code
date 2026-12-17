@@ -312,7 +312,11 @@ impl Workbench {
         // wordHighlighter.ts `_run`: without text focus the highlights keep the previous query's word.
         let highlighted_word = match self.editor_focus.is_focused(window) {
             true => None,
-            false => Some(editor.highlights.first().map(|(line, columns)| editor.document().lines[*line].chars().skip(columns.start).take(columns.len()).collect::<String>())),
+            false => Some(editor.highlights.first().map(|(line, columns)| {
+                let document = editor.document();
+                let text = &document.lines[*line];
+                text[crate::editor::char_byte(text, columns.start)..crate::editor::char_byte(text, columns.end)].to_owned()
+            })),
         };
         let (focus, change) = action(&mut find.controller, editor, viewport);
         multicursor::end_session_if_stale(&mut find.controller, editor, viewport, &match_mode);

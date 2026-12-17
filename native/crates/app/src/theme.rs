@@ -834,7 +834,27 @@ const TAB_SELECTED_ACTION: ColorValue = ColorValue::Opaque(&ColorValue::Key("tab
 
 /// Registry defaults of the keys the workbench shell paints, copied from their `registerColor` calls
 /// (theme.ts, baseColors.ts, editorColors.ts, miscColors.ts, minimapColors.ts). Keys not listed resolve to no color.
+/// Fork: `registry_default_uncached`, kept per key and theme kind. Each color a theme does not define looked its key up
+/// through several hundred string comparisons, many times a frame.
 fn registry_default(key: &str, kind: ThemeKind) -> ColorValue {
+    thread_local! {
+        static DEFAULTS: std::cell::RefCell<HashMap<Box<str>, [Option<ColorValue>; 4]>> = std::cell::RefCell::default();
+    }
+    let slot = match kind {
+        ThemeKind::Dark => 0,
+        ThemeKind::Light => 1,
+        ThemeKind::HighContrastDark => 2,
+        ThemeKind::HighContrastLight => 3,
+    };
+    if let Some(value) = DEFAULTS.with_borrow(|defaults| defaults.get(key).and_then(|values| values[slot])) {
+        return value;
+    }
+    let value = registry_default_uncached(key, kind);
+    DEFAULTS.with_borrow_mut(|defaults| defaults.entry(key.into()).or_default()[slot] = Some(value));
+    value
+}
+
+fn registry_default_uncached(key: &str, kind: ThemeKind) -> ColorValue {
     use ColorValue::*;
     if let Some([dark, light, hc, hc_light]) = crate::symbol_icons::color_default(key) {
         return match kind {

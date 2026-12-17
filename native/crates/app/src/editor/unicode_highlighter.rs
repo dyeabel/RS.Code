@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use super::smart_select::pattern_word_at;
+use super::smart_select::pattern_word_at_byte;
 use super::in_place_replace::DEFAULT_WORD_REGEXP;
 use super::Position;
 
@@ -170,16 +170,22 @@ pub fn compute_unicode_highlights(lines: &[String], first_line: usize, options: 
     let mut result = UnicodeHighlights::default();
     for (index, line) in lines.iter().enumerate() {
         // `mightContainNonBasicASCII` per line: every candidate is outside basic ASCII.
-        if line.chars().all(is_basic_ascii) {
+        // By bytes: a byte past ASCII is part of a character past it. Every keystroke scans the whole document.
+        if line.bytes().all(|byte| matches!(byte, b'\t' | b'\n' | b'\r' | 0x20..=0x7E)) {
             continue;
         }
-        for (column, c) in line.chars().enumerate() {
+        for (column, (byte, c)) in line.char_indices().enumerate() {
             if !highlighter.is_candidate(c) {
                 continue;
             }
             // The word does not count when it ends before the character.
-            let word = pattern_word_at(&DEFAULT_WORD_REGEXP, line, column).filter(|word| word.end > column);
-            let word: Option<String> = word.map(|word| line.chars().skip(word.start).take(word.len()).collect());
+            let word = pattern_word_at_byte(&DEFAULT_WORD_REGEXP, line, column, byte).filter(|word| word.end > column);
+            // From the character's byte, not the line's start: a minified line is megabytes.
+            let word: Option<String> = word.map(|word| {
+                let back = column - word.start;
+                let start = if back == 0 { byte } else { line[..byte].char_indices().rev().nth(back - 1).map_or(0, |(offset, _)| offset) };
+                line[start..].chars().take(word.len()).collect()
+            });
             let Some(reason) = highlighter.reason(c, word.as_deref()) else { continue };
             match reason {
                 HighlightReason::Ambiguous => result.ambiguous_character_count += 1,

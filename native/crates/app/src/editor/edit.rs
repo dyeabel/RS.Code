@@ -508,6 +508,10 @@ impl OpenEditor {
     /// `TypeWithIndentationAndAutoClosingCommand`, or `None` when one keeps its indentation.
     fn auto_indent_type(&mut self, ch: char, auto: AutoIndent) -> Option<Vec<ContentChanged>> {
         let document = self.document();
+        // `_isAutoIndentType`: no reindent on a line that is not cheap to tokenize, such as a minified file's.
+        if !self.selections.iter().all(|selection| document.tokens.is_cheap_to_tokenize(&document.lines, selection.end().line)) {
+            return None;
+        }
         let model = auto.model(&document);
         let mut edits = Vec::new();
         for selection in &self.selections {
@@ -1464,6 +1468,10 @@ pub fn char_column(line: &str, utf16: usize) -> usize {
 }
 
 pub fn utf16_column(line: &str, column: usize) -> usize {
+    // An ASCII prefix, most lines', is one UTF-16 unit a char; checked a word at a time.
+    if line.get(..column).is_some_and(|before| before.is_ascii()) {
+        return column;
+    }
     line.chars().take(column).map(char::len_utf16).sum()
 }
 

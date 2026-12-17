@@ -116,6 +116,11 @@ impl Workbench {
     /// The views with `canMoveView`, in their containers' order: the side bar's, the panel's, then the extensions'
     /// tree views.
     pub(super) fn movable_views(&self) -> Vec<MovableView> {
+        self.movable_views_where(|_| true)
+    }
+
+    /// The movable views whose id `keep` takes; a contributed view's name and container are only read for those.
+    fn movable_views_where(&self, keep: impl Fn(&str) -> bool) -> Vec<MovableView> {
         let view = |id, name, default_container, icon| MovableView { id, name, default_container, icon };
         let mut views = vec![
             view(OPEN_EDITORS_VIEW, "Open Editors", EXPLORER_CONTAINER, "book"),
@@ -134,8 +139,9 @@ impl Workbench {
             view(BREAKPOINTS_VIEW, "Breakpoints", DEBUG_CONTAINER, "debug-alt"),
             view(NOTEBOOK_VARIABLES_VIEW, "Notebook Variables", DEBUG_CONTAINER, "debug-alt"),
         ];
-        views.extend(self.panel.views.iter().map(|panel_view| view(panel_view.view_id, panel_view.title, panel_view.id, panel_view_icon(panel_view.id))));
-        for tree_view in &self.tree_views.views {
+        views.retain(|view| keep(view.id));
+        views.extend(self.panel.views.iter().filter(|panel_view| keep(panel_view.view_id)).map(|panel_view| view(panel_view.view_id, panel_view.title, panel_view.id, panel_view_icon(panel_view.id))));
+        for tree_view in self.tree_views.views.iter().filter(|tree_view| keep(tree_view.id)) {
             let Some((container, icon)) = self.tree_view_default_container(&tree_view.container) else { continue };
             views.push(view(tree_view.id, static_id(&tree_view.name), container, icon));
         }
@@ -167,7 +173,8 @@ impl Workbench {
     }
 
     pub(super) fn movable_view(&self, id: &str) -> Option<MovableView> {
-        self.movable_views().into_iter().find(|view| view.id == id)
+        // Asked for each view on every frame: only the asked view is put together.
+        self.movable_views_where(|view| view == id).into_iter().next()
     }
 
     /// viewPane.ts `getIcon`: the view's `containerIcon`, else views.ts `defaultViewIcon`.

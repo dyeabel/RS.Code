@@ -456,14 +456,20 @@ pub fn active_indent_guide(levels: &[usize], line: usize) -> (Range<usize>, usiz
 /// a blank line takes its level from the lines with content around it.
 pub fn indent_guides(lines: &[String], tab_size: usize, indent_size: usize, off_side: bool) -> Vec<usize> {
     let indents: Vec<Option<usize>> = lines.iter().map(|line| indent_level(line, tab_size)).collect();
+    // The nearest indent below each line, from the end: a run of blank lines looked both ways from each of its lines.
+    let mut below_of = vec![None; indents.len()];
+    for index in (1..indents.len()).rev() {
+        below_of[index - 1] = indents[index].or(below_of[index]);
+    }
     let mut levels = Vec::with_capacity(lines.len());
+    let mut above = None;
     for (index, indent) in indents.iter().enumerate() {
         if let Some(indent) = indent {
             levels.push(indent.div_ceil(indent_size));
+            above = Some(*indent);
             continue;
         }
-        let above = indents[..index].iter().rev().find_map(|indent| *indent);
-        let below = indents[index + 1..].iter().find_map(|indent| *indent);
+        let below = below_of[index];
         let level = match (above, below) {
             (Some(above), Some(below)) if above < below => 1 + above / indent_size,
             (Some(above), Some(below)) if above == below => below.div_ceil(indent_size),
@@ -577,20 +583,26 @@ pub fn pattern_word_bytes(pattern: &onig::Regex, line: &str) -> Vec<Range<usize>
 
 /// Whole-word, case-sensitive occurrences of `word` in char ranges, as `TextualDocumentHighlightProvider` finds them.
 pub fn word_occurrences(lines: &[String], word: &str) -> Vec<(usize, Range<usize>)> {
-    let word: Vec<char> = word.chars().collect();
     let mut found = Vec::new();
+    if word.is_empty() {
+        return found;
+    }
+    let word_chars = word.chars().count();
+    // A substring search per line, the chars counted only up to each occurrence: each cursor move asks for the
+    // whole document, a minified file's line is megabytes.
     for (line_index, line) in lines.iter().enumerate() {
-        let chars: Vec<char> = line.chars().collect();
-        let mut start = 0;
-        while start + word.len() <= chars.len() {
-            let end = start + word.len();
-            let bounded = (start == 0 || !is_word_char(chars[start - 1])) && (end == chars.len() || !is_word_char(chars[end]));
-            if bounded && chars[start..end] == word[..] {
-                found.push((line_index, start..end));
-                start = end;
-            } else {
-                start += 1;
+        let (mut search, mut counted, mut column) = (0, 0, 0);
+        while let Some(offset) = line[search..].find(word) {
+            let (start, end) = (search + offset, search + offset + word.len());
+            let bounded = line[..start].chars().next_back().is_none_or(|c| !is_word_char(c)) && line[end..].chars().next().is_none_or(|c| !is_word_char(c));
+            if !bounded {
+                search = start + line[start..].chars().next().map_or(1, char::len_utf8);
+                continue;
             }
+            column += line[counted..start].chars().count();
+            counted = start;
+            found.push((line_index, column..column + word_chars));
+            search = end;
         }
     }
     found
@@ -2146,6 +2158,10 @@ mod tests {
     fn finds_whole_word_occurrences() {
         let text = lines("Port port Port.\nexport Port");
         assert_eq!(word_occurrences(&text, "Port"), [(0, 0..4), (0, 10..14), (1, 7..11)]);
+        // Char columns past non-ASCII text; an occurrence inside a longer word is skipped, the next one found.
+        assert_eq!(word_occurrences(&lines("čaj aa aaa aa"), "aa"), [(0, 4..6), (0, 11..13)]);
+        assert_eq!(word_occurrences(&lines("žluť žluť"), "žluť"), [(0, 0..4), (0, 5..9)]);
+        assert!(word_occurrences(&lines("text"), "").is_empty());
     }
 
     #[test]

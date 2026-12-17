@@ -182,12 +182,10 @@ impl Workbench {
         }
         let active = self.editors.active().filter(|editor| editor.document().scheme == EXTENSION_EDITOR_SCHEME).map(|editor| editor.document().path.clone());
         let covered = self.webview_covered();
-        let styles = self.extension_markdown_styles();
-        let tokens_css = self.tokens_css();
-        let theme_styles = self.webview_theme_styles();
-        let events = self.webview_events(window, cx);
-        let pre = self.app_root.join("src/vs/workbench/contrib/webview/browser/pre");
-        for editor in &mut self.extension_editors {
+        // Each render: the styles, the theme's and the webview's inputs are put together only for a webview to make.
+        let mut prepared = None;
+        let mut editors = std::mem::take(&mut self.extension_editors);
+        for editor in &mut editors {
             let shown = active.as_deref() == Some(editor.path.as_path());
             if !shown {
                 editor.webview = None;
@@ -208,16 +206,20 @@ impl Workbench {
                 }
                 continue;
             }
+            let (styles, tokens_css, theme_styles, events, pre) = prepared.get_or_insert_with(|| {
+                (self.extension_markdown_styles(), self.tokens_css(), self.webview_theme_styles(), self.webview_events(window, cx), self.app_root.join("src/vs/workbench/contrib/webview/browser/pre"))
+            });
             let id = format!("extension-editor-{}", editor.id.to_lowercase());
             let sanitizer = if is_builtin(&self.extensions_viewlet.installed, &editor.id) { &BUILTIN_README_SANITIZER } else { &README_SANITIZER };
             let mut webview = Webview::new(window, &id, &webview_origin(&editor.id), "", pre.clone(), Vec::new(), events.clone());
             webview.send("styles", theme_styles.clone());
             // allowScripts: WebKit runs no listener in a frame sandboxed without scripts, so the host page's link clicks
             // (pre/index.html `handleInnerClick`) never fire; the CSP's `script-src 'none'` still blocks the readme's own.
-            webview.send("content", json!({ "contents": render_body(&styles, &tokens_css, &render_markdown_document(text, sanitizer, |code, lang| highlight_markdown_code(&self.languages, &self.theme, code, lang))), "title": if editor.tab == Tab::Details { "Readme" } else { "Changelog" }, "options": { "allowMultipleAPIAcquire": false, "allowScripts": true, "allowForms": false }, "state": Value::Null, "cspSource": "'self' https://*.vscode-cdn.net", "confirmBeforeClose": "keyboardOnly" }));
+            webview.send("content", json!({ "contents": render_body(styles, tokens_css, &render_markdown_document(text, sanitizer, |code, lang| highlight_markdown_code(&self.languages, &self.theme, code, lang))), "title": if editor.tab == Tab::Details { "Readme" } else { "Changelog" }, "options": { "allowMultipleAPIAcquire": false, "allowScripts": true, "allowForms": false }, "state": Value::Null, "cspSource": "'self' https://*.vscode-cdn.net", "confirmBeforeClose": "keyboardOnly" }));
             editor.webview = Some((editor.tab, webview));
             editor.webview_at_start = true;
         }
+        self.extension_editors = editors;
     }
 
     /// A webview event of an extension editor.

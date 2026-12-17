@@ -746,7 +746,7 @@ fn visible_ranges(editor: &OpenEditor, lines: &[(usize, usize)]) -> Value {
 /// The cursors' `ISelection`s, primary first, 1-based with UTF-16 columns as the text model counts them.
 fn selections(editor: &OpenEditor) -> Value {
     let lines = &editor.document().lines;
-    let column = |position: Position| utf16_len(&lines[position.line].chars().take(position.column).collect::<String>()) + 1;
+    let column = |position: Position| crate::editor::utf16_column(&lines[position.line], position.column) + 1;
     let selection = |&Selection { anchor, head }: &Selection| {
         json!({ "selectionStartLineNumber": anchor.line + 1, "selectionStartColumn": column(anchor), "positionLineNumber": head.line + 1, "positionColumn": column(head) })
     };

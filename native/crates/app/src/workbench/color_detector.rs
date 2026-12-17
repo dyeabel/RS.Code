@@ -167,25 +167,33 @@ impl Workbench {
         let calls: Vec<_> = self.language_features.ordered(REGISTER, &candidate).iter().rev().map(|registration| (registration.handle, self.host.call_cancellable("ExtHostLanguageFeatures", "$provideDocumentColors", vec![json!(registration.handle), uri.clone()]))).collect();
         let enablement = self.suggest_setting(editor, "editor.defaultColorDecorators");
         let enablement = enablement.as_str().unwrap_or("auto").to_owned();
-        let lines = editor.document().lines.clone();
+        // The providers' ranges are read on the model's lines once they answer: a copy of the lines for the wait was
+        // the biggest part of each detection in a large file.
+        let model = (editor.document().scheme.clone(), editor.document().path.clone());
         let (sender, receiver) = oneshot::channel();
-        cx.spawn(async move |_, _| {
-            let mut colors = Vec::new();
-            let mut found = false;
-            if enablement == "always" {
-                colors.extend(default_colors(&lines));
-            }
+        cx.spawn(async move |workbench, cx| {
+            let mut answers = Vec::new();
             for (handle, call) in calls {
-                let Ok(Ok(Value::Array(infos))) = call.await else { continue };
-                found = true;
-                for info in infos {
-                    colors.extend(color_data(&lines, &info, Some(handle)));
+                if let Ok(Ok(Value::Array(infos))) = call.await {
+                    answers.push((handle, infos));
                 }
             }
-            if !found && enablement == "auto" {
-                colors.extend(default_colors(&lines));
-            }
-            let _ = sender.send(colors);
+            let colors = workbench.update(cx, |workbench, _| {
+                let Some(editor) = workbench.editors.model(&model.0, &model.1) else { return Vec::new() };
+                let lines = &editor.document().lines;
+                let mut colors = Vec::new();
+                if enablement == "always" {
+                    colors.extend(default_colors(lines));
+                }
+                for (handle, infos) in &answers {
+                    colors.extend(infos.iter().filter_map(|info| color_data(lines, info, Some(*handle))));
+                }
+                if answers.is_empty() && enablement == "auto" {
+                    colors.extend(default_colors(lines));
+                }
+                colors
+            });
+            let _ = sender.send(colors.unwrap_or_default());
         })
         .detach();
         receiver

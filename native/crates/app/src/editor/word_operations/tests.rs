@@ -512,3 +512,20 @@ fn segmenter_locales_validate_like_upstream() {
     assert_eq!(segmenter_locales(Some(&serde_json::json!(["zh-CN", 3, "not a locale!"]))), ["zh-CN"]);
     assert!(segmenter_locales(Some(&serde_json::json!(true))).is_empty());
 }
+
+/// `word_at_position` reads only the chars around the column; it answers as the walk over the whole line does.
+#[test]
+fn word_at_position_reads_only_the_word_around_the_column() {
+    let classifier = WordClassifier::new(DEFAULT_WORD_SEPARATORS, &[]);
+    let whole_line = |line: &str, column: usize| {
+        let text: Vec<char> = line.chars().collect();
+        let touches = |word: &Word| word.kind == WordType::Regular && word.start <= column && column <= word.end;
+        let word = previous_word(&text, &classifier, column).filter(touches).or_else(|| next_word(&text, &classifier, column).filter(touches))?;
+        Some(word.start..word.end)
+    };
+    for line in ["{\"key\":\"value\",\"čísla\":[1,22,333]}", "  foo  bar.baz(qux)  ", "", "a", "...", "žluťoučký kůň"] {
+        for column in 0..=line.chars().count() {
+            assert_eq!(word_at_position(&classifier, line, column), whole_line(line, column), "{line:?} at {column}");
+        }
+    }
+}

@@ -200,10 +200,37 @@ fn is_lone_separator(word: &Word) -> bool {
 
 /// `WordOperations.getWordAtPosition`: the regular word that touches char `column` at either end, as char columns.
 pub fn word_at_position(classifier: &WordClassifier, line: &str, column: usize) -> Option<std::ops::Range<usize>> {
-    let text: Vec<char> = line.chars().collect();
+    // A regular word touching `column` ends at the separators or whitespace around it, so only those chars are read: a
+    // minified file's line is megabytes, and the selection highlight asks on every frame. The Intl segmenter reads
+    // the whole line.
+    let (text, first): (Vec<char>, usize) = match classifier.segment {
+        true => (line.chars().collect(), 0),
+        false => {
+            let byte = match line.get(..column).filter(|before| before.is_ascii()) {
+                Some(_) => column,
+                None => line.char_indices().nth(column).map_or(line.len(), |(offset, _)| offset),
+            };
+            let regular = |c: char| classifier.get(c) == CharClass::Regular;
+            let before: Vec<char> = line[..byte].chars().rev().take_while(|&c| regular(c)).collect();
+            let start = byte - before.iter().map(|c| c.len_utf8()).sum::<usize>();
+            // One char beyond on each side: the separator or whitespace that ends the word.
+            let start = line[..start].chars().next_back().map_or(start, |c| start - c.len_utf8());
+            let mut end = byte;
+            for c in line[byte..].chars() {
+                end += c.len_utf8();
+                if !regular(c) {
+                    break;
+                }
+            }
+            let text: Vec<char> = line[start..end].chars().collect();
+            let first = column - line[start..byte].chars().count();
+            (text, first)
+        }
+    };
+    let column = column - first;
     let touches = |word: &Word| word.kind == WordType::Regular && word.start <= column && column <= word.end;
     let word = previous_word(&text, classifier, column).filter(touches).or_else(|| next_word(&text, classifier, column).filter(touches))?;
-    Some(word.start..word.end)
+    Some(first + word.start..first + word.end)
 }
 /// `WordOperations.word` on a cursor whose selection started from `selection_start`: a press (none) selects the
 /// word or the whitespace between words at `position`, a drag extends by whole words. Returns the selection start

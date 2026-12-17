@@ -49,6 +49,8 @@ pub struct WebviewPanels {
     /// The bounds of the GPUI overlays painted this frame (`webview_overlay_marker`), which the webviews leave holes
     /// for on Windows.
     overlays: std::rc::Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>>,
+    /// GPUI's focus at the last `update_webview_panels`: only a focus that moved since takes the keyboard from a webview.
+    gpui_focus: Option<gpui::FocusHandle>,
 }
 
 /// webviewEditorInput.ts `WebviewInput.resource`: `webview-panel/webview-<providerId>-<resourceId>`, the provider id
@@ -358,7 +360,12 @@ impl Workbench {
         // The modal part covers the grid's webviews.
         let modal = self.modal_group_open().then(|| self.editors.group_tabs(crate::editor::MODAL_GROUP)).and_then(|(editors, active)| active.map(|index| &editors[index]));
         let modal = modal.map(|editor| (editor.document().scheme.clone(), editor.document().path.clone(), editor.model_id));
-        let gpui_focused = window.focused(cx).is_some();
+        // A press into a webview gives it the keyboard before its page tells (`did-focus`, polled every 250ms) and
+        // GPUI blurs: GPUI's focus left from before the press must not take the keyboard back, which every frame of
+        // a progress animation (a git sync's) did, so typing into the view went nowhere. A focus that moved does.
+        let focused = window.focused(cx);
+        let gpui_focused = focused.is_some() && focused != self.webview_panels.gpui_focus;
+        self.webview_panels.gpui_focus = focused;
         // The overlays paint after this render: their holes are cut once the frame is drawn. Each frame, as any
         // overlay may have come or gone; a webview whose holes and frame stay the same is left alone.
         self.webview_panels.overlays.borrow_mut().clear();
@@ -545,7 +552,15 @@ impl Workbench {
             return cx.spawn(async move |_, _| (read.respond)(bytes.await.ok().and_then(Result::ok))).detach();
         }
         if event.channel == webview::NATIVE_FOCUS_CHANNEL {
-            return self.webview_pressed(window, cx);
+            self.webview_pressed(window, cx);
+            // WebView2's `GotFocus` comes right after the press, before the page's `did-focus`: GPUI's elements lose
+            // the focus as the iframe's focus blurs them, unless a menu took it since.
+            let native_view = self.webview_panel_mut(&event.id).is_some_and(|panel| !panel.has_element());
+            if native_view && self.context_menu.is_none() {
+                window.blur(cx);
+                self.webview_panels.gpui_focus = None;
+            }
+            return;
         }
         if event.id.starts_with("extension-editor-") {
             return self.handle_extension_editor_event(&event.id, &event.channel, &event.data, window, cx);

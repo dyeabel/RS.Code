@@ -488,7 +488,12 @@ impl Tokenization {
         }
         let brackets = self.brackets(theme, languages, lines);
         let (line, column) = cursor;
-        let offset = lines[line].char_indices().nth(column).map_or(lines[line].len(), |(offset, _)| offset);
+        // Each frame: a minified file's line is megabytes, and an ASCII prefix has its byte offsets for columns.
+        let text = &lines[line];
+        let offset = match text.get(..column).filter(|before| before.is_ascii()) {
+            Some(_) => column,
+            None => text.char_indices().nth(column).map_or(text.len(), |(offset, _)| offset),
+        };
         match brackets.match_bracket(line, offset) {
             Some(pair) => Some((pair, true)),
             None => brackets.enclosing_brackets(line, offset).map(|pair| (pair, false)),
@@ -535,7 +540,9 @@ impl Tokenization {
             return true;
         }
         let first_invalid = self.synced(lines).invalid.min().unwrap_or(usize::MAX);
-        index < first_invalid || (index == first_invalid && lines[index].encode_utf16().count() < 2048)
+        // A UTF-8 byte is at most one UTF-16 unit and four are at least two: a long line is not counted.
+        let short = |line: &str| line.len() < 2048 || (line.len() < 3 * 2048 && line.encode_utf16().count() < 2048);
+        index < first_invalid || (index == first_invalid && short(&lines[index]))
     }
 
     /// The bracket pairs hold token styles of the theme they were paired under.

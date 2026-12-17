@@ -8,7 +8,8 @@ fn is_unusual_line_terminator(c: char) -> bool {
 }
 
 pub fn has_unusual_line_terminators(lines: &[String]) -> bool {
-    lines.iter().any(|line| line.contains(is_unusual_line_terminator))
+    // Every version of the shown model is checked: an ASCII line, most of them, is passed over a word at a time.
+    lines.iter().any(|line| !line.is_ascii() && line.contains(is_unusual_line_terminator))
 }
 
 impl OpenEditor {

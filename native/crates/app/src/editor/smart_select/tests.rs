@@ -238,3 +238,21 @@ fn the_pattern_word_at_a_column_cuts_long_lines() {
     assert_eq!(pattern_word_at(&letters, &"a".repeat(2000), 1500), Some(1001..2000));
     assert_eq!(pattern_word_at(&letters, &"a".repeat(2000), 100), Some(0..601));
 }
+
+/// The window around the cursor of a long line with multi-byte chars: the same as the cut of the whole line's offsets.
+#[test]
+fn the_pattern_word_at_a_column_of_a_long_line_with_multi_byte_chars() {
+    let word = onig::Regex::new(r"[\p{L}\d]+").unwrap();
+    let line = "čáp,42 žluťoučký_kůň ".repeat(120);
+    let char_count = line.chars().count();
+    // The cut as it was taken from every offset of the line.
+    let expected = |column: usize| {
+        let first = (column + 1).saturating_sub(500);
+        let last = (column + 1 + 500).min(char_count);
+        let text: String = line.chars().skip(first).take(last - first).collect();
+        pattern_word_at(&word, &text, column - first).map(|found| first + found.start..first + found.end)
+    };
+    for column in [0, 1, 3, 4, 499, 500, 501, 1234, char_count - 2, char_count - 1, char_count] {
+        assert_eq!(pattern_word_at(&word, &line, column), expected(column), "at {column}");
+    }
+}

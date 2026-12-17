@@ -184,15 +184,34 @@ fn word_ranges(lines: &[String], word_pattern: Option<&onig::Regex>, position: P
 
 /// `getWordAtText` with a language's `wordPattern` and the default config (`maxLen` 1000, `windowSize` 15, `timeBudget` 150 ms): the match that touches char `column`, in chars.
 pub(crate) fn pattern_word_at(pattern: &onig::Regex, line: &str, column: usize) -> Option<std::ops::Range<usize>> {
+    let byte = line.char_indices().nth(column).map_or(line.len(), |(offset, _)| offset);
+    pattern_word_at_byte(pattern, line, column, byte)
+}
+
+/// `pattern_word_at` of char `column`, which starts at `byte`. Only the window around it is walked: a minified
+/// file's line is megabytes, and the word under the cursor is asked for on every keystroke.
+pub(crate) fn pattern_word_at_byte(pattern: &onig::Regex, line: &str, column: usize, byte: usize) -> Option<std::ops::Range<usize>> {
     const MAX_LEN: usize = 1000;
     const WINDOW_SIZE: usize = 15;
-    let mut offsets: Vec<usize> = line.char_indices().map(|(offset, _)| offset).collect();
-    offsets.push(line.len());
-    let char_count = offsets.len() - 1;
-    let first = if char_count > MAX_LEN { (column + 1).saturating_sub(MAX_LEN / 2) } else { 0 };
-    let last = if char_count > MAX_LEN { (column + 1 + MAX_LEN / 2).min(char_count) } else { char_count };
-    let text = &line[offsets[first]..offsets[last]];
-    let offsets: Vec<usize> = offsets[first..=last].iter().map(|offset| offset - offsets[first]).collect();
+    let long = line.len() > MAX_LEN && line.chars().nth(MAX_LEN).is_some();
+    let (first, first_byte) = match long {
+        true => {
+            let first = (column + 1).saturating_sub(MAX_LEN / 2);
+            let back = column - first;
+            let first_byte = if back == 0 { byte } else { line[..byte].char_indices().rev().nth(back - 1).map_or(0, |(offset, _)| offset) };
+            (first, first_byte)
+        }
+        false => (0, 0),
+    };
+    let span = if long { column + 1 + MAX_LEN / 2 - first } else { usize::MAX };
+    let mut offsets = Vec::new();
+    let mut end = first_byte;
+    for (offset, c) in line[first_byte..].char_indices().take(span) {
+        offsets.push(offset);
+        end = first_byte + offset + c.len_utf8();
+    }
+    offsets.push(end - first_byte);
+    let text = &line[first_byte..end];
     let pos = column - first;
     let started = std::time::Instant::now();
     let mut stop = None;

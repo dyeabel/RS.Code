@@ -401,9 +401,11 @@ impl Workbench {
     /// `LanguageConfigurationService.onDidChange`: the open models of the language read its configuration again.
     fn language_configuration_changed(&mut self, language: &str, cx: &mut Context<Self>) {
         for editor in self.editors.all_editors() {
-            let document = &mut editor.model.borrow_mut().document;
-            if document.language_id == language {
-                document.read_language_configuration(&self.languages);
+            let mut model = editor.model.borrow_mut();
+            if model.document.language_id == language {
+                model.document.read_language_configuration(&self.languages);
+                // Fork (A1): an edit no longer computes every guide again, and `offSide` may have changed.
+                model.refresh_guides();
             }
         }
         cx.notify();

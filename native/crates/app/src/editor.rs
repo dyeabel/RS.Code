@@ -487,6 +487,23 @@ pub fn indent_guides(lines: &[String], tab_size: usize, indent_size: usize, off_
     levels
 }
 
+/// Fork (A1): `guides` of the lines before lines `start..=end` were replaced by `new_lines` lines, made `indent_guides`
+/// of the lines after it. A line's level is its own indent's and a blank line's comes from the nearest non-blank lines
+/// around it, so only the lines from the last non-blank line before the edit to the first one after it are read again,
+/// not the whole file on each typed key. Guides of another line count are computed again whole.
+#[allow(clippy::too_many_arguments, reason = "the guides, the lines, the edit and the indentation options indent_guides reads")]
+pub(crate) fn update_indent_guides(guides: &mut Vec<usize>, lines: &[String], start: usize, end: usize, new_lines: usize, tab_size: usize, indent_size: usize, off_side: bool) {
+    if end < start || guides.len() + new_lines != lines.len() + (end - start + 1) || start + new_lines > lines.len() {
+        *guides = indent_guides(lines, tab_size, indent_size, off_side);
+        return;
+    }
+    guides.splice(start..=end, std::iter::repeat_n(0, new_lines));
+    let is_blank = |line: usize| indent_level(&lines[line], tab_size).is_none();
+    let from = (0..start).rev().find(|&line| !is_blank(line)).unwrap_or(0);
+    let to = (start + new_lines..lines.len()).find(|&line| !is_blank(line)).map_or(lines.len(), |line| line + 1);
+    guides[from..to].copy_from_slice(&indent_guides(&lines[from..to], tab_size, indent_size, off_side));
+}
+
 /// `computeIndentLevel`: the indent width in columns, or `None` for a line of only whitespace.
 fn indent_level(line: &str, tab_size: usize) -> Option<usize> {
     let mut indent = 0;
@@ -917,6 +934,12 @@ const HOST_REFERENCE_MAX_LENGTH: usize = 80 * 1024 * 1024;
 const HOST_REFERENCE_MAX_COUNT: usize = 50;
 
 impl TextModel {
+    /// The indent guides of every line, for new indentation options or language rules.
+    pub fn refresh_guides(&mut self) {
+        let indentation = self.document.indentation;
+        self.guides = indent_guides(&self.document.lines, indentation.tab_size, indentation.indent_size(), self.document.off_side);
+    }
+
     /// `BoundModelReferenceCollection.add` with `getValueLength`.
     pub fn add_host_reference(&mut self, opened: Instant) {
         self.host_reference = Some(opened);
@@ -2208,6 +2231,31 @@ mod tests {
         assert_eq!(guess("x\n\nno indentation\n"), spaces(4));
         // A line after a comma that lines up with the text above it is alignment, not a 6-space indent.
         assert_eq!(guess("const a = 1,\n      b = 2;\n"), spaces(4));
+    }
+
+    /// Fork (A1): guides kept across random line replacements match the guides computed again whole.
+    #[test]
+    fn indent_guides_kept_across_edits_match_the_ones_computed_whole() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        let shapes = ["", "x", "  x", "    x", "\tx", "\t\tx", "  ", "\t", "      x", " \tx"];
+        for off_side in [false, true] {
+            let mut lines: Vec<String> = (0..40).map(|_| shapes[next(shapes.len())].to_string()).collect();
+            let mut guides = indent_guides(&lines, 4, 2, off_side);
+            for _ in 0..400 {
+                let start = next(lines.len());
+                let end = (start + next(4)).min(lines.len() - 1);
+                let new_lines = 1 + next(4);
+                lines.splice(start..=end, (0..new_lines).map(|_| shapes[next(shapes.len())].to_string()));
+                update_indent_guides(&mut guides, &lines, start, end, new_lines, 4, 2, off_side);
+                assert_eq!(guides, indent_guides(&lines, 4, 2, off_side), "after replacing {start}..={end} by {new_lines} lines, off side {off_side}: {lines:?}");
+            }
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! editor/common/commands/trimTrailingWhitespaceCommand.ts, on the model's options and lines.
 
 use super::edit::command;
-use super::{ContentChanged, Indentation, OpenEditor, Position, guess_indentation, indent_guides};
+use super::{ContentChanged, Indentation, OpenEditor, Position, guess_indentation};
 use crate::syntax::Tokenization;
 
 impl OpenEditor {
@@ -10,8 +10,7 @@ impl OpenEditor {
     pub fn set_indentation(&mut self, indentation: Indentation) {
         let mut model = self.text_model_mut();
         model.document.indentation = indentation;
-        let guides = indent_guides(&model.document.lines, indentation.tab_size, indentation.indent_size(), model.document.off_side);
-        model.guides = guides;
+        model.refresh_guides();
     }
 
     /// `TextModel.detectIndentation`: the guess sets the indent size to the guessed tab size.

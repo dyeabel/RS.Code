@@ -11,7 +11,7 @@ use super::auto_indent::{AutoIndent, Model};
 use super::cursor::{self, Position, Selection};
 use super::word_operations::{self, AutoClosing, DeleteWordContext, WordClassifier, WordDelete, WordDeleteKind, WordNavigation};
 use super::edit_stack::{AppliedEdit, ModelResource, SingleModelEditStackElement, UndoElement};
-use super::{OpenEditor, SharedModel, anchor_select, clipboard, folding, indent_guides};
+use super::{OpenEditor, SharedModel, anchor_select, clipboard, folding, update_indent_guides};
 use crate::undo_redo::{Direction, Next};
 
 /// `EditOperationType`: what the last edit was, which decides where undo stops go.
@@ -1233,12 +1233,7 @@ impl OpenEditor {
         self.validate_auto_closed();
         self.leftovers.clear();
         self.highlights.clear();
-        let mut model = self.text_model_mut();
-        let document = &model.document;
-        let indentation = document.indentation;
-        let guides = indent_guides(&document.lines, indentation.tab_size, indentation.indent_size(), document.off_side);
-        model.guides = guides;
-        drop(model);
+        // Fork (A1): `replace` kept the indent guides.
         let version = self.text_model().version_id;
         self.seen_version = version;
         // folding.ts computes the regions again in its update Delayer (workbench `trigger_folding_model_changed`).
@@ -1293,6 +1288,11 @@ impl OpenEditor {
         document.tokens.accept_edit(&document.lines, start.line, start_byte, &removed, text);
         model.semantic_tokens.accept_edit(&change);
         model.word_index.get_mut().accept_edit(start.line, end.line, text.split('\n').count());
+        {
+            let model = &mut *model;
+            let indentation = model.document.indentation;
+            update_indent_guides(&mut model.guides, &model.document.lines, start.line, end.line, text.split('\n').count(), indentation.tab_size, indentation.indent_size(), model.document.off_side);
+        }
         drop(model);
         change
     }

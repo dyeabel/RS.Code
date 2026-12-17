@@ -80,6 +80,20 @@ pub struct Update {
     /// The zip's absolute URL (a relative one in the feed resolves against the feed's).
     pub url: String,
     pub sha256hash: String,
+    /// Fork: the Windows portable package's parts (`win32-x64-portable.json`), none in another feed.
+    pub parts: Vec<UpdatePart>,
+}
+
+/// Fork: a part of the Windows portable package. `core` (the executable and `resources/app/product.json`) changes
+/// with every build; `app` (everything else) is downloaded only when its content `id` is not the installed one
+/// (product.json `appPartId`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdatePart {
+    pub name: String,
+    pub id: Option<String>,
+    pub url: String,
+    pub sha256hash: String,
+    pub size: Option<u64>,
 }
 
 /// The running build: product.json's `version` and `release` (0 on a build from before releases), and `commit` and
@@ -131,12 +145,8 @@ pub fn parse_feed(feed_url: &str, status: u16, body: &[u8], build: &Build) -> an
     let (Some(version), Some(product_version), Some(url), Some(timestamp)) = (text("version"), text("productVersion"), text("url"), feed["timestamp"].as_i64()) else {
         return Ok(None);
     };
-    let sha256hash = text("sha256hash").filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).context("The update feed has no SHA-256 hash")?;
-    let url = url::Url::parse(feed_url)?.join(url)?;
-    let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
-        bail!("The update URL must use https: {url}");
-    }
+    let sha256hash = text("sha256hash").filter(|hash| is_sha256(hash)).context("The update feed has no SHA-256 hash")?;
+    let url = update_url(feed_url, url)?;
     let candidate = semver::Version::parse(product_version).with_context(|| format!("The update's version {product_version} is not a semantic version"))?;
     let release = match feed.get("release") {
         None => 0,
@@ -145,7 +155,42 @@ pub fn parse_feed(feed_url: &str, status: u16, body: &[u8], build: &Build) -> an
     if (&candidate, release, timestamp) <= (&build.version, build.release, build.timestamp) {
         return Ok(None);
     }
-    Ok(Some(Update { version: version.into(), product_version: crate::product::with_release(product_version, release), timestamp, url: url.into(), sha256hash: sha256hash.to_ascii_lowercase() }))
+    // Fork: the feed's `rsBuild` names RS.Code's build in the version shown; the timestamp already orders the builds.
+    let rs_build = feed["rsBuild"].as_u64().unwrap_or(0);
+    let product_version = crate::product::with_rs_build(&crate::product::with_release(product_version, release), rs_build);
+    let parts = feed["parts"].as_array().into_iter().flatten().map(|part| parse_part(feed_url, part)).collect::<anyhow::Result<_>>()?;
+    Ok(Some(Update { version: version.into(), product_version, timestamp, url: url.into(), sha256hash: sha256hash.to_ascii_lowercase(), parts }))
+}
+
+fn is_sha256(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// A download URL of the feed, relative ones resolved against it: https, or http to this machine.
+fn update_url(feed_url: &str, url: &str) -> anyhow::Result<url::Url> {
+    let url = url::Url::parse(feed_url)?.join(url)?;
+    let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
+        bail!("The update URL must use https: {url}");
+    }
+    Ok(url)
+}
+
+/// Fork: one of the feed's `parts`: name, url and SHA-256 required, content id and size optional.
+fn parse_part(feed_url: &str, part: &Value) -> anyhow::Result<UpdatePart> {
+    let text = |key: &str| part[key].as_str().filter(|value| !value.is_empty());
+    let name = text("name").context("An update part has no name")?;
+    let url = update_url(feed_url, text("url").with_context(|| format!("The update part {name} has no url"))?)?;
+    let sha256hash = text("sha256hash").filter(|hash| is_sha256(hash)).with_context(|| format!("The update part {name} has no SHA-256 hash"))?;
+    Ok(UpdatePart { name: name.to_owned(), id: text("id").map(str::to_owned), url: url.into(), sha256hash: sha256hash.to_ascii_lowercase(), size: part["size"].as_u64() })
+}
+
+/// Fork: the parts a portable install downloads: `core` always, `app` unless its content is the installed one.
+pub fn needed_parts<'a>(parts: &'a [UpdatePart], installed_app_id: Option<&str>) -> anyhow::Result<Vec<&'a UpdatePart>> {
+    if !parts.iter().any(|part| part.name == "core") {
+        bail!("The update feed names no core part");
+    }
+    Ok(parts.iter().filter(|part| part.name == "core" || (part.name == "app" && (part.id.is_none() || part.id.as_deref() != installed_app_id))).collect())
 }
 
 /// GETs the feed through curl (redirects followed, as a GitHub `releases/latest/download` URL needs): status and body.
@@ -175,6 +220,8 @@ struct Config {
     platform: String,
     /// The update is downloaded and installed by the app (macOS, the Windows user setup), not opened in the browser.
     in_place: bool,
+    /// Fork: a Windows portable folder (a `data` folder beside the app), updated in place from its parts.
+    portable: bool,
 }
 
 impl Config {
@@ -188,9 +235,15 @@ impl Config {
             let quality = crate::product::quality().unwrap_or_default();
             // updateService.win32.ts `cachePath`.
             let staging = std::env::temp_dir().join(format!("{}-{quality}-user-{platform}", crate::product::get("applicationName").as_str().unwrap_or_default()));
-            return Ok(Config { update_url: update_url.to_owned(), build, bundle, staging, platform: format!("{platform}-user"), in_place: true });
+            return Ok(Config { update_url: update_url.to_owned(), build, bundle, staging, platform: format!("{platform}-user"), in_place: true, portable: false });
         }
-        Ok(Config { update_url: update_url.to_owned(), build, bundle, staging: install::shipit_dir().join("update"), platform: platform.to_owned(), in_place: cfg!(target_os = "macos") })
+        // Fork: a portable folder updates itself from `win32-x64-portable.json`, staged beside the app (its volume, so
+        // the helper renames rather than copies).
+        if cfg!(windows) && crate::portable::data().is_some() {
+            let staging = bundle.join(install::PORTABLE_STAGING);
+            return Ok(Config { update_url: update_url.to_owned(), build, bundle, staging, platform: format!("{platform}-portable"), in_place: true, portable: true });
+        }
+        Ok(Config { update_url: update_url.to_owned(), build, bundle, staging: install::shipit_dir().join("update"), platform: platform.to_owned(), in_place: cfg!(target_os = "macos"), portable: false })
     }
 }
 
@@ -224,6 +277,10 @@ pub fn service(cx: &mut App) -> Entity<UpdateService> {
         let config = Config::current();
         if let Ok(config) = &config {
             let _ = std::fs::remove_dir_all(&config.staging);
+            // Fork: what the last portable update replaced, if the helper could not remove it.
+            if config.portable {
+                let _ = std::fs::remove_dir_all(config.bundle.join(install::PORTABLE_OLD));
+            }
             cx.on_app_quit(|service: &mut UpdateService, _| {
                 service.install_on_quit();
                 async {}
@@ -494,7 +551,14 @@ impl UpdateService {
     fn install_on_quit(&mut self) {
         let (State::Ready { app, .. } | State::Restarting { app, .. }, Ok(config)) = (&self.state, &self.config) else { return };
         let relaunch = matches!(self.state, State::Restarting { .. });
-        if let Err(error) = install::spawn_helper(app, &config.bundle, relaunch) {
+        #[cfg(windows)]
+        let spawned = match config.portable {
+            true => install::spawn_portable_helper(app, &config.bundle, relaunch),
+            false => install::spawn_helper(app, &config.bundle, relaunch),
+        };
+        #[cfg(not(windows))]
+        let spawned = install::spawn_helper(app, &config.bundle, relaunch);
+        if let Err(error) = spawned {
             eprintln!("[update] could not start the update helper: {error:#}");
         }
     }
@@ -518,18 +582,32 @@ async fn download_and_verify(this: &WeakEntity<UpdateService>, update: &Update, 
     let staging = config.staging.clone();
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
+    if config.portable {
+        return download_portable_parts(this, update, &staging, cx).await;
+    }
     let name = if cfg!(windows) { format!("{}Setup-{}.exe", crate::product::name_short(), update.version) } else { "update.zip".to_owned() };
-    let (zip, headers) = (staging.join(name), staging.join("headers"));
+    let zip = staging.join(name);
+    download_file(this, &update.url, &zip, &staging.join("headers"), 0, None, cx).await?;
+    let (sha256hash, bundle) = (update.sha256hash.clone(), config.bundle.clone());
+    if cfg!(windows) {
+        return cx.background_spawn(async move { install::check_sha256(&zip, &sha256hash).map(|()| zip) }).await;
+    }
+    cx.background_spawn(async move { install::verify_download(&zip, &sha256hash, &staging, &bundle) }).await
+}
+
+/// Downloads `url` to `file` with curl, reporting the progress as `before` bytes plus this file's, of `total` (the
+/// response's `Content-Length` when not given).
+async fn download_file(this: &WeakEntity<UpdateService>, url: &str, file: &std::path::Path, headers: &std::path::Path, before: u64, total: Option<u64>, cx: &mut AsyncApp) -> anyhow::Result<()> {
     let mut command = Command::new(CURL);
-    command.args(["-fsSL", "--max-time", "3600", "-D"]).arg(&headers).arg("-o").arg(&zip).arg(&update.url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    command.args(["-fsSL", "--max-time", "3600", "-D"]).arg(headers).arg("-o").arg(file).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let (mut curl, _job) = exthost::BackgroundJob::spawn_leaf(&mut command)?;
     let status = loop {
         cx.background_executor().timer(PROGRESS_INTERVAL).await;
         if let Some(status) = curl.try_wait()? {
             break status;
         }
-        let downloaded = std::fs::metadata(&zip).map_or(0, |metadata| metadata.len());
-        let total = content_length(&std::fs::read_to_string(&headers).unwrap_or_default());
+        let downloaded = before + std::fs::metadata(file).map_or(0, |metadata| metadata.len());
+        let total = total.or_else(|| content_length(&std::fs::read_to_string(headers).unwrap_or_default()));
         if !this.update(cx, |this, cx| this.set_progress(downloaded, total, cx))? {
             let _ = curl.kill();
             bail!("The download was cancelled");
@@ -540,11 +618,25 @@ async fn download_and_verify(this: &WeakEntity<UpdateService>, update: &Update, 
         curl.stderr.take().context("curl's stderr")?.read_to_string(&mut stderr)?;
         bail!("Could not download the update: {}", stderr.trim());
     }
-    let (sha256hash, bundle) = (update.sha256hash.clone(), config.bundle.clone());
-    if cfg!(windows) {
-        return cx.background_spawn(async move { install::check_sha256(&zip, &sha256hash).map(|()| zip) }).await;
+    Ok(())
+}
+
+/// Fork: a portable update's parts (`needed_parts`: the `app` part only when its content changed), each checked
+/// against the feed's hash and extracted into `<staging>\<part>`; answers the staging folder, which
+/// `install::spawn_portable_helper` installs from.
+async fn download_portable_parts(this: &WeakEntity<UpdateService>, update: &Update, staging: &std::path::Path, cx: &mut AsyncApp) -> anyhow::Result<PathBuf> {
+    let parts: Vec<UpdatePart> = needed_parts(&update.parts, crate::product::get("appPartId").as_str())?.into_iter().cloned().collect();
+    let total = parts.iter().map(|part| part.size).sum::<Option<u64>>();
+    let mut before = 0;
+    for part in &parts {
+        let zip = staging.join(format!("{}.zip", part.name));
+        download_file(this, &part.url, &zip, &staging.join("headers"), before, total, cx).await?;
+        before += std::fs::metadata(&zip).map_or(0, |metadata| metadata.len());
+        let (zip, sha256hash, folder) = (zip.clone(), part.sha256hash.clone(), staging.join(&part.name));
+        cx.background_spawn(async move { install::check_sha256(&zip, &sha256hash).and_then(|()| install::extract_zip(&zip, &folder)) }).await?;
     }
-    cx.background_spawn(async move { install::verify_download(&zip, &sha256hash, &staging, &bundle) }).await
+    install::check_portable_staging(staging, &update.version)?;
+    Ok(staging.to_owned())
 }
 
 /// The last `Content-Length` of curl's header dump (each redirect adds a response).

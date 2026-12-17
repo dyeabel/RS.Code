@@ -9,7 +9,7 @@
 	"urlProtocol": "rscode",
 	"updateUrl": "https://github.com/dyeabel/RS.Code/releases",
 	"downloadUrl": "https://github.com/dyeabel/RS.Code/releases/latest",
-	"releaseNotesUrl": "https://github.com/rokartur/rscode/releases",
+	"releaseNotesUrl": "https://github.com/dyeabel/RS.Code/releases",
 	"release": 3,
 	"extensionEnabledApiProposals": {
 		"mrleemurray.theme-2026": [

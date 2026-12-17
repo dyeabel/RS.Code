@@ -92,7 +92,20 @@ pub mod test_quality {
 /// The port's version users see: VS Code's `version` with product.json `release` (port/product.json, the port's build
 /// of that VS Code version) as a fourth number, `1.151.0.1` or `1.151.0.1-insider`. Extensions see `crate::VERSION`.
 pub fn display_version() -> String {
-    with_release(get("version").as_str().unwrap_or_default(), get("release").as_u64().unwrap_or(0))
+    with_rs_build(&with_release(get("version").as_str().unwrap_or_default(), get("release").as_u64().unwrap_or(0)), get("rsBuild").as_u64().unwrap_or(0))
+}
+
+/// Fork: RS.Code's own build number after the upstream version, `1.151.0.3-rs.19` (`…-insider.rs.19` on a
+/// pre-release). The Release workflow writes product.json `rsBuild` (its run number); 0, a pull request's build or a
+/// checkout, adds none.
+pub fn with_rs_build(version: &str, rs_build: u64) -> String {
+    if rs_build == 0 || version.is_empty() {
+        return version.to_owned();
+    }
+    match version.contains('-') {
+        true => format!("{version}.rs.{rs_build}"),
+        false => format!("{version}-rs.{rs_build}"),
+    }
 }
 
 /// `version` with `release` after its patch number; release 0 (a build or feed entry from before releases) adds none.
@@ -135,6 +148,14 @@ mod tests {
         let release = super::get("release").as_u64().expect("port/product.json has release");
         assert!(release > 0);
         assert_eq!(super::display_version(), format!("1.151.0.{release}"));
+    }
+
+    /// Fork: a released build names RS.Code's build after the upstream version; a build without one shows none.
+    #[test]
+    fn the_rs_build_follows_the_upstream_version() {
+        assert_eq!(super::with_rs_build("1.151.0.3", 19), "1.151.0.3-rs.19");
+        assert_eq!(super::with_rs_build("1.151.0.3-insider", 19), "1.151.0.3-insider.rs.19");
+        assert_eq!(super::with_rs_build("1.151.0.3", 0), "1.151.0.3");
     }
 
     /// The release is the port's: extensions (init data, gallery and engines checks) keep VS Code's version.

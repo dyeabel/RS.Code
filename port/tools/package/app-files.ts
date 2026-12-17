@@ -261,20 +261,27 @@ async function installNodeGyp() {
 }
 
 // The version users see (product.rs `with_release`): `1.148.0.1`, `1.148.0.1-insider`. Extensions keep `version`.
-export function displayVersion(product: { version: string; release: number }) {
+// Fork: with product.json `rsBuild` (the Release workflow's run number) RS.Code's build follows, as product.rs
+// `with_rs_build`: `1.151.0.3-rs.19`, `1.151.0.3-insider.rs.19`.
+export function displayVersion(product: { version: string; release: number; rsBuild?: number }) {
 	const [numbers, quality] = product.version.split('-', 2);
-	return `${numbers}.${product.release}${quality ? `-${quality}` : ''}`;
+	const version = `${numbers}.${product.release}${quality ? `-${quality}` : ''}`;
+	if (!product.rsBuild) {
+		return version;
+	}
+	return `${version}${quality ? '.' : '-'}rs.${product.rsBuild}`;
 }
 
 // The update archive's feed entries (port/notes.md "Update feed"), written next to `archive`: the archive goes on the
 // release tagged TAG (default v<display version>), the entries on the feeds the GitHub release channels read.
-export async function writeFeedEntries(archive: string, product: { version: string; release: number; commit: string; date: string; quality: string; updateUrl: string }, platform: string, arch: string) {
+export async function writeFeedEntries(archive: string, product: { version: string; release: number; rsBuild?: number; commit: string; date: string; quality: string; updateUrl: string }, platform: string, arch: string) {
 	const dir = dirname(archive);
 	const prerelease = product.quality !== 'stable';
 	const sha256hash = new Bun.CryptoHasher('sha256').update(await Bun.file(archive).arrayBuffer()).digest('hex');
 	const tag = process.env.TAG ?? `v${displayVersion(product)}`;
 	// productVersion stays semver: builds from before `release` parse it as one and ignore the field.
-	const entry = { version: product.commit, productVersion: product.version, release: product.release, timestamp: Date.parse(product.date), url: `${product.updateUrl}/download/${tag}/${basename(archive)}`, sha256hash, prerelease };
+	// Fork: `rsBuild` names RS.Code's build in the update the app offers (update.rs `parse_feed`).
+	const entry = { version: product.commit, productVersion: product.version, release: product.release, ...(product.rsBuild ? { rsBuild: product.rsBuild } : {}), timestamp: Date.parse(product.date), url: `${product.updateUrl}/download/${tag}/${basename(archive)}`, sha256hash, prerelease };
 	const latestFeed = `${platform}-${arch}.json`;
 	const preReleaseFeed = `${platform}-${arch}-prerelease.json`;
 	const feeds = prerelease ? [preReleaseFeed] : [latestFeed, preReleaseFeed];

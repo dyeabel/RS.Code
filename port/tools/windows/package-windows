@@ -7,7 +7,8 @@
 // "Update feed": win32-<arch>-prerelease.json and, unless PRERELEASE=1, win32-<arch>.json.
 // Run on Windows after `cargo build --release -p app` and port/tools/build/build-exthost, for the host's arch (windows.yml):
 //   bun port/tools/windows/package-windows    env VSCODE_GPUI_EXTENSIONS (default the VS Code tree's extensions), OUT
-//   (default <target dir>/RSCode-win32-<arch>), VERSION, PRERELEASE=1, TAG, PRODUCT as package-app.
+//   (default <target dir>/RSCode-win32-<arch>), VERSION, PRERELEASE=1, TAG, PRODUCT as package-app, APP_PART_ZIP (RS.Code:
+//   a cached app part, port/tools/windows/portable-parts, instead of the VS Code tree's files).
 import { closeSync, cpSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { buildProduct, copyAppFiles, displayVersion, writeFeedEntries } from '../package/app-files.ts';
@@ -27,14 +28,23 @@ const name = product.applicationName;
 rmSync(out, { recursive: true, force: true });
 const app = join(out, 'resources/app');
 mkdirSync(app, { recursive: true });
+// RS.Code (the fork): the app part a fork release cached (port/tools/windows/portable-parts: bun.exe, bin and
+// resources without product.json) stands for the files below, which only the VS Code tree's build can make.
+const appPartZip = process.env.APP_PART_ZIP;
+if (appPartZip) {
+	await Bun.$`7z x -y -bso0 -o${out} ${appPartZip}`;
+} else {
+	cpSync(realpathSync(Bun.which('bun')!), join(out, 'bun.exe'));
+	// gulpfile.vscode.ts on win32: the CLI script, run by the binary as Electron (cli.rs takes the CLI part).
+	const shellCommand = readFileSync(join(vscodeSrc, 'resources/win32/bin/code.cmd'), 'utf8').replaceAll('@@NAME@@', name);
+	mkdirSync(join(out, 'bin'));
+	writeFileSync(join(out, 'bin', `${name}.cmd`), shellCommand.replace(/\r?\n/g, '\r\n'));
+}
 cpSync(join(targetDir, 'release/rscode.exe'), join(out, `${name}.exe`));
-cpSync(realpathSync(Bun.which('bun')!), join(out, 'bun.exe'));
-// gulpfile.vscode.ts on win32: the CLI script, run by the binary as Electron (cli.rs takes the CLI part).
-const shellCommand = readFileSync(join(vscodeSrc, 'resources/win32/bin/code.cmd'), 'utf8').replaceAll('@@NAME@@', name);
-mkdirSync(join(out, 'bin'));
-writeFileSync(join(out, 'bin', `${name}.cmd`), shellCommand.replace(/\r?\n/g, '\r\n'));
 writeFileSync(join(app, 'product.json'), JSON.stringify(product, null, '\t'));
-await copyAppFiles(app, extensionsDir, platform, arch);
+if (!appPartZip) {
+	await copyAppFiles(app, extensionsDir, platform, arch);
+}
 
 // IMAGE_FILE_HEADER.Machine of a PE file: 0x8664 x64, 0xaa64 arm64. A .NET assembly (1.150.0's PSReadLine DLLs) says
 // 0x14c whatever it runs on: one with a CLR header (data directory 14) is skipped.

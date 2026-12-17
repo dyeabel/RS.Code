@@ -3,7 +3,7 @@ use std::time::Duration;
 use super::*;
 
 fn update() -> Update {
-    Update { version: "bbbbbbbbbb".into(), product_version: "1.148.0".into(), timestamp: 0, url: "https://example.com/a.zip".into(), sha256hash: "ab".repeat(32) }
+    Update { version: "bbbbbbbbbb".into(), product_version: "1.148.0".into(), timestamp: 0, url: "https://example.com/a.zip".into(), sha256hash: "ab".repeat(32), parts: Vec::new() }
 }
 
 #[test]

@@ -1,0 +1,26 @@
+name: PR build
+
+# RS.Code (the fork): each pull request into main builds, packages and smoke-runs the Windows app
+# (fork-windows-build.yml); the packages are the run's artifacts. A push to main builds nothing: a pull request is
+# merged after its build passes, and a release is started by hand (fork-release.yml).
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'port/ledger/**'
+      - '.github/ISSUE_TEMPLATE/**'
+
+permissions:
+  contents: read
+
+# A newer push to the pull request supersedes a build still running.
+concurrency:
+  group: pr-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/fork-windows-build.yml
+    with:
+      release: false

@@ -11,7 +11,7 @@ inputs:
     description: Restore the Rust cache of this job instead of the caller's own.
     default: ''
   upstream-mode:
-    description: "'full' installs and compiles VS Code 1.151.0 (for tests and smoke); 'source' fetches only upstream/src/vs and package.json (for clippy)."
+    description: "'full' installs and compiles VS Code 1.151.0 (for tests and smoke); 'source' fetches only upstream/src/vs, package.json and the Windows setup's files (for clippy and a build from a cached app part)."
     default: 'full'
   build-exthost:
     description: Fetch built-in extensions and bundle out-exthost/ (needed by smoke and packaging, not by cargo test or clippy).
@@ -104,19 +104,20 @@ runs:
         shared-key: ${{ inputs.rust-cache-job }}
         cache-on-failure: true
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-rust-cache == 'true' }}
-    # Compile-only source tree for clippy: only upstream/src/vs and package.json (~25 MB, OS-independent).
+    # Compile-only source tree for clippy: only upstream/src/vs and package.json (~25 MB, OS-independent). RS.Code's
+    # Windows build with a cached app part (fork-windows-build.yml) also reads the setup's messages and the CLI script.
     - id: upstream-source
       if: inputs.upstream-mode == 'source'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: upstream
-        key: upstream-1.151.0-source
+        key: upstream-1.151.0-source-2
     - name: VS Code 1.151.0 (source only)
       if: inputs.upstream-mode == 'source' && steps.upstream-source.outputs.cache-hit != 'true'
       shell: bash
       run: |
         git clone --branch 1.151.0 --depth 1 --filter=blob:none --sparse https://github.com/microsoft/vscode upstream
-        git -C upstream sparse-checkout set src/vs
+        git -C upstream sparse-checkout set src/vs build/win32/i18n resources/win32/bin
         rm -rf upstream/.git
     - if: inputs.upstream-mode == 'source' && steps.upstream-source.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

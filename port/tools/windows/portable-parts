@@ -1,0 +1,117 @@
+#!/usr/bin/env bun
+// RS.Code (the fork): the Windows portable package in two parts for in-place updates (native/crates/app/src/update.rs
+// `download_portable_parts`, update/install.rs `swap_portable_parts`):
+// - `core`: the executable and resources\app\product.json, new with every build;
+// - `app`: everything else but `data` (bun.exe, bin, resources), the same while VS Code, the extensions and the
+//   packaging do not change. Its content id goes into product.json `appPartId`; an install whose id is the feed's
+//   downloads the core part alone.
+//   bun port/tools/windows/portable-parts split <package folder> <name>
+// writes <name>-core.zip and <name>-app.zip beside the folder. An app part restored from the CI cache (APP_PART_DIR,
+// default native/target/app-part: app.zip and id) is reused as it is; a new one is stored there for the cache.
+//   bun port/tools/windows/portable-parts feed <package folder> <name> <full zip>
+// writes win32-x64-portable.json beside the folder: the feed entry of package-windows with the full zip and the parts.
+// TAG names the release the assets go on.
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+
+const [command, folderArg, name, fullZipArg] = process.argv.slice(2);
+if (!folderArg || !name || (command !== 'split' && command !== 'feed') || (command === 'feed' && !fullZipArg)) {
+	throw new Error('usage: portable-parts split <package folder> <name> | feed <package folder> <name> <full zip>');
+}
+// Absolute: 7-Zip runs in the package folder.
+const folder = resolve(folderArg);
+const fullZip = fullZipArg && resolve(fullZipArg);
+const productPath = join(folder, 'resources/app/product.json');
+const product = JSON.parse(readFileSync(productPath, 'utf8'));
+const executable = `${product.applicationName}.exe`;
+const coreFiles = [executable, 'resources/app/product.json'];
+const target = dirname(folder);
+const coreZip = join(target, `${name}-core.zip`);
+const appZip = join(target, `${name}-app.zip`);
+
+if (command === 'split') {
+	const partDir = resolve(process.env.APP_PART_DIR ?? join(target, 'app-part'));
+	let id: string;
+	if (existsSync(join(partDir, 'app.zip')) && existsSync(join(partDir, 'id'))) {
+		id = readFileSync(join(partDir, 'id'), 'utf8').trim();
+		cpSync(join(partDir, 'app.zip'), appZip);
+		console.log(`app part ${id} from ${partDir}`);
+	} else {
+		const files = appFiles(folder);
+		id = await contentId(folder, files);
+		const list = join(target, 'app-part-files.txt');
+		writeFileSync(list, files.map(file => file.replaceAll('/', '\\')).join('\r\n'));
+		rmSync(appZip, { force: true });
+		await Bun.$`7z a -tzip -mx=7 -bso0 -scsUTF-8 ${appZip} @${list}`.cwd(folder);
+		rmSync(partDir, { recursive: true, force: true });
+		mkdirSync(partDir, { recursive: true });
+		cpSync(appZip, join(partDir, 'app.zip'));
+		writeFileSync(join(partDir, 'id'), id);
+		console.log(`app part ${id}: ${files.length} files`);
+	}
+	product.appPartId = id;
+	writeFileSync(productPath, JSON.stringify(product, null, '\t'));
+	rmSync(coreZip, { force: true });
+	await Bun.$`7z a -tzip -mx=7 -bso0 ${coreZip} ${coreFiles.map(file => file.replaceAll('/', '\\'))}`.cwd(folder);
+	console.log(`${basename(coreZip)}: ${size(coreZip)} bytes, ${basename(appZip)}: ${size(appZip)} bytes`);
+} else {
+	// package-windows's feed entry (app-files.ts writeFeedEntries) with the parts; the urls on the release tagged TAG.
+	const tag = process.env.TAG;
+	if (!tag) {
+		throw new Error('feed needs TAG');
+	}
+	const url = (file: string) => `${product.updateUrl}/download/${tag}/${basename(file)}`;
+	const part = async (partName: string, zip: string, id?: string) => ({ name: partName, ...(id ? { id } : {}), url: url(zip), sha256hash: await sha256(zip), size: size(zip) });
+	const entry = {
+		version: product.commit,
+		productVersion: product.version,
+		release: product.release,
+		...(product.rsBuild ? { rsBuild: product.rsBuild } : {}),
+		timestamp: Date.parse(product.date),
+		url: url(fullZip),
+		sha256hash: await sha256(fullZip),
+		prerelease: product.quality !== 'stable',
+		parts: [await part('core', coreZip), await part('app', appZip, product.appPartId)],
+	};
+	const feed = join(target, 'win32-x64-portable.json');
+	writeFileSync(feed, JSON.stringify(entry, null, '\t'));
+	console.log(readFileSync(feed, 'utf8'));
+}
+
+// The app part's files, relative with forward slashes, sorted: all but the core files and `data`.
+function appFiles(root: string) {
+	const files: string[] = [];
+	const walk = (dir: string) => {
+		for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+			const path = dir ? `${dir}/${entry.name}` : entry.name;
+			if (path === 'data' || coreFiles.includes(path)) {
+				continue;
+			}
+			if (entry.isDirectory()) {
+				walk(path);
+			} else {
+				files.push(path);
+			}
+		}
+	};
+	walk('');
+	return files.sort();
+}
+
+// The SHA-256 of each file's path and SHA-256, one per line: the same files give the same id, whatever the zip's
+// timestamps and order.
+async function contentId(root: string, files: string[]) {
+	const hasher = new Bun.CryptoHasher('sha256');
+	for (const file of files) {
+		hasher.update(`${file}\0${await sha256(join(root, file))}\n`);
+	}
+	return hasher.digest('hex');
+}
+
+async function sha256(path: string) {
+	return new Bun.CryptoHasher('sha256').update(await Bun.file(path).arrayBuffer()).digest('hex');
+}
+
+function size(path: string) {
+	return statSync(path).size;
+}

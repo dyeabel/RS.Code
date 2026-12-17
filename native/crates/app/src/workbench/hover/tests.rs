@@ -938,7 +938,7 @@ fn the_tab_close_actions_and_the_editor_actions_toolbar_are_tab_stops(cx: &mut T
 fn show_hover_on_the_update_title_bar_entry_focuses_its_tooltip(cx: &mut TestAppContext) {
     let (workbench, cx) = open_workbench("hover-update-entry", cx);
     cx.update(|window, _| window.activate_window());
-    let update = crate::update::Update { version: "b".into(), product_version: "1.148.0".into(), timestamp: 2, url: String::new(), sha256hash: String::new() };
+    let update = crate::update::Update { version: "b".into(), product_version: "1.148.0".into(), timestamp: 2, url: String::new(), sha256hash: String::new(), parts: Vec::new() };
     workbench.update_in(cx, |workbench, window, cx| workbench.update_state_changed(&crate::update::State::Downloaded { update }, window, cx));
     cx.run_until_parked();
     let state = |cx: &mut gpui::VisualTestContext| {

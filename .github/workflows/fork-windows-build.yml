@@ -1,0 +1,219 @@
+name: Windows build
+
+# RS.Code (the fork): builds the Windows x64 app on windows-latest, packages it, smoke-runs the package and installs
+# and uninstalls the user setup. Called by fork-pr-build.yml for each pull request into main (the packages become the
+# run's artifacts) and by fork-release.yml, started by hand on main, which also publishes the GitHub release: the
+# portable zip (a `data` folder beside rscode.exe, portable mode), the user setup (port/tools/windows/user-setup) and
+# their update feeds, win32-x64.json and win32-x64-user.json, which product.json `updateUrl` names, with a changelog
+# of the changes since the previous release.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: Publish the packages as the latest GitHub release.
+        type: boolean
+        default: false
+
+defaults:
+  run:
+    shell: bash
+
+# Thin LTO in 16 codegen units, as the local builds (.local/env.sh): upstream's fat LTO in one unit took 42 of the
+# run's 60 minutes on windows-latest, for a binary a few percent faster.
+env:
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  # No debug info: the package ships rscode.exe without its PDB, so it only cost compile and link time. Not rust-lld:
+  # linked with it the app crashes when tree-sitter instantiates a grammar through wasmtime.
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+
+jobs:
+  windows:
+    if: github.repository == 'dyeabel/RS.Code'
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      # Defender scans every file the build writes; the runner is thrown away after the run. Not fatal: a runner
+      # without Defender builds as before.
+      - name: Defender exclusions
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction Stop
+            'Defender exclusions added'
+          } catch {
+            "No Defender exclusions: $($_.Exception.Message)"
+          }
+      # LF checkouts (patches, webview CSP hashes) and long node_modules paths.
+      - run: git config --global core.autocrlf false && git config --global core.eol lf && git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The package's app part (port/tools/windows/portable-parts: bun.exe, bin and resources, the VS Code tree's build
+      # with the extensions) while nothing it is made from changes: VS Code's version and bun's in the setup action, the
+      # packaging tools, patches and lists in port/, and the crates whose notices it carries. With it the build needs
+      # only VS Code's sources (setup `source`, ~1 min) instead of installing and compiling VS Code (~10 min).
+      - id: app-part
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/target/app-part
+          key: rscode-app-part-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup/action.yml', 'port/*.json', 'port/patches/**', 'port/tools/**', 'native/Cargo.lock') }}
+      # The Rust cache is saved by runs on main only (the releases); a pull request restores the last one.
+      - uses: ./.github/actions/setup
+        with:
+          upstream-mode: ${{ steps.app-part.outputs.cache-hit == 'true' && 'source' || 'full' }}
+          build-exthost: ${{ steps.app-part.outputs.cache-hit == 'true' && 'false' || 'true' }}
+      # The setup action installs bun with the full VS Code tree only.
+      - if: steps.app-part.outputs.cache-hit == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - run: cargo build --release -p app --locked
+        working-directory: native
+      # A release names RS.Code's build, the Release workflow's run number, after the upstream version: product.json
+      # `rsBuild` (buildProduct reads PRODUCT), shown as `1.151.0.3-rs.19` (product.rs `with_rs_build`).
+      - if: inputs.release
+        run: |
+          echo "PRODUCT={\"rsBuild\": $GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+      # `version` is the version the app shows; `name` names the packages, a pull request's with `-pr.<run>`.
+      - id: version
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          version=$(bun -e "import { buildProduct, displayVersion } from './port/tools/package/app-files.ts'; console.log(displayVersion(await buildProduct()))")
+          name=$version
+          [[ $RELEASE == true ]] || name="$version-pr.$GITHUB_RUN_NUMBER"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "tag=v$name" >> "$GITHUB_OUTPUT"
+      - name: package
+        run: bun port/tools/windows/package-windows
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          APP_PART_ZIP: ${{ steps.app-part.outputs.cache-hit == 'true' && 'native/target/app-part/app.zip' || '' }}
+      # The core and app parts of an in-place portable update, product.json `appPartId` first.
+      - name: portable parts
+        run: bun port/tools/windows/portable-parts split native/target/RSCode-win32-x64 "RS.Code-$NAME-win32-x64"
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+      - if: steps.app-part.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/target/app-part
+          key: ${{ steps.app-part.outputs.cache-primary-key }}
+      - name: packaged smoke
+        run: APP=native/target/RSCode-win32-x64/rscode.exe port/tools/linux/smoke
+      # The folder with an empty `data` folder (portable mode), and the feed entry naming that zip.
+      - name: portable zip
+        id: portable
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cd native/target
+          zip="RS.Code-$NAME-win32-x64-portable.zip"
+          mkdir -p RSCode-win32-x64/data
+          7z a -tzip -mx=7 -bso0 "$zip" ./RSCode-win32-x64/*
+          sha=$(sha256sum "$zip" | cut -d' ' -f1)
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$zip"
+          bun -e "const f = 'win32-x64.json'; const e = await Bun.file(f).json(); e.url = '$url'; e.sha256hash = '$sha'; await Bun.write(f, JSON.stringify(e, null, '\t'));"
+          cat win32-x64.json
+          cd ../..
+          bun port/tools/windows/portable-parts feed native/target/RSCode-win32-x64 "RS.Code-$NAME-win32-x64" "native/target/$zip"
+          echo "zip=native/target/$zip" >> "$GITHUB_OUTPUT"
+          echo "core=native/target/RS.Code-$NAME-win32-x64-core.zip" >> "$GITHUB_OUTPUT"
+          echo "app=native/target/RS.Code-$NAME-win32-x64-app.zip" >> "$GITHUB_OUTPUT"
+      # After the portable zip: user-setup writes `target: "user"` into the folder's product.json.
+      - name: user setup
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! command -v iscc > /dev/null; then
+            [[ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]] || choco install innosetup -y --no-progress > /dev/null
+            export PATH="/c/Program Files (x86)/Inno Setup 6:$PATH"
+          fi
+          bun port/tools/windows/user-setup
+          ls native/target/RS.CodeUserSetup-x64-*.exe
+      # A silent install, `rscode --version` from the user PATH it wrote, then the uninstall.
+      - name: install the user setup
+        shell: pwsh
+        run: |
+          $setup = Get-Item native/target/RS.CodeUserSetup-x64-*.exe
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode' -Wait
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $version = rscode --version
+          $version
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'rscode --version failed' }
+          $app = "$env:LOCALAPPDATA\Programs\RS.Code"
+          if (-not (Test-Path "$app\rscode.exe")) { throw "no rscode.exe in $app" }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          if (Test-Path "$app\rscode.exe") { throw 'the uninstall left rscode.exe' }
+      - name: rename the setup
+        id: setup
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cd native/target
+          setup="RS.Code-$NAME-win32-x64-setup.exe"
+          mv RS.CodeUserSetup-x64-*.exe "$setup"
+          sha=$(sha256sum "$setup" | cut -d' ' -f1)
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$setup"
+          bun -e "const f = 'win32-x64-user.json'; const e = await Bun.file(f).json(); e.url = '$url'; e.sha256hash = '$sha'; await Bun.write(f, JSON.stringify(e, null, '\t'));"
+          cat win32-x64-user.json
+          echo "setup=native/target/$setup" >> "$GITHUB_OUTPUT"
+      # A pull request's packages, to try before merging; kept a week.
+      - if: ${{ !inputs.release }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RS.Code-win32-x64
+          path: |
+            ${{ steps.portable.outputs.zip }}
+            ${{ steps.setup.outputs.setup }}
+          retention-days: 7
+          compression-level: 0
+      # The changelog: one line per change on main since the previous release (a squashed pull request, a direct
+      # commit or an upstream merge), grouped by its conventional commit type.
+      - name: release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ZIP: ${{ steps.portable.outputs.zip }}
+          CORE: ${{ steps.portable.outputs.core }}
+          APP: ${{ steps.portable.outputs.app }}
+          SETUP: ${{ steps.setup.outputs.setup }}
+        run: |
+          git fetch --quiet --tags --unshallow origin || git fetch --quiet --tags origin
+          previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2> /dev/null || true)
+          range=$GITHUB_SHA
+          [[ -n $previous ]] && range="$previous..$GITHUB_SHA"
+          git log --first-parent --format='%s%x09%h' "$range" > changes.txt
+          section() {
+            local title=$1 lines
+            shift
+            lines=$(grep "$@" changes.txt | awk -F'\t' '{ print "- " $1 " (" $2 ")" }' || true)
+            if [[ -n $lines ]]; then printf '### %s\n\n%s\n\n' "$title" "$lines"; fi
+          }
+          {
+            cat <<EOF
+          Windows x64 build of RS.Code, a fork of [RSCode](https://github.com/rokartur/rscode), built from \`${GITHUB_SHA::7}\`.
+
+          - **Installer** (\`…-setup.exe\`): installs for the current user into \`%LOCALAPPDATA%\\Programs\\RS.Code\`, adds \`rscode\` to PATH and the Start menu, and updates itself from these releases. Settings live in \`%USERPROFILE%\\.rscode\`.
+          - **Portable** (\`…-portable.zip\`): unpack it anywhere and run \`rscode.exe\`. Settings, extensions and logs stay in the \`data\` folder beside it. To update, unpack the new version and move \`data\` into it.
+
+          Both are unsigned, so SmartScreen may warn on the first run.
+
+          ## Changes
+
+          EOF
+            section New -E '^feat(\(|!|:)'
+            section Fixes -E '^fix(\(|!|:)'
+            section Performance -E '^perf(\(|!|:)'
+            section Other -v -E '^(feat|fix|perf)(\(|!|:)'
+            if [[ -n $previous ]]; then echo "**Full changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"; fi
+          } > notes.md
+          cat notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "RS.Code $VERSION" \
+            --notes-file notes.md --latest "$SETUP" "$ZIP" "$CORE" "$APP" \
+            native/target/win32-x64.json native/target/win32-x64-user.json native/target/win32-x64-portable.json

@@ -37,7 +37,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - The Recent list on the Welcome page and Open Recent (Ctrl+R) show a folder's name with its parent path beside it, as in VS Code, instead of the whole path followed by a dot.
 - Background blur (backdrop blur) now draws on Direct3D 11.
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
-- Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions.
+- Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions. A portable folder now updates itself: the app finds a new release, downloads only the parts that changed (the executable, about 35 MB, and the rest of the app only when VS Code or the extensions changed), checks their SHA-256, and Restart to Update swaps them in while `data` stays. What it replaced is kept until the new version is in, and put back if anything fails; the helper writes `data\update.log`.
 - Copy and paste work in webviews (Claude Code and others), images included.
 - A menu over a webview closes when you click into the webview, as on a click anywhere else.
 - Menus, dialogs, the command palette, tooltips, suggestions and notifications now show over every webview (panels, the extension details page, notebooks, the walkthroughs) instead of hiding them or being hidden.
@@ -90,10 +90,10 @@ The full list is in the [commit history](https://github.com/dyeabel/RS.Code/comm
 
 ## Download
 
-Windows x64 builds are on this repository's [Releases](https://github.com/dyeabel/RS.Code/releases) page. GitHub Actions ([fork-release.yml](.github/workflows/fork-release.yml)) builds and publishes them on every push to `main`.
+Windows x64 builds are on this repository's [Releases](https://github.com/dyeabel/RS.Code/releases) page. GitHub Actions ([fork-release.yml](.github/workflows/fork-release.yml)) builds and publishes them when a release is started by hand.
 
 - **Installer** (`RS.Code-<version>-win32-x64-setup.exe`): installs for the current user into `%LOCALAPPDATA%\Programs\RS.Code`, beside an installed original RSCode. It adds `rscode` to PATH and to the Start menu and updates itself from these releases.
-- **Portable** (`RS.Code-<version>-win32-x64-portable.zip`): unpack it anywhere and run `rscode.exe`. The `data` folder beside it holds the settings, extensions and logs (VS Code's portable mode), so nothing goes into your user profile. To keep them when you update, move `data` into the new version's folder.
+- **Portable** (`RS.Code-<version>-win32-x64-portable.zip`): unpack it anywhere and run `rscode.exe`. The `data` folder beside it holds the settings, extensions and logs (VS Code's portable mode), so nothing goes into your user profile. From the first version that updates itself (the release after 1.151.0.3 build 17), it downloads and installs its updates itself: Restart to Update. Once, to get there, unpack the new version and move `data` into its folder.
 
 The builds are unsigned, so SmartScreen may warn on the first run.
 
@@ -116,7 +116,7 @@ bun port/tools/build/build-exthost
 native/target/release/rscode
 ```
 
-[CI](.github/workflows/ci.yml) runs the ledger, README coverage and license checks, and `cargo test --workspace` on macOS arm64 and Linux x64 and arm64, on every push to main and pull request. Windows runs by hand in [windows.yml](.github/workflows/windows.yml) while it is paused.
+This fork keeps its own workflows only. [PR build](.github/workflows/fork-pr-build.yml) builds, packages and smoke-runs the Windows app for each pull request into main, with the packages as the run's artifacts; a push to main builds nothing. [Release](.github/workflows/fork-release.yml), started by hand on main (`gh workflow run fork-release.yml --repo dyeabel/RS.Code --ref main`), does the same and publishes the latest GitHub release with a changelog of the changes since the previous one. A release is versioned as upstream's version with RS.Code's build after it, `1.151.0.3-rs.19` (tag `v1.151.0.3-rs.19`): the app shows it in About and in its updates, and Show Release Notes reads this fork's release of that tag. Both run [fork-windows-build.yml](.github/workflows/fork-windows-build.yml), which also cuts the portable package into its update parts (`…-core.zip`, `…-app.zip`, feed `win32-x64-portable.json`; port/tools/windows/portable-parts) and caches the app part: while VS Code, the extensions and the packaging stay the same, a build skips installing and compiling VS Code (about 10 minutes) and reuses that part as it is. Upstream's CI, Linux, macOS, Windows, Store and issue workflows were removed from the fork.
 
 `port/tools/macos/package-app` (macOS) and `port/tools/linux/package-linux` make the release app. How the work is tracked and checked: [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md). Community rules: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 

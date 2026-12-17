@@ -190,3 +190,72 @@ fn the_packaged_builds_verify_as_the_update_check_expects() {
     assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "1.148.0");
     assert!(!dir.join("Applications/.VSRustium.app.old").exists());
 }
+
+/// Fork: writes `files` (relative path, content) under `root`.
+fn tree(root: &Path, files: &[(&str, &str)]) {
+    for (path, content) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+}
+
+fn read(root: &Path, path: &str) -> Option<String> {
+    std::fs::read_to_string(root.join(path)).ok()
+}
+
+fn no_retry(operation: &mut dyn FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    operation()
+}
+
+/// Fork: a portable update replaces the app part's top-level entries (its stale files go), copies the core part's
+/// files over theirs, and leaves `data` and anything no part names.
+#[test]
+fn a_portable_update_swaps_its_parts_and_keeps_the_data() {
+    let dir = scratch("portable-swap");
+    let (staging, installed) = (dir.join("staging"), dir.join("install"));
+    tree(&installed, &[("rscode.exe", "old exe"), ("bun.exe", "old bun"), ("resources/app/product.json", "old product"), ("resources/app/stale.js", "gone"), ("data/user-data/settings.json", "{}"), ("other.txt", "kept")]);
+    tree(&staging, &[("core/rscode.exe", "new exe"), ("core/resources/app/product.json", "new product"), ("app/bun.exe", "new bun"), ("app/resources/app/package.json", "new package")]);
+    swap_portable_parts(&staging, &installed, &dir.join("old"), no_retry).unwrap();
+    assert_eq!(read(&installed, "rscode.exe").as_deref(), Some("new exe"));
+    assert_eq!(read(&installed, "bun.exe").as_deref(), Some("new bun"));
+    assert_eq!(read(&installed, "resources/app/product.json").as_deref(), Some("new product"));
+    assert_eq!(read(&installed, "resources/app/package.json").as_deref(), Some("new package"));
+    assert_eq!(read(&installed, "resources/app/stale.js"), None, "the app part replaces the whole resources folder");
+    assert_eq!(read(&installed, "data/user-data/settings.json").as_deref(), Some("{}"));
+    assert_eq!(read(&installed, "other.txt").as_deref(), Some("kept"));
+    assert_eq!(read(&dir.join("old"), "rscode.exe").as_deref(), Some("old exe"), "what it replaced waits in old");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Fork: without an app part only the core files change; the installed resources stay.
+#[test]
+fn a_portable_update_without_an_app_part_replaces_the_core_files_only() {
+    let dir = scratch("portable-core");
+    let (staging, installed) = (dir.join("staging"), dir.join("install"));
+    tree(&installed, &[("rscode.exe", "old exe"), ("resources/app/product.json", "old product"), ("resources/app/package.json", "package")]);
+    tree(&staging, &[("core/rscode.exe", "new exe"), ("core/resources/app/product.json", "new product")]);
+    swap_portable_parts(&staging, &installed, &dir.join("old"), no_retry).unwrap();
+    assert_eq!(read(&installed, "rscode.exe").as_deref(), Some("new exe"));
+    assert_eq!(read(&installed, "resources/app/product.json").as_deref(), Some("new product"));
+    assert_eq!(read(&installed, "resources/app/package.json").as_deref(), Some("package"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Fork: a swap that fails half way puts back everything it moved, so the install is the old one again.
+#[test]
+fn a_failed_portable_update_puts_the_install_back() {
+    let dir = scratch("portable-rollback");
+    let (staging, installed) = (dir.join("staging"), dir.join("install"));
+    tree(&installed, &[("rscode.exe", "old exe"), ("bun.exe", "old bun"), ("resources/app/product.json", "old product"), ("resources/app/package.json", "old package")]);
+    tree(&staging, &[("core/resources/app/product.json", "new product"), ("app/bun.exe", "new bun"), ("app/resources/app/package.json", "new package")]);
+    // The core part's executable is a folder where the install has a file: the copy over it fails.
+    std::fs::create_dir_all(staging.join("core/rscode.exe/x")).unwrap();
+    std::fs::write(staging.join("core/rscode.exe/x/y"), "").unwrap();
+    assert!(swap_portable_parts(&staging, &installed, &dir.join("old"), no_retry).is_err());
+    assert_eq!(read(&installed, "rscode.exe").as_deref(), Some("old exe"));
+    assert_eq!(read(&installed, "bun.exe").as_deref(), Some("old bun"));
+    assert_eq!(read(&installed, "resources/app/product.json").as_deref(), Some("old product"));
+    assert_eq!(read(&installed, "resources/app/package.json").as_deref(), Some("old package"));
+    let _ = std::fs::remove_dir_all(dir);
+}

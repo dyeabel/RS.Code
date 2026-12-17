@@ -89,6 +89,14 @@ fn a_later_build_is_an_update_with_its_zip_beside_the_feed() {
     assert_eq!((update.version.as_str(), update.product_version.as_str(), update.timestamp), ("bbbb", "1.148.0", 2_000));
 }
 
+/// Fork: a feed entry's `rsBuild` names RS.Code's build in the version the update shows.
+#[test]
+fn the_rs_build_of_the_feed_is_in_the_update_version() {
+    let feed = json!({ "version": "bbbb", "productVersion": "1.151.0", "release": 3, "rsBuild": 19, "timestamp": 2_000, "url": "RS.Code.zip", "sha256hash": "AB".repeat(32) }).to_string();
+    let update = parse_feed(FEED, 200, feed.as_bytes(), &build()).unwrap().unwrap();
+    assert_eq!(update.product_version, "1.151.0.3-rs.19");
+}
+
 #[test]
 fn the_same_or_an_older_build_is_no_update() {
     assert_eq!(parse_feed(FEED, 200, &entry("bbbb", 1_000), &build()).unwrap(), None);
@@ -154,7 +162,7 @@ fn service_with(config: Result<Config, DisablementReason>, cx: &mut gpui::TestAp
 
 fn config(update_url: String, bundle: &std::path::Path) -> Config {
     let platform = exthost::stores::CURRENT_TARGET_PLATFORM.to_owned();
-    Config { update_url, build: build(), bundle: bundle.to_path_buf(), staging: bundle.with_file_name("staging"), platform, in_place: cfg!(target_os = "macos") }
+    Config { update_url, build: build(), bundle: bundle.to_path_buf(), staging: bundle.with_file_name("staging"), platform, in_place: cfg!(target_os = "macos"), portable: false }
 }
 
 fn writable_bundle(name: &str) -> PathBuf {
@@ -295,7 +303,7 @@ fn an_update_found_on_a_metered_connection_waits_for_download(cx: &mut gpui::Tes
 fn a_deferred_download_starts_once_the_connection_is_not_metered(cx: &mut gpui::TestAppContext) {
     let bundle = writable_bundle("metered-resume");
     let (service, _) = service_with(Ok(config("http://127.0.0.1:9/feed.json".into(), &bundle)), cx);
-    let update = Update { version: "bbbb".into(), product_version: "1.149.0".into(), timestamp: 2_000, url: "http://127.0.0.1:9/a.zip".into(), sha256hash: "ab".repeat(32) };
+    let update = Update { version: "bbbb".into(), product_version: "1.149.0".into(), timestamp: 2_000, url: "http://127.0.0.1:9/a.zip".into(), sha256hash: "ab".repeat(32), parts: Vec::new() };
     service.update(cx, |service, cx| {
         service.reconfigure("manual", "latest", cx);
         service.set_metered(true, cx);
@@ -367,7 +375,7 @@ fn a_user_setup_install_downloads_the_setup_of_its_feed(cx: &mut gpui::TestAppCo
 fn restart_starts_only_from_ready_and_a_veto_puts_ready_back(cx: &mut gpui::TestAppContext) {
     let bundle = writable_bundle("restart");
     let (service, _) = service_with(Ok(config("http://127.0.0.1:9/feed.json".into(), &bundle)), cx);
-    let update = Update { version: "bbbb".into(), product_version: "1.148.0".into(), timestamp: 2_000, url: "https://example.com/a.zip".into(), sha256hash: "ab".repeat(32) };
+    let update = Update { version: "bbbb".into(), product_version: "1.148.0".into(), timestamp: 2_000, url: "https://example.com/a.zip".into(), sha256hash: "ab".repeat(32), parts: Vec::new() };
     let ready = State::Ready { update: update.clone(), app: bundle.clone() };
     service.update(cx, |service, cx| {
         assert!(!service.begin_restart(cx));
@@ -400,4 +408,104 @@ fn fetch_feed_reads_the_status_and_body_of_a_local_feed() {
     assert_eq!(fetch_feed(&url).unwrap(), (404, b"Not Found".to_vec()));
     assert_eq!(fetch_feed(&url).unwrap(), (200, b"{\n}\n".to_vec()));
     server.join().unwrap();
+}
+
+/// Fork: the portable feed's parts resolve against the feed's URL, and the app part is downloaded only when its
+/// content is not the installed one.
+#[test]
+fn a_portable_feed_names_its_parts_and_only_a_changed_app_part_is_needed() {
+    let feed = json!({
+        "version": "bbbb", "productVersion": "1.151.0", "release": 3, "timestamp": 2_000, "url": "full.zip", "sha256hash": "AB".repeat(32),
+        "parts": [
+            { "name": "core", "url": "core.zip", "sha256hash": "CD".repeat(32), "size": 30 },
+            { "name": "app", "id": "app-1", "url": "app.zip", "sha256hash": "EF".repeat(32), "size": 140 },
+        ],
+    })
+    .to_string();
+    let url = "https://github.com/dyeabel/RS.Code/releases/latest/download/win32-x64-portable.json";
+    let update = parse_feed(url, 200, feed.as_bytes(), &build()).unwrap().unwrap();
+    assert_eq!(update.parts.len(), 2);
+    assert_eq!(update.parts[0], UpdatePart { name: "core".into(), id: None, url: "https://github.com/dyeabel/RS.Code/releases/latest/download/core.zip".into(), sha256hash: "cd".repeat(32), size: Some(30) });
+    let names = |installed: Option<&str>| needed_parts(&update.parts, installed).unwrap().iter().map(|part| part.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(Some("app-1")), ["core"], "the installed app part is kept");
+    assert_eq!(names(Some("app-0")), ["core", "app"]);
+    assert_eq!(names(None), ["core", "app"], "an install from before parts takes both");
+    assert!(needed_parts(&update.parts[1..], None).is_err(), "a feed without a core part is no update");
+    let bad = json!({ "version": "bbbb", "productVersion": "1.151.0", "timestamp": 2_000, "url": "full.zip", "sha256hash": "AB".repeat(32), "parts": [{ "name": "core", "url": "http://example.com/core.zip", "sha256hash": "CD".repeat(32) }] }).to_string();
+    assert!(parse_feed(url, 200, bad.as_bytes(), &build()).is_err(), "a part's URL must use https");
+}
+
+/// Answers each request with the next reply's bytes, on 127.0.0.1: the releases URL and the requested paths.
+#[cfg(windows)]
+fn serve_bytes(replies: Vec<Vec<u8>>) -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (paths, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let read = stream.read(&mut request).unwrap();
+            let _ = paths.send(String::from_utf8_lossy(&request[..read]).split(' ').nth(1).unwrap_or_default().to_owned());
+            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.len()).as_bytes()).unwrap();
+            stream.write_all(&reply).unwrap();
+        }
+    });
+    (url, received)
+}
+
+/// Fork: a portable install downloads the feed's core and app parts (the app part because its content is not the
+/// installed one), checks each against its hash, extracts both into the staging folder and is Ready from it.
+#[gpui::test]
+#[cfg(windows)]
+fn a_portable_install_downloads_and_extracts_the_parts_of_its_feed(cx: &mut gpui::TestAppContext) {
+    use sha2::Digest;
+    let bundle = writable_bundle("portable");
+    let work = bundle.with_file_name("parts");
+    let _ = std::fs::remove_dir_all(&work);
+    let executable = std::env::current_exe().unwrap().file_name().unwrap().to_owned();
+    let tar = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/tar.exe");
+    let zip = |name: &str, files: &[(&str, &str)]| -> Vec<u8> {
+        let dir = work.join(name);
+        for (path, content) in files {
+            std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(path), content).unwrap();
+        }
+        let zip = work.join(format!("{name}.zip"));
+        let status = std::process::Command::new(&tar).args(["--format", "zip", "-cf"]).arg(&zip).arg("-C").arg(&dir).arg(".").status().unwrap();
+        assert!(status.success());
+        std::fs::read(zip).unwrap()
+    };
+    let core = zip("core", &[(executable.to_str().unwrap(), "MZ new"), ("resources/app/product.json", r#"{"commit":"bbbb"}"#)]);
+    let app = zip("app", &[("bun.exe", "MZ bun"), ("resources/app/package.json", "{}")]);
+    let hash = |bytes: &[u8]| -> String { sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect() };
+    let feed = json!({
+        "version": "bbbb", "productVersion": "1.149.0", "timestamp": 2_000, "url": "full.zip", "sha256hash": "ab".repeat(32),
+        "parts": [
+            { "name": "core", "url": "core.zip", "sha256hash": hash(&core), "size": core.len() },
+            { "name": "app", "id": "app-2", "url": "app.zip", "sha256hash": hash(&app), "size": app.len() },
+        ],
+    })
+    .to_string();
+    let (url, paths) = serve_bytes(vec![feed.into_bytes(), core, app]);
+    let platform = format!("{}-portable", exthost::stores::CURRENT_TARGET_PLATFORM);
+    let (service, _) = service_with(Ok(Config { platform: platform.clone(), in_place: true, portable: true, ..config(url, &bundle) }), cx);
+    service.update(cx, |service, cx| {
+        service.reconfigure("manual", "latest", cx);
+        service.check_for_updates(true, cx);
+    });
+    for _ in 0..200 {
+        cx.executor().advance_clock(PROGRESS_INTERVAL);
+        cx.run_until_parked();
+        if service.read_with(cx, |service, _| matches!(service.state(), State::Ready { .. } | State::Idle { .. })) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let State::Ready { app: staging, .. } = service.read_with(cx, |service, _| service.state().clone()) else { panic!("not ready: {:?}", service.read_with(cx, |service, _| service.state().clone())) };
+    assert_eq!(staging, bundle.with_file_name("staging"));
+    assert_eq!(std::fs::read_to_string(staging.join("core").join(&executable)).unwrap(), "MZ new");
+    assert_eq!(std::fs::read_to_string(staging.join("app/resources/app/package.json")).unwrap(), "{}");
+    assert_eq!(paths.try_iter().collect::<Vec<_>>(), [format!("/latest/download/{platform}.json"), "/latest/download/core.zip".to_owned(), "/latest/download/app.zip".to_owned()]);
+    let _ = std::fs::remove_dir_all(work);
 }

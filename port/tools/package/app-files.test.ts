@@ -3,7 +3,13 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { copyHoisted } from './app-files.ts';
+import { copyHoisted, displayVersion } from './app-files.ts';
+
+test('displayVersion adds the release, then RS.Code\'s build when the product names one', () => {
+	expect(displayVersion({ version: '1.151.0', release: 3 })).toBe('1.151.0.3');
+	expect(displayVersion({ version: '1.151.0', release: 3, rsBuild: 19 })).toBe('1.151.0.3-rs.19');
+	expect(displayVersion({ version: '1.151.0-insider', release: 3, rsBuild: 19 })).toBe('1.151.0.3-insider.rs.19');
+});
 
 // A pnpm store: each package in .pnpm/<name>@<version>/node_modules/<name>, its dependencies linked beside it.
 function pnpmPackage(store: string, name: string, version: string, dependencies: Record<string, string>) {

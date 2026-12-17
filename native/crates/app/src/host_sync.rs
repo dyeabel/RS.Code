@@ -688,10 +688,12 @@ pub fn snapshot_id(editor: &OpenEditor) -> String {
 
 fn model_added_data(editor: &OpenEditor, readonly: bool) -> Value {
     let document = &editor.document();
+    // Built in place, not through `Serialize`: a large file's lines are hundreds of thousands of strings.
+    let lines = Value::Array(document.lines.iter().map(|line| Value::String(line.clone())).collect());
     json!({
         "uri": document.uri(),
         "versionId": editor.text_model().version_id,
-        "lines": document.lines,
+        "lines": lines,
         "EOL": document.eol,
         "languageId": document.language_id,
         "isDirty": editor.is_dirty(),

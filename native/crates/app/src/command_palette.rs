@@ -667,26 +667,32 @@ fn compare(a: &Candidate, b: &Candidate, history: &CommandsHistory) -> Ordering 
 pub fn locale_compare(a: &str, b: &str) -> Ordering {
     // ICU root collation order of ASCII punctuation and symbols (node: `.sort((a, b) => a.localeCompare(b))`).
     const ASCII_SYMBOLS: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
-    let primary = |text: &str| -> Vec<(u8, u32)> {
-        try_normalize_to_base(text)
-            .chars()
-            .map(|c| {
-                if let Some(rank) = ASCII_SYMBOLS.find(c) {
-                    return (1, rank as u32);
-                }
-                let class = if c.is_whitespace() {
-                    0
-                } else if c.is_numeric() {
-                    3
-                } else if c.is_alphabetic() {
-                    4
-                } else {
-                    2
-                };
-                (class, c as u32)
-            })
-            .collect()
+    let rank = |c: char| {
+        if let Some(rank) = ASCII_SYMBOLS.find(c) {
+            return (1, rank as u32);
+        }
+        let class = if c.is_whitespace() {
+            0
+        } else if c.is_numeric() {
+            3
+        } else if c.is_alphabetic() {
+            4
+        } else {
+            2
+        };
+        (class, c as u32)
     };
+    // The menus sort their items on every frame: ASCII text, whose base form is its lowercase, is compared in place.
+    if a.is_ascii() && b.is_ascii() {
+        fn ascii_ranks<'a>(text: &'a str, rank: &'a impl Fn(char) -> (u8, u32)) -> impl Iterator<Item = (u8, u32)> + 'a {
+            text.bytes().map(|byte| rank(char::from(byte.to_ascii_lowercase())))
+        }
+        fn ascii_cases(text: &str) -> impl Iterator<Item = bool> + '_ {
+            text.bytes().map(|byte| byte.is_ascii_uppercase())
+        }
+        return ascii_ranks(a, &rank).cmp(ascii_ranks(b, &rank)).then_with(|| ascii_cases(a).cmp(ascii_cases(b))).then_with(|| a.cmp(b));
+    }
+    let primary = |text: &str| -> Vec<(u8, u32)> { try_normalize_to_base(text).chars().map(rank).collect() };
     let case = |text: &str| -> Vec<bool> { text.chars().map(char::is_uppercase).collect() };
     primary(a).cmp(&primary(b)).then_with(|| case(a).cmp(&case(b))).then_with(|| a.cmp(b))
 }

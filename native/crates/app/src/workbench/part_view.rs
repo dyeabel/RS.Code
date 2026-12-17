@@ -81,6 +81,7 @@ impl Workbench {
     }
 
     fn part_content(&mut self, part: CachedPart, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        self.forget_frame_key_context();
         let view = window.current_view();
         self.hovers.forget_painted_targets(|painted_in| painted_in == view);
         let content = match part {

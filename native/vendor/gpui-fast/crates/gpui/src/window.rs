@@ -1332,6 +1332,8 @@ pub struct Window {
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
     pub(crate) focus_generation: u64,
+    /// RSCode: the frames `draw` started, for a view's per-frame caches (`frames_drawn`).
+    frames_drawn: u64,
     pending_input: Option<PendingInput>,
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
@@ -2538,6 +2540,7 @@ impl Window {
             focus: None,
             focus_enabled: true,
             focus_generation: 0,
+            frames_drawn: 0,
             pending_input: None,
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
@@ -2779,6 +2782,12 @@ impl Window {
     /// Close this window.
     pub fn remove_window(&mut self) {
         self.removed = true;
+    }
+
+    /// RSCode: what a view's cache for one frame keys on: the frames drawn so far, whether one draws now, and the
+    /// focus moves so far. Outside a draw, or once the focus moved, a cached value is stale.
+    pub fn frame_key(&self) -> Option<(u64, u64)> {
+        (!self.invalidator.not_drawing()).then_some((self.frames_drawn, self.focus_generation))
     }
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
@@ -3884,6 +3893,7 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        self.frames_drawn = self.frames_drawn.wrapping_add(1);
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]

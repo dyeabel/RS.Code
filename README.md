@@ -74,6 +74,7 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - Typing into an extension's webview (such as Claude Code) no longer stops working while a progress animation runs, for example during a git sync: each redraw used to take the keyboard back from the view you had just clicked into.
 - Typing in a minified file (one very long line) stays fast: the word under the cursor, its other occurrences, the matching bracket and the selection sent to extensions only read the text around the cursor, and auto-indent skips such a line as VS Code does.
 - Less work after each edit and on every frame in large files: the unicode and unusual line terminator checks, the indent guides and the color decorators no longer copy or rescan the document needlessly, and the extension page no longer rebuilds its theme and styles on each redraw.
+- Each redraw gathers the context keys once per part instead of once per menu, toolbar and title, parses each `when` clause once instead of every frame, and sorts menu items without allocating.
 - Page Up and Page Down (also with Shift) move the cursor a page in the editor; the commands were missing.
 - Notifications have a solid, frosted background instead of a see-through one.
 

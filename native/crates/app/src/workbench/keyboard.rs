@@ -504,7 +504,28 @@ impl Workbench {
     }
 
     /// The context keys the keybindings' `when` clauses see: the keys extensions set, then the focused part's.
+    /// A part's draw asks for them for each menu, toolbar and title it puts together: they are gathered once per
+    /// part, active group and editor while a frame draws (`Window::frame_key`), and every time outside a draw.
     pub fn key_context(&self, window: &Window) -> KeyContext {
+        let Some(frame) = window.frame_key() else { return self.gather_key_context(window) };
+        let key = (window.window_handle().window_id(), frame, self.editors.id, self.editors.drawn, self.editor_groups.part, self.editors.active().map(|editor| editor.model_id));
+        if let Some((cached, context)) = self.key_context_memo.borrow().as_ref()
+            && *cached == key
+        {
+            return context.clone();
+        }
+        let context = self.gather_key_context(window);
+        *self.key_context_memo.borrow_mut() = Some((key, context.clone()));
+        context
+    }
+
+    /// Forgets the context keys gathered for this frame: the root and each part start drawing with their own, so
+    /// what an earlier part changed while it drew shows.
+    pub(super) fn forget_frame_key_context(&self) {
+        self.key_context_memo.borrow_mut().take();
+    }
+
+    fn gather_key_context(&self, window: &Window) -> KeyContext {
         let config = self.settings.lock().unwrap().configuration.shared_context_keys();
         let mut context = HashMap::new();
         context.insert("isEditContextSupported".into(), json!(crate::webview::EDIT_CONTEXT_SUPPORTED));

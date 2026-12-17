@@ -305,7 +305,23 @@ impl Expr {
 
     /// `ContextKeyExpr.deserialize`: no regex error recovery; `None` on any error.
     pub fn deserialize(input: &str) -> Option<Expr> {
-        Parser::new(false).parse(input)
+        // The views, menus and welcome contents parse their `when` clauses on every frame: each text is parsed
+        // once (contextkey.ts `ContextKeyExpr.deserialize` has no cache, its callers keep the expressions).
+        const LIMIT: usize = 20_000;
+        thread_local! {
+            static PARSED: std::cell::RefCell<HashMap<String, Option<Expr>>> = std::cell::RefCell::default();
+        }
+        if let Some(parsed) = PARSED.with_borrow(|parsed| parsed.get(input).cloned()) {
+            return parsed;
+        }
+        let parsed = Parser::new(false).parse(input);
+        PARSED.with_borrow_mut(|cache| {
+            if cache.len() >= LIMIT {
+                cache.clear();
+            }
+            cache.insert(input.to_owned(), parsed.clone());
+        });
+        parsed
     }
 
     fn boolean(value: bool) -> Expr {

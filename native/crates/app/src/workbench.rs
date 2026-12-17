@@ -618,6 +618,9 @@ pub struct Workbench {
     pub(crate) workspace_storage: Arc<Mutex<Storage>>,
     /// `view_customizations` parsed from the stored text it was parsed from.
     view_customizations_parsed: std::cell::RefCell<Option<(Option<String>, std::sync::Arc<Value>)>>,
+    /// `key_context` of this frame's draw, by window, frame, active group, drawn editor, editor part and active model.
+    #[allow(clippy::type_complexity, reason = "the memo's key is the state it was gathered in")]
+    key_context_memo: std::cell::RefCell<Option<((gpui::WindowId, (u64, u64), u32, Option<u32>, u32, Option<u32>), crate::contextkey::KeyContext)>>,
     pub(crate) user_data_profiles: user_data_profile::UserDataProfiles,
     icon_select: icon_select_box::IconSelect,
     /// The terminal Appearance item or panel the context menu shows.
@@ -679,6 +682,7 @@ pub struct Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.forget_frame_key_context();
         // Cursors move and editors switch on many paths; every one of them renders.
         self.forget_painted_hover_targets(window);
         self.close_editor_message_on_cursor_change(cx);
@@ -1025,6 +1029,7 @@ impl Workbench {
             application_storage: Arc::new(Mutex::new(Storage::in_memory())),
             workspace_storage: Arc::new(Mutex::new(Storage::in_memory())),
             view_customizations_parsed: Default::default(),
+            key_context_memo: Default::default(),
             user_data_profiles: Default::default(),
             icon_select: Default::default(),
             appearance: None,

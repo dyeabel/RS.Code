@@ -384,3 +384,19 @@ fn localized_exit_reorders_arguments_without_changing_shell_input() {
     assert_eq!(instance.exit_code, Some(Some(17)));
     assert_eq!(instance.exit_message(17), Some(format!("Kod 17, polecenie /bin/sh '-c', '{script}'")));
 }
+
+/// The tab of a terminal read "/usr/bin/bash" on Linux, where the process's name is its first argument.
+#[cfg(not(windows))]
+#[test]
+fn the_process_title_is_the_executables_name() {
+    assert_eq!(["/usr/bin/bash", "bash", "-bash", "npm run dev", "/opt/my app/run"].map(process_name), ["bash", "bash", "-bash", "npm", "run"]);
+    let (mut instance, _receiver) = TerminalInstance::new(1, shell("sleep 5; true", ""), 20, 5, Config::default());
+    for _ in 0..50 {
+        instance.refresh_process();
+        if instance.cwd.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!instance.process_title.is_empty() && !instance.process_title.contains('/'), "{}", instance.process_title);
+}

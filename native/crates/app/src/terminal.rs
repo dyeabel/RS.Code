@@ -508,11 +508,12 @@ impl TerminalInstance {
     pub fn refresh_process(&mut self) -> bool {
         let Some(pty) = &self.pty else { return false };
         let (process, cwd) = (pty.foreground_process(), pty.cwd());
-        let changed = process.as_ref().is_some_and(|process| *process != self.process_title) || cwd != self.cwd;
-        if let Some(process) = process {
-            self.shell_type = shell_type(&process);
+        let title = process.as_deref().map(process_name);
+        let changed = title.is_some_and(|title| title != self.process_title) || cwd != self.cwd;
+        if let (Some(process), Some(title)) = (&process, title) {
+            self.shell_type = shell_type(process);
             self.prompt_input.set_is_fish(self.shell_type == Some("fish"));
-            self.process_title = process;
+            self.process_title = title.to_owned();
         }
         self.cwd = cwd;
         changed
@@ -793,6 +794,16 @@ pub fn escape_non_windows_path(path: &str, shell_type: Option<&str>) -> String {
         _ if single && double => format!("$'{}'", path.replace('\'', "\\'")),
         _ if single => format!("'{}'", path.replace('\'', "'\\''")),
         _ => format!("'{path}'"),
+    }
+}
+
+/// terminalInstance.ts `_updateTitleProperties`, `TitleEventSource.Process`: the file name of a path, as Linux gives the
+/// process's first argument, else the first word. Windows cut it already (`conpty::process_name`).
+fn process_name(process: &str) -> &str {
+    match process {
+        _ if cfg!(windows) => process,
+        path if path.starts_with('/') => path.trim_end_matches('/').rsplit('/').next().unwrap_or_default(),
+        command => command.split(' ').next().unwrap_or_default(),
     }
 }
 

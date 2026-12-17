@@ -487,7 +487,7 @@ impl Workbench {
         let view = panes.view.as_ref().expect("stored after a layout");
         let mut workspace = serde_json::Map::new();
         // The hidden views keep their entries: `isHidden` is what keeps them out of the pane view.
-        let mut global: Vec<Value> = self.views_visibility_state(container.key()).into_iter().filter(|entry| !view.ids().iter().any(|&id| entry["id"] == id)).collect();
+        let mut global: Vec<Value> = self.views_visibility_state(container.key()).iter().filter(|entry| !view.ids().iter().any(|&id| entry["id"] == id)).cloned().collect();
         for (index, &id) in view.ids().iter().enumerate() {
             let mut state = json!({ "collapsed": !view.is_expanded(index), "isHidden": false });
             if let Some(size) = panes.stored_sizes.get(id) {
@@ -556,7 +556,7 @@ impl Workbench {
         let index = ids.iter().position(|&id| id == target).expect("the target is a pane") + usize::from(below);
         ids.insert(index, dragged);
         let key = format!("{}.hidden", container_storage_id(container.key()));
-        let mut global: Vec<Value> = self.views_visibility_state(container.key()).into_iter().filter(|entry| !ids.iter().any(|&id| entry["id"] == id)).collect();
+        let mut global: Vec<Value> = self.views_visibility_state(container.key()).iter().filter(|entry| !ids.iter().any(|&id| entry["id"] == id)).cloned().collect();
         global.extend(ids.iter().enumerate().map(|(order, id)| json!({ "id": id, "isHidden": false, "order": order })));
         self.profile_storage.lock().unwrap().set(&key, Value::Array(global).to_string());
         self.move_view_to_container(dragged, container.container_id(), cx);

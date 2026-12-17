@@ -131,12 +131,25 @@ fn message_lines(value: &str) -> Vec<MessageLine<'_>> {
 
 pub(super) fn static_id(id: &str) -> &'static str {
     static IDS: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
-    let mut ids = IDS.lock().unwrap();
-    if let Some(&interned) = ids.get(id) {
+    // Fork (B6): the ids this thread has interned, read without the lock; frames ask for them many times each.
+    thread_local! {
+        static SEEN: std::cell::RefCell<HashSet<&'static str>> = std::cell::RefCell::default();
+    }
+    if let Some(interned) = SEEN.with_borrow(|seen| seen.get(id).copied()) {
         return interned;
     }
-    let interned: &'static str = Box::leak(id.to_owned().into_boxed_str());
-    ids.insert(interned);
+    let interned = {
+        let mut ids = IDS.lock().unwrap();
+        match ids.get(id) {
+            Some(&interned) => interned,
+            None => {
+                let interned: &'static str = Box::leak(id.to_owned().into_boxed_str());
+                ids.insert(interned);
+                interned
+            }
+        }
+    };
+    SEEN.with_borrow_mut(|seen| seen.insert(interned));
     interned
 }
 

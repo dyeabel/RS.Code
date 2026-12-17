@@ -153,3 +153,23 @@ fn the_launch_picker_shrinks_before_the_run_and_debug_title(cx: &mut TestAppCont
     assert!(picker.right() <= actions.right(), "picker {picker:?} overflows actions {actions:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Fork (B5): the container's `.hidden` state is parsed once per stored text, and read again when the text changes.
+#[gpui::test]
+fn the_views_visibility_state_is_parsed_once_per_stored_text(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
+    workbench.update(cx, |workbench, cx| {
+        let first = workbench.views_visibility_state("explorer");
+        assert!(std::rc::Rc::ptr_eq(&first, &workbench.views_visibility_state("explorer")), "kept while the text stays");
+        workbench.toggle_view_visibility("explorer", crate::workbench::view_panes::OUTLINE_VIEW, cx);
+        let toggled = workbench.views_visibility_state("explorer");
+        assert!(!std::rc::Rc::ptr_eq(&first, &toggled), "read again after the toggle stored a new text");
+        assert_eq!(toggled.iter().find(|entry| entry["id"] == crate::workbench::view_panes::OUTLINE_VIEW).map(|entry| entry["isHidden"].clone()), Some(json!(true)));
+        // Profile storage written elsewhere (another window, the extension host) is read too.
+        workbench.profile_storage.lock().unwrap().set("workbench.explorer.views.state.hidden", r#"[{"id":"x","isHidden":true}]"#.into());
+        assert_eq!(workbench.views_visibility_state("explorer")[0]["id"], "x");
+    });
+}

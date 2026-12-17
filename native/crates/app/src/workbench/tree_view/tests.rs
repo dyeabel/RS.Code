@@ -502,3 +502,19 @@ fn view_registration_messages_follow_the_display_language_pack() {
     assert_eq!(validate_view_descriptors(&json!([{"id":"a","name":"A","when":true}])).unwrap_err(), "when muss eine Zeichenfolge sein");
     assert_eq!(validate_view_descriptors(&json!([{"id":"a","name":"A","visibility":"other"}])).unwrap_err(), "visibility muss einer dieser Werte sein: visible, hidden, collapsed");
 }
+
+/// Fork (B6): an id is interned once for every thread; a thread's later asks need no lock.
+#[test]
+fn static_ids_are_interned_once_across_threads() {
+    let id = format!("fork.static-id.{}", std::process::id());
+    let here = super::static_id(&id);
+    assert_eq!(here, id);
+    assert!(std::ptr::eq(here, super::static_id(&id)));
+    let there = std::thread::spawn({
+        let id = id.clone();
+        move || super::static_id(&id).as_ptr() as usize
+    })
+    .join()
+    .unwrap();
+    assert_eq!(here.as_ptr() as usize, there, "the thread found the id interned before");
+}

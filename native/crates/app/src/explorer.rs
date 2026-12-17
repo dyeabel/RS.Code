@@ -64,6 +64,9 @@ pub struct FileTree {
     provider_reads: RefCell<Vec<(PathBuf, files::Resource)>>,
     /// The last drawn scroll offset and rows, also used by `focused_row` for `Workbench::key_context`.
     shown_rows: RefCell<Option<(f32, Rc<[Row]>)>>,
+    /// Fork (B7): each folder's settled mtime while one listing of the rows runs, which asks for an expanded folder's
+    /// twice (`compress_children` and `entries`).
+    listing_mtimes: RefCell<Option<HashMap<PathBuf, Option<SystemTime>>>>,
     focused_row: RefCell<Option<(PathBuf, Option<FocusedRow>)>>,
 }
 
@@ -207,6 +210,7 @@ impl FileTree {
             provider_children: RefCell::default(),
             provider_reads: RefCell::default(),
             shown_rows: RefCell::default(),
+            listing_mtimes: RefCell::default(),
             focused_row: RefCell::default(),
         }
     }
@@ -725,6 +729,25 @@ impl FileTree {
     }
 
     fn rows_toward(&self, toward: Option<&Path>) -> Vec<Row> {
+        *self.listing_mtimes.borrow_mut() = Some(HashMap::new());
+        let rows = self.list_rows_toward(toward);
+        self.listing_mtimes.borrow_mut().take();
+        rows
+    }
+
+    /// `settled_mtime` of `folder`, read once per listing of the rows.
+    fn folder_mtime(&self, folder: &Path) -> Option<SystemTime> {
+        if let Some(read) = self.listing_mtimes.borrow().as_ref().and_then(|memo| memo.get(folder)) {
+            return *read;
+        }
+        let mtime = settled_mtime(folder);
+        if let Some(memo) = self.listing_mtimes.borrow_mut().as_mut() {
+            memo.insert(folder.to_path_buf(), mtime);
+        }
+        mtime
+    }
+
+    fn list_rows_toward(&self, toward: Option<&Path>) -> Vec<Row> {
         let mut rows = Vec::new();
         if !self.shows_roots() {
             let folder = &self.workspace.folders[0];
@@ -823,7 +846,7 @@ impl FileTree {
         if self.provider_resource(folder).is_some() {
             return Arc::new(self.read_entries(folder, sorter, &self.filter_key(folder)));
         }
-        let settled = settled_mtime(folder);
+        let settled = self.folder_mtime(folder);
         let cacheable = sorter.order != "modified" && self.new_item.as_ref().is_none_or(|item| item.parent != folder);
         let filter = self.filter_key(folder);
         let Some(mtime) = settled.filter(|_| cacheable) else { return Arc::new(self.read_entries(folder, sorter, &filter)) };
@@ -842,7 +865,7 @@ impl FileTree {
     /// `children`, read from the disk again only when the folder's settled mtime changes, as `entries` is. The
     /// items' mtimes may be stale, so only for their names and kinds.
     fn compress_children(&self, folder: &Path) -> Vec<Child> {
-        let mtime = settled_mtime(folder).filter(|_| self.provider_resource(folder).is_none());
+        let mtime = self.folder_mtime(folder).filter(|_| self.provider_resource(folder).is_none());
         let Some(mtime) = mtime else { return self.children(folder) };
         if let Some((cached, children)) = self.children_cache.borrow().get(folder)
             && *cached == mtime
@@ -1226,6 +1249,29 @@ mod tests {
         tree.invalidate_rows();
         assert_eq!(names(-66.), ["c.txt"]);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Fork (B7): one listing of the rows reads each expanded folder's mtime once, not once for `compress_children`
+    /// and again for `entries`.
+    #[test]
+    fn a_listing_reads_each_expanded_folders_mtime_once() {
+        let root = std::env::temp_dir().join(format!("explorer-listing-mtimes-{}", std::process::id()));
+        for folder in 0..3 {
+            std::fs::create_dir_all(root.join(format!("f{folder}"))).unwrap();
+            std::fs::write(root.join(format!("f{folder}/a.txt")), "").unwrap();
+        }
+        // Past the 2 s a whole-second mtime takes to settle, so every folder's entries are cached.
+        std::thread::sleep(Duration::from_millis(2100));
+        let mut tree = FileTree::new(Workspace::folder(root.clone()), crate::default_settings());
+        for folder in 0..3 {
+            tree.expand(&root.join(format!("f{folder}")));
+        }
+        tree.rows();
+        let before = DISK_READS.with(std::cell::Cell::get);
+        assert_eq!(tree.rows().len(), 6);
+        let reads = DISK_READS.with(std::cell::Cell::get) - before;
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(reads, 1 + 1 + 3, "the root's error and mtime, then each folder's mtime once");
     }
 
     /// A sub-second mtime marks a fine-grained file system, where a folder unchanged for 100 ms is cached; a

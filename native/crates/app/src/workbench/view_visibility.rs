@@ -25,6 +25,9 @@ struct ViewEntry {
     can_toggle: bool,
 }
 
+/// Fork (B5): each container's `.hidden` profile state as stored and as parsed, by storage key; read every frame.
+pub(super) type VisibilityCache = std::cell::RefCell<std::collections::HashMap<String, (Option<String>, std::rc::Rc<Vec<Value>>)>>;
+
 /// `viewContainer.storageId || `${viewContainer.id}.state``.
 pub(super) fn container_storage_id(container: &str) -> String {
     match container {
@@ -53,17 +56,29 @@ impl Workbench {
         }
     }
 
-    /// The container's `.hidden` profile state: `{ id, isHidden, order? }` per view it has seen.
-    pub(super) fn views_visibility_state(&self, container: &str) -> Vec<Value> {
+    /// The container's `.hidden` profile state: `{ id, isHidden, order? }` per view it has seen. Fork (B5): parsed
+    /// once per stored text, as `view_customizations`: the panes and the view toggles ask for it on every frame.
+    pub(super) fn views_visibility_state(&self, container: &str) -> std::rc::Rc<Vec<Value>> {
         let key = format!("{}.hidden", container_storage_id(container));
-        let stored = self.profile_storage.lock().unwrap().get(&key).and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok());
-        stored.unwrap_or_default()
+        let storage = self.profile_storage.lock().unwrap();
+        let stored = storage.get(&key);
+        let mut cache = self.views_visibility_cache.borrow_mut();
+        if let Some((text, entries)) = cache.get(&key)
+            && text.as_deref() == stored
+        {
+            return entries.clone();
+        }
+        let stored = stored.map(str::to_owned);
+        drop(storage);
+        let entries = std::rc::Rc::new(stored.as_deref().and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok()).unwrap_or_default());
+        cache.insert(key, (stored, entries.clone()));
+        entries
     }
 
     /// `toggleViewVisibility`: the view's entry flips, the others stay.
     pub(super) fn toggle_view_visibility(&mut self, container: &str, id: &str, cx: &mut Context<Self>) {
         let hidden = !self.view_hidden(container, id);
-        let mut entries = self.views_visibility_state(container);
+        let mut entries = std::rc::Rc::unwrap_or_clone(self.views_visibility_state(container));
         match entries.iter_mut().find(|entry| entry["id"] == id) {
             Some(entry) => entry["isHidden"] = json!(hidden),
             None => entries.push(json!({ "id": id, "isHidden": hidden })),

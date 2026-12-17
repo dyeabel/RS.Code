@@ -686,6 +686,20 @@ pub fn column_x(line: &str, column: usize, tab_size: usize) -> f32 {
     x
 }
 
+/// Fork: whether x `visible` is at or past the end of `line` (`visible >= column_x(line, its length)`), the walk
+/// stopped once it passes `visible`: each pointer move over a minified file's line measured all of it.
+pub fn past_line_end(line: &str, visible: f32, tab_size: usize) -> bool {
+    let (mut columns, mut x) = (0, 0.);
+    for c in line.chars() {
+        x += char_advance(c, columns, tab_size);
+        if x > visible {
+            return false;
+        }
+        columns += char_columns(c, columns, tab_size);
+    }
+    visible >= x
+}
+
 /// `CursorColumns.toStatusbarColumn`: tabs expanded, every other char one column, for Col.
 pub fn logical_visible_column(line: &str, column: usize, tab_size: usize) -> usize {
     // Fork: an ASCII prefix without tabs, nearly every line's, is a column a char; the status bar asks each frame.
@@ -716,6 +730,65 @@ pub(crate) fn chars_before(text: &str, byte: usize) -> usize {
 /// Fork: `text.encode_utf16().count()`, an ASCII text read as bytes.
 pub(crate) fn utf16_len(text: &str) -> usize {
     if text.is_ascii() { text.len() } else { text.encode_utf16().count() }
+}
+
+/// Fork: the columns of one line asked for in increasing order, each answer walking on from the last one instead of
+/// from the line's start, so that a line's links or highlights cost one walk of it: a 27 MB minified JSON line held
+/// 42 000 links, and converting each from the start hung the app. A column before the last one starts over.
+pub(crate) struct LineColumns<'a> {
+    text: &'a str,
+    tab_size: usize,
+    at: LineColumn,
+}
+
+/// A char boundary of a line: its byte offset, char column, UTF-16 column, and byte offset in the line as drawn
+/// (`expand_tabs`), with the visible column it starts at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LineColumn {
+    pub byte: usize,
+    pub char: usize,
+    pub utf16: usize,
+    pub drawn: usize,
+    visible: usize,
+}
+
+impl<'a> LineColumns<'a> {
+    pub(crate) fn new(text: &'a str, tab_size: usize) -> Self {
+        Self { text, tab_size, at: LineColumn::default() }
+    }
+
+    /// The boundary before char `column` (`char_byte`, `utf16_column`), the line's end past it.
+    pub(crate) fn at_char(&mut self, column: usize) -> LineColumn {
+        if column < self.at.char {
+            self.at = LineColumn::default();
+        }
+        self.walk_while(|at| at.char < column)
+    }
+
+    /// The boundary at UTF-16 column `utf16` (`char_column`): one inside a surrogate pair is the one after the pair,
+    /// the line's end past it.
+    pub(crate) fn at_utf16(&mut self, utf16: usize) -> LineColumn {
+        if utf16 < self.at.utf16 {
+            self.at = LineColumn::default();
+        }
+        self.walk_while(|at| at.utf16 < utf16)
+    }
+
+    fn walk_while(&mut self, before: impl Fn(&LineColumn) -> bool) -> LineColumn {
+        let text = self.text;
+        let mut chars = text[self.at.byte..].chars();
+        while before(&self.at)
+            && let Some(c) = chars.next()
+        {
+            let (drawn, columns) = drawn_char_size(c, self.at.visible, self.tab_size);
+            self.at.byte += c.len_utf8();
+            self.at.char += 1;
+            self.at.utf16 += c.len_utf16();
+            self.at.drawn += drawn;
+            self.at.visible += columns;
+        }
+        self.at
+    }
 }
 
 /// viewLineRenderer.ts `isControlCharacter` past C0 and DEL: the bidi format characters, drawn as `[U+XXXX]`.
@@ -810,6 +883,20 @@ pub fn expand_tabs(line: &str, tab_size: usize) -> String {
         visible += push_drawn_char(&mut out, c, visible, tab_size);
     }
     out
+}
+
+/// What `push_drawn_char` appends for char `c` at visible column `visible`: its bytes and the columns it takes.
+pub fn drawn_char_size(c: char, visible: usize, tab_size: usize) -> (usize, usize) {
+    if c == '\t' {
+        let width = tab_size - visible % tab_size;
+        (width, width)
+    } else if c.is_ascii_control() {
+        (1, 1)
+    } else if is_bidi_format_character(c) {
+        (8, 8)
+    } else {
+        (c.len_utf8(), char_columns(c, visible, tab_size))
+    }
 }
 
 /// Appends char `c` as `expand_tabs` draws it at visible column `visible`; returns the columns it takes.
@@ -2380,6 +2467,61 @@ mod tests {
         assert_eq!(column_at_visible("\ta", 1.9, 4), 0);
         assert_eq!(column_at_visible("\ta", 2.1, 4), 1);
         assert_eq!(column_at_visible("\ta", 9., 4), 2);
+    }
+
+    /// Fork: `past_line_end` stops early and answers as the line's whole width does.
+    #[test]
+    fn a_point_past_the_line_end_is_found_without_measuring_the_whole_line() {
+        let pieces = ["a", "\t", "\u{e9}", "猫", "\u{200B}", "\u{202E}", "\u{1F600}"];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for _ in 0..300 {
+            let text: String = (0..next(20)).map(|_| pieces[next(pieces.len())]).collect();
+            let tab_size = 1 + next(8);
+            let width = column_x(&text, text.chars().count(), tab_size);
+            for step in -2..200 {
+                let visible = step as f32 / 4.;
+                assert_eq!(past_line_end(&text, visible, tab_size), visible >= width, "{text:?} tab {tab_size} at {visible}");
+            }
+        }
+    }
+
+    /// Fork: `LineColumns` answers as the conversions counted from the line's start do, in any order of questions,
+    /// through tabs, control and bidi format characters, wide chars and surrogate pairs.
+    #[test]
+    fn line_columns_walked_on_match_the_ones_counted_from_the_start() {
+        let pieces = ["a", "\t", "\u{e9}", "\u{1F600}", "\u{7}", "\u{202E}", "\u{FF21}", "ab ", "\u{159}x"];
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for _ in 0..200 {
+            let text: String = (0..next(40)).map(|_| pieces[next(pieces.len())]).collect();
+            let chars = text.chars().count();
+            let utf16s = text.encode_utf16().count();
+            let mut columns = LineColumns::new(&text, 4);
+            for _ in 0..20 {
+                let column = next(chars + 3);
+                let at = columns.at_char(column);
+                let clamped = column.min(chars);
+                assert_eq!(at.char, clamped, "{text:?} char {column}");
+                assert_eq!(at.byte, char_byte(&text, column), "{text:?} char {column}");
+                assert_eq!(at.utf16, utf16_column(&text, column), "{text:?} char {column}");
+                assert_eq!(at.drawn, expand_tabs(&text.chars().take(clamped).collect::<String>(), 4).len(), "{text:?} char {column}");
+                let utf16 = next(utf16s + 3);
+                let at = columns.at_utf16(utf16);
+                assert_eq!(at.char, char_column(&text, utf16), "{text:?} utf16 {utf16}");
+                assert_eq!(at.utf16, utf16_column(&text, at.char), "{text:?} utf16 {utf16}");
+            }
+        }
     }
 
     /// viewLineRenderer.ts `_renderLine`: a full-width char takes two visible columns for the tab stops and is drawn

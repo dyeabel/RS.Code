@@ -6,6 +6,43 @@ use gpui::{Bounds, TestAppContext, point, size};
 
 use super::*;
 
+/// Fork: the one walk that stops at the mouse finds what the line's width and a second walk found, through tabs,
+/// full-width, zero-width and bidi format chars, and past the line's end.
+#[test]
+fn the_anchor_under_the_mouse_matches_the_one_found_from_the_line_width() {
+    let reference = |text: &str, tab_size: usize, visible: f32| -> Option<(usize, usize)> {
+        let count = text.chars().count();
+        let width = crate::editor::column_x(text, count, tab_size);
+        if visible >= width {
+            return (visible - width < 0.5).then_some((count, count));
+        }
+        let mut column_left = 0;
+        for (index, c) in text.chars().enumerate() {
+            column_left += if c == '\t' { tab_size - column_left % tab_size } else { 1 };
+            if visible < column_left as f32 {
+                return Some((index, index + 1));
+            }
+        }
+        Some((count, count))
+    };
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    let pieces = ["a", "b ", "\t", "\u{e9}", "猫", "\u{200B}", "\u{202E}", "\u{1F600}"];
+    for _ in 0..300 {
+        let text: String = (0..next(20)).map(|_| pieces[next(pieces.len())]).collect();
+        let tab_size = 1 + next(8);
+        for step in -2..200 {
+            let visible = step as f32 / 4.;
+            assert_eq!(anchor_columns(&text, tab_size, visible), reference(&text, tab_size, visible), "{text:?} tab {tab_size} at {visible}");
+        }
+    }
+}
+
 #[test]
 fn distance_to_rectangle_is_zero_inside_and_euclidean_outside() {
     let bounds = Bounds { origin: point(10., 10.), size: size(20., 10.) };

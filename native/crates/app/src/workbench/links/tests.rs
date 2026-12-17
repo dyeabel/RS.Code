@@ -66,6 +66,30 @@ fn the_worker_finds_urls_with_utf16_columns() {
     assert_eq!(worker_links(&lines), json!({ "links": [{ "range": { "startLineNumber": 1, "startColumn": 7, "endLineNumber": 1, "endColumn": 20 }, "url": "https://x.y/z" }] }));
 }
 
+/// Fork: a long line's links take their UTF-16 columns in one walk of it. Counting each from the line's start never
+/// finished on a 27 MB minified JSON line of Czech text with 42 000 links.
+#[test]
+fn the_worker_converts_a_long_lines_links_in_one_walk() {
+    let piece = "{\"jm\u{e9}no\": \"P\u{159}\u{ed}b\u{11b}h \u{b4}\u{1F600}\", \"foto\": \"https://e.cz/a/\u{159}.jpg\"}, ";
+    let count = 5_000;
+    let lines = vec![piece.repeat(count), "\u{e9} https://x.y/z".to_string()];
+    let started = std::time::Instant::now();
+    let found = worker_links(&lines);
+    let elapsed = started.elapsed();
+    let found = found["links"].as_array().unwrap();
+    assert_eq!(found.len(), count + 1);
+    let utf16 = |text: &str| text.encode_utf16().count();
+    let url = "https://e.cz/a/\u{159}.jpg";
+    let in_piece = utf16(&piece[..piece.find(url).unwrap()]);
+    for (index, link) in found[..count].iter().enumerate() {
+        let start = index * utf16(piece) + in_piece + 1;
+        assert_eq!(link["range"], json!({ "startLineNumber": 1, "startColumn": start, "endLineNumber": 1, "endColumn": start + utf16(url) }), "link {index}");
+        assert_eq!(link["url"], url);
+    }
+    assert_eq!(found[count]["range"], json!({ "startLineNumber": 2, "startColumn": 3, "endLineNumber": 2, "endColumn": 16 }));
+    assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?} for {count} links");
+}
+
 /// languageSelector.ts `score` is 0 for a model the host was not given: a webview panel's placeholder (Claude Code's
 /// `*` link provider was asked for it and failed "Unable to retrieve document from URI 'webview-panel:...'").
 #[gpui::test]

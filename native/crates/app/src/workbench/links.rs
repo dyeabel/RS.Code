@@ -11,7 +11,7 @@ use super::Workbench;
 use super::content_hover::{Anchor, Part, PartContent, Participant};
 use super::opener::{ContributedOpeners, OpenOptions, Target};
 use crate::commands::Outcome;
-use crate::editor::{ContentChanged, OpenEditor, Position, char_column, expand_tabs, utf16_column};
+use crate::editor::{ContentChanged, LineColumns, OpenEditor, Position, char_column, utf16_column};
 use crate::language_features::Candidate;
 use crate::link_computer::compute_links;
 use crate::notifications::{Notification, Severity};
@@ -302,15 +302,22 @@ impl Workbench {
         let text = &editor.document().lines[index];
         let line = index + 1;
         let active_color = self.theme.color("editorLink.activeForeground").map(Hsla::from);
-        let expanded = |column: usize| expand_tabs(&text.chars().take(column).collect::<String>(), tab_size).len();
+        // Fork: the links of the drawn part of the line (`stopRenderingLineAfter`, as viewLineRenderer.ts draws no
+        // decoration past it), their columns found in one walk of it: a minified file's line holds links by the ten
+        // thousand.
+        let drawn = match self.stop_rendering_line_after.filter(|limit| text.len() > *limit).and_then(|limit| text.char_indices().nth(limit)) {
+            Some((byte, _)) => &text[..byte],
+            None => text.as_str(),
+        };
+        let mut columns = LineColumns::new(drawn, tab_size);
         let mut styles = Vec::new();
         for (link_index, link) in self.links.list.iter().enumerate() {
             if link.start.0 > line || link.end.0 < line {
                 continue;
             }
-            let start = if link.start.0 == line { char_column(text, link.start.1 - 1) } else { 0 };
-            let end = if link.end.0 == line { char_column(text, link.end.1 - 1) } else { text.chars().count() };
-            if start >= end {
+            let start = if link.start.0 == line { columns.at_utf16(link.start.1 - 1) } else { columns.at_char(0) };
+            let end = if link.end.0 == line { columns.at_utf16(link.end.1 - 1) } else { columns.at_char(usize::MAX) };
+            if start.char >= end.char {
                 continue;
             }
             let active = self.links.active == Some(link_index);
@@ -319,7 +326,7 @@ impl Workbench {
                 color: if active { active_color } else { None },
                 ..HighlightStyle::default()
             };
-            styles.push((expanded(start)..expanded(end), style));
+            styles.push((start.drawn..end.drawn, style));
         }
         styles
     }
@@ -423,12 +430,16 @@ const BACKGROUND_LINKS_SIZE: usize = 1024 * 1024;
 /// `EditorWorker.computeLinks` as an `ILinksList`.
 fn worker_links(lines: &[String]) -> Value {
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    // Fork: a line's links come in order and take their UTF-16 columns in one walk of it (`LineColumns`).
+    let mut columns = (0, LineColumns::new("", 1));
     let links: Vec<Value> = compute_links(&lines)
         .into_iter()
         .map(|link| {
-            let text = lines[link.line_number - 1];
-            let start = utf16_column(text, link.start_column - 1) + 1;
-            let end = utf16_column(text, link.end_column - 1) + 1;
+            if columns.0 != link.line_number {
+                columns = (link.line_number, LineColumns::new(lines[link.line_number - 1], 1));
+            }
+            let start = columns.1.at_char(link.start_column - 1).utf16 + 1;
+            let end = columns.1.at_char(link.end_column - 1).utf16 + 1;
             json!({ "range": { "startLineNumber": link.line_number, "startColumn": start, "endLineNumber": link.line_number, "endColumn": end }, "url": link.url })
         })
         .collect();

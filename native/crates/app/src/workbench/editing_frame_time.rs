@@ -1,7 +1,8 @@
 //! Fork (D10): frame time of editing large JSON files in a 1440x900 workbench with every built-in extension installed
 //! and running, without a window. The files have the shape of the fork's manual test files: `pretty_200k` the 228k
 //! lines that are still tokenized, `pretty_8mb` 760k lines (past `LARGE_FILE_LINE_COUNT_THRESHOLD`, so no
-//! tokenization), `minified_4mb` 4 MB of JSON on one line.
+//! tokenization), `minified_4mb` 4 MB of JSON on one line, `minified_czech_12mb` 12 MB of Czech JSON with links on
+//! one line.
 //!
 //! Each step is timed in two parts:
 //! - the frame: one keystroke dispatched as the platform does (keybindings, then the focused editor's input handler)
@@ -72,6 +73,33 @@ fn minified_json(bytes: usize) -> String {
         id += 1;
     }
     text.push(']');
+    text
+}
+
+/// One line of Czech JSON until `bytes`, the shape of a file that hung the app: a link in each record, an ambiguous
+/// character (`´ ’ “ „ –`, which the unicode highlighter marks) every 40th, a kennel name in CJK every 2000th.
+fn czech_minified_json(bytes: usize) -> String {
+    const NAMES: [&str; 6] = ["Bára z Ďáblic", "Čert od Řeky", "Šťastná Žofie", "Ťapka ze Stráně", "Ůla Kůň", "Eliška Měsíční"];
+    const BREEDS: [&str; 4] = ["Český fousek", "Československý vlčák", "Pražský krysařík", "Chodský pes"];
+    const AMBIGUOUS: [char; 5] = ['\u{b4}', '\u{2019}', '\u{201c}', '\u{201e}', '\u{2013}'];
+    let mut text = String::from("{\"rok\": 2026, \"psi\": [");
+    let mut id = 0;
+    while text.len() < bytes {
+        if id > 0 {
+            text.push_str(", ");
+        }
+        let note = if id % 40 == 0 { format!("pozn{}mka", AMBIGUOUS[id / 40 % AMBIGUOUS.len()]) } else { "bez poznámky".to_string() };
+        let kennel = if id % 2000 == 0 { "金普犬舍" } else { "z Chodska" };
+        text.push_str(&format!(
+            r#"{{"id": {id}, "jméno": "{} {kennel}", "plemeno": "{}", "body": {}, "foto": "https://psi.example.cz/foto/{id}-{}.jpg", "poznámka": "{note}"}}"#,
+            NAMES[id % NAMES.len()],
+            BREEDS[id % BREEDS.len()],
+            id % 97,
+            id % 13
+        ));
+        id += 1;
+    }
+    text.push_str("]}");
     text
 }
 
@@ -278,6 +306,27 @@ fn editing_frame_time_minified_4mb() {
     assert_eq!(&fixture.line(0)[middle..middle + 120], "x".repeat(120), "each key typed an x");
 }
 
+/// A 12 MB line of Czech text with 70 000 links and the unicode highlighter's marks across it: the frames hung for
+/// 3.4 s each and the links' columns never finished before the fork converted columns in one walk of the line.
+#[test]
+#[ignore]
+fn editing_frame_time_minified_czech_12mb() {
+    let text = czech_minified_json(12_000_000);
+    let middle = text.chars().count() / 2;
+    let mut fixture = fixture("minified_czech_12mb", "data.json", &text);
+    fixture.open();
+    fixture.redraw(120, false);
+    fixture.redraw(60, true);
+    fixture.place(Position::new(0, middle));
+    fixture.keys("right", 120);
+    assert_eq!(fixture.head(), Position::new(0, middle + 120), "each right moved a char");
+    fixture.keys("end", 1);
+    fixture.keys("home", 1);
+    fixture.place(Position::new(0, middle));
+    fixture.keys("x", 120);
+    assert_eq!(fixture.line(0).chars().skip(middle).take(120).collect::<String>(), "x".repeat(120), "each key typed an x");
+}
+
 #[test]
 fn the_generated_files_have_the_shape_of_the_test_files() {
     let pretty = pretty_json(3);
@@ -288,4 +337,10 @@ fn the_generated_files_have_the_shape_of_the_test_files() {
     assert!(minified.starts_with(r#"[{"id": 0, "name": "item 0", "tags": ["a", "b", "c"], "value": "#));
     assert!(serde_json::from_str::<Value>(&minified).unwrap().as_array().unwrap().len() >= 2);
     assert_eq!(pretty_json(2), pretty_json(2), "deterministic");
+    let czech = czech_minified_json(30_000);
+    assert_eq!(czech.lines().count(), 1);
+    let dogs = serde_json::from_str::<Value>(&czech).unwrap()["psi"].as_array().unwrap().len();
+    assert!(dogs >= 100, "{dogs} records");
+    assert_eq!(czech.matches("https://").count(), dogs, "a link in each record");
+    assert!(czech.contains('\u{b4}') && czech.contains('\u{2019}') && czech.contains("金普犬舍"));
 }

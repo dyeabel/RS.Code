@@ -1028,7 +1028,7 @@ impl Workbench {
             }
             text = text.child(row);
         }
-        let page = window.is_a11y_active().then(|| super::accessibility::screen_reader_page(&shown.lines, shown.selection.anchor, shown.selection.head, self.global_editor_option(&ACCESSIBILITY_PAGE_SIZE)));
+        let page = window.is_a11y_active().then(|| super::accessibility::screen_reader_page(&shown.lines, shown.selection.anchor, shown.selection.head, self.global_editor_option(&ACCESSIBILITY_PAGE_SIZE), !self.is_screen_reader_optimized()));
         let body = div()
             .id("accessible-view-editor")
             .track_focus(&self.accessibility.view.focus)

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use crate::editor::unicode_highlighter::{CodePointHighlighter, HighlightReason, not_ambiguous_in_locales};
-use crate::editor::{OpenEditor, Position, utf16_column, column_x};
+use crate::editor::{OpenEditor, Position, char_advance, char_columns, utf16_column};
 use crate::language_features::Candidate;
 use crate::markers::{ERROR, INFO, Marker, WARNING};
 use crate::workbench::editor_options::MULTI_CURSOR_MODIFIER;
@@ -1111,21 +1111,35 @@ fn marker_parts(editor: &OpenEditor, anchor: Anchor) -> Vec<Part> {
 pub(super) fn anchor_at(editor: &OpenEditor, line: usize, visible: f32) -> Option<Anchor> {
     let document = editor.document();
     let text = document.lines.get(line)?;
-    let tab_size = editor.document().indentation.tab_size;
-    let count = text.chars().count();
-    let width = column_x(text, count, tab_size);
-    let empty = |column| Anchor { model_id: editor.model_id, line, start: column, end: column };
-    if visible >= width {
-        return (visible - width < 0.5).then(|| empty(count));
-    }
-    let mut column_left = 0;
+    let (start, end) = anchor_columns(text, document.indentation.tab_size, visible)?;
+    Some(Anchor { model_id: editor.model_id, line, start, end })
+}
+
+/// `anchor_at` in one line: the char columns under the mouse, an empty range at the line's end.
+/// Fork: one walk that stops at the mouse. The line's width (`column_x` of its end) decides only a mouse past the end,
+/// and the x walked so far is under it: once the mouse is left of that x, the char found answers. Every pointer move
+/// walked the whole line twice, 300 ms on a 27 MB minified line.
+fn anchor_columns(text: &str, tab_size: usize, visible: f32) -> Option<(usize, usize)> {
+    let (mut x, mut visible_columns, mut column_left, mut count) = (0., 0, 0, 0);
+    let mut found = None;
     for (index, c) in text.chars().enumerate() {
+        x += char_advance(c, visible_columns, tab_size);
+        visible_columns += char_columns(c, visible_columns, tab_size);
         column_left += if c == '\t' { tab_size - column_left % tab_size } else { 1 };
-        if visible < column_left as f32 {
-            return Some(Anchor { model_id: editor.model_id, line, start: index, end: index + 1 });
+        if found.is_none() && visible < column_left as f32 {
+            found = Some(index);
+        }
+        count = index + 1;
+        if let Some(index) = found
+            && visible < x
+        {
+            return Some((index, index + 1));
         }
     }
-    Some(empty(count))
+    if visible >= x {
+        return (visible - x < 0.5).then_some((count, count));
+    }
+    Some(found.map_or((count, count), |index| (index, index + 1)))
 }
 
 /// `computeDistanceFromPointToRectangle`.

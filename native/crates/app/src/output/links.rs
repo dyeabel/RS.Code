@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 
-use crate::editor::utf16_column;
+use crate::editor::LineColumns;
 use crate::editor_history::file_uri_string;
 
 /// outputLinkComputer.ts `$computeLinks`: the links of each workspace folder's patterns as an `ILinksList`, the url
@@ -13,14 +13,16 @@ pub fn compute_links(lines: &[String], workspace_folders: &[PathBuf]) -> Value {
     for folder in workspace_folders {
         let patterns = create_patterns(folder);
         for (index, line) in lines.iter().enumerate() {
+            // Fork: a line's links take their UTF-16 columns walking on through it (`LineColumns`).
+            let mut columns = LineColumns::new(line, 1);
             for link in detect_links(line, &patterns, folder) {
                 let url = match (link.line, link.column) {
                     (Some(line), Some(column)) => format!("{}#{line},{column}", file_uri_string(&link.path)),
                     (Some(line), None) => format!("{}#{line}", file_uri_string(&link.path)),
                     _ => file_uri_string(&link.path),
                 };
-                let start = utf16_column(line, link.range.0 - 1) + 1;
-                let end = utf16_column(line, link.range.1 - 1) + 1;
+                let start = columns.at_char(link.range.0 - 1).utf16 + 1;
+                let end = columns.at_char(link.range.1 - 1).utf16 + 1;
                 links.push(json!({ "range": { "startLineNumber": index + 1, "startColumn": start, "endLineNumber": index + 1, "endColumn": end }, "url": url }));
             }
         }

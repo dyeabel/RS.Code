@@ -232,9 +232,10 @@ fn wrapping_a_padded_inlay_hint_skips_its_padding_box() {
     assert_eq!(breaks.hint_splits, []);
 }
 
-/// Fork: an ASCII line without tabs keeps no entry per char; it answers every question as the per-char layout does.
+/// Fork: a line without tabs keeps no entry per char, only its full-width, zero-width and bidi format chars; it
+/// answers every question as the per-char layout does, ASCII or not.
 #[test]
-fn an_ascii_line_without_tabs_lays_out_as_with_an_entry_per_char() {
+fn a_line_without_tabs_lays_out_as_with_an_entry_per_char() {
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     let mut next = |below: usize| {
         seed ^= seed << 13;
@@ -242,9 +243,11 @@ fn an_ascii_line_without_tabs_lays_out_as_with_an_entry_per_char() {
         seed ^= seed << 17;
         (seed % below as u64) as usize
     };
-    for _ in 0..200 {
+    let others = ['\u{e9}', '\u{159}', '\u{b4}', '猫', '\u{1F600}', '\u{200B}', '\u{202E}', '\u{61C}', '\u{FF21}'];
+    for case in 0..400 {
         let len = next(40);
-        let text: String = (0..len).map(|_| char::from(b' ' + next(95) as u8)).collect();
+        // Half the cases ASCII, the others with a char past ASCII in four.
+        let text: String = (0..len).map(|_| if case % 2 == 1 && next(4) == 0 { others[next(others.len())] } else { char::from(b' ' + next(95) as u8) }).collect();
         let mut columns: Vec<usize> = (0..next(4)).map(|_| next(len + 2)).collect();
         columns.sort();
         let contents = ["", "ab", "\tx", "猫", "a\tbc"];
@@ -253,6 +256,7 @@ fn an_ascii_line_without_tabs_lays_out_as_with_an_entry_per_char() {
         let uniform = LineLayout::build(&text, tab_size, injections.clone(), true);
         let per_char = LineLayout::build(&text, tab_size, injections.clone(), false);
         assert!(uniform.text_x.is_empty() && per_char.text_x.len() == len + 1);
+        assert_eq!(uniform.irregular.is_empty(), text.chars().all(|c| c < '\u{600}'), "{text:?}");
         let case = format!("{text:?} {injections:?} tab {tab_size}");
         for column in 0..=len + 1 {
             assert_eq!(uniform.x(column), per_char.x(column), "x {column} of {case}");
@@ -262,7 +266,7 @@ fn an_ascii_line_without_tabs_lays_out_as_with_an_entry_per_char() {
                 assert_eq!(uniform.visible(column), per_char.visible(column), "visible {column} of {case}");
             }
         }
-        for step in -2..(4 * len as i32 + 40) {
+        for step in -2..(4. * per_char.width()) as i32 + 40 {
             let x = step as f32 / 4.;
             assert_eq!(uniform.position_at(x), per_char.position_at(x), "position_at {x} of {case}");
             assert_eq!(uniform.model_x(x), per_char.model_x(x), "model_x {x} of {case}");

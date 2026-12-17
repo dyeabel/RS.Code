@@ -5,8 +5,10 @@
 //! (accessibilitySignalService.ts, editorTextPropertySignalsContribution.ts, saveAccessibilitySignal.ts) and their
 //! help pickers (accessibilitySignals/browser/commands.ts), and what the editor and the Explorer expose to VoiceOver.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{A11ySubtreeBuilder, Context, Role, Task, Window, accesskit, div, prelude::*};
@@ -51,12 +53,18 @@ pub struct AccessibilityState {
     pending: Vec<Task<()>>,
     watched: Vec<(bool, bool)>,
     pub view: super::accessible_view::AccessibleViewState,
+    /// Fork: the editor's last screen reader page, by model, version, selection, page size and trimming, built again
+    /// only when one of them changes rather than on each frame.
+    page: RefCell<Option<(PageKey, Rc<ScreenReaderPage>)>>,
 }
+
+/// What a screen reader page is built from: model id, version, anchor, head, page size, trimming.
+type PageKey = (u32, u32, (usize, usize), (usize, usize), usize, bool);
 
 impl AccessibilityState {
     pub fn new(app_root: &Path, cx: &mut Context<Workbench>) -> Self {
         let view = super::accessible_view::AccessibleViewState::new(cx);
-        AccessibilityState { sounds: SoundPlayer::new(app_root), screen_reader_attached: false, prompted: false, alert: None, status: None, cursor: None, line: None, ignored_line_signals: HashSet::new(), version: (0, 0, None), pending: Vec::new(), watched: Vec::new(), view }
+        AccessibilityState { sounds: SoundPlayer::new(app_root), screen_reader_attached: false, prompted: false, alert: None, status: None, cursor: None, line: None, ignored_line_signals: HashSet::new(), version: (0, 0, None), pending: Vec::new(), watched: Vec::new(), view, page: RefCell::new(None) }
     }
 }
 
@@ -557,7 +565,18 @@ impl Workbench {
         };
         let element = element.aria_label(label);
         let page_size = self.editor_option(editor, &ACCESSIBILITY_PAGE_SIZE);
-        let page = screen_reader_page(&editor.document().lines, editor.selections[0].anchor, editor.selections[0].head, page_size);
+        let (anchor, head) = (editor.selections[0].anchor, editor.selections[0].head);
+        let trim = !self.is_screen_reader_optimized();
+        let key = (editor.model_id, editor.text_model().version_id, (anchor.line, anchor.column), (head.line, head.column), page_size, trim);
+        let mut cached = self.accessibility.page.borrow_mut();
+        let page = match cached.as_ref().filter(|(cached_key, _)| *cached_key == key) {
+            Some((_, page)) => page.clone(),
+            None => {
+                let page = Rc::new(screen_reader_page(&editor.document().lines, anchor, head, page_size, trim));
+                *cached = Some((key, page.clone()));
+                page
+            }
+        };
         element.a11y_synthetic_children(move |builder| page.build(builder))
     }
 }
@@ -711,41 +730,142 @@ fn disabled_value(user_gesture: bool, screen_reader_optimized: bool) -> &'static
     }
 }
 
-/// The lines of the pages around the selection, by 0-based line, and where the selection sits in them (char columns).
+/// The text of the pages around the selection: pieces of lines in order (0-based line, char column the piece starts
+/// at, the text, whether it runs to the line's end), and where the selection sits in them (char columns).
 pub(crate) struct ScreenReaderPage {
-    lines: Vec<(usize, String)>,
+    pieces: Vec<(usize, usize, String, bool)>,
     anchor: (usize, usize),
     focus: (usize, usize),
 }
 
 /// screenReaderUtils.ts `SimplePagedScreenReaderStrategy`: the page of the selection's start and the page of its
 /// end, `page_size` lines each; the pages between them are left out, as upstream joins the two with an ellipsis.
-pub(crate) fn screen_reader_page(lines: &[String], anchor: crate::editor::Position, head: crate::editor::Position, page_size: usize) -> ScreenReaderPage {
+/// With `trim_long_text` (`accessibilitySupport` not on, upstream's `Unknown`), `LIMIT_CHARS` before the selection
+/// and after it, and a selection over twice as long only its first and last `LIMIT_CHARS`: "Chromium handles very
+/// poorly text even of a few thousand chars". Fork: a page held a whole minified file's line (27 MB) on each frame.
+pub(crate) fn screen_reader_page(lines: &[String], anchor: crate::editor::Position, head: crate::editor::Position, page_size: usize, trim_long_text: bool) -> ScreenReaderPage {
+    const LIMIT_CHARS: usize = 500;
+    if lines.is_empty() {
+        return ScreenReaderPage { pieces: Vec::new(), anchor: (anchor.line, anchor.column), focus: (head.line, head.column) };
+    }
     let (start, end) = if (anchor.line, anchor.column) <= (head.line, head.column) { (anchor, head) } else { (head, anchor) };
+    let (start, end) = (Position::new(start.line.min(lines.len() - 1), start.column), Position::new(end.line.min(lines.len() - 1), end.column));
     let page = |line: usize| line / page_size * page_size..((line / page_size + 1) * page_size).min(lines.len());
     let (first, last) = (page(start.line), page(end.line));
-    let range: Vec<usize> = if last.start <= first.end { (first.start..last.end).collect() } else { first.chain(last).collect() };
-    ScreenReaderPage { lines: range.into_iter().map(|line| (line, lines[line].clone())).collect(), anchor: (anchor.line, anchor.column), focus: (head.line, head.column) }
+    let line_start = |line: usize| PageAt { line, byte: 0, column: 0 };
+    let line_end = |line: usize| PageAt { line, byte: lines[line].len(), column: usize::MAX };
+    // The spans of text kept, in order, each from one place to another; a `…` between two.
+    let mut spans = match last.start <= first.end {
+        true => vec![(line_start(first.start), line_end(last.end - 1))],
+        false => vec![(line_start(first.start), line_end(first.end - 1)), (line_start(last.start), line_end(last.end - 1))],
+    };
+    if trim_long_text {
+        let mut columns = crate::editor::LineColumns::new(&lines[start.line], 1);
+        let at = |columns: &mut crate::editor::LineColumns, position: crate::editor::Position| {
+            let at = columns.at_char(position.column);
+            PageAt { line: position.line, byte: at.byte, column: at.char }
+        };
+        let start_at = at(&mut columns, start);
+        let end_at = match end.line == start.line {
+            true => at(&mut columns, end),
+            false => at(&mut crate::editor::LineColumns::new(&lines[end.line], 1), end),
+        };
+        let pretext_start = page_back(lines, start_at, LIMIT_CHARS, spans[0].0);
+        let posttext_end = page_forward(lines, end_at, LIMIT_CHARS, spans[spans.len() - 1].1);
+        let short = spans.len() == 1 && page_forward(lines, start_at, 2 * LIMIT_CHARS, end_at).same_place(end_at);
+        spans = match short {
+            true => vec![(pretext_start, posttext_end)],
+            false => {
+                let first_end = page_forward(lines, start_at, LIMIT_CHARS, spans[0].1);
+                let last_start = page_back(lines, end_at, LIMIT_CHARS, spans[spans.len() - 1].0);
+                vec![(pretext_start, first_end), (last_start, posttext_end)]
+            }
+        };
+    }
+    let mut pieces = Vec::new();
+    for (from, to) in spans {
+        for line in from.line..=to.line {
+            let (byte, column) = if line == from.line { (from.byte, from.column) } else { (0, 0) };
+            let end = if line == to.line { to.byte } else { lines[line].len() };
+            pieces.push((line, column, lines[line][byte..end].to_string(), end == lines[line].len()));
+        }
+    }
+    ScreenReaderPage { pieces, anchor: (anchor.line, anchor.column), focus: (head.line, head.column) }
+}
+
+/// A place in a page's lines: the line, the byte offset and the char column (`usize::MAX` at a line's end, unknown).
+#[derive(Clone, Copy, Debug)]
+struct PageAt {
+    line: usize,
+    byte: usize,
+    column: usize,
+}
+
+impl PageAt {
+    fn same_place(self, other: PageAt) -> bool {
+        (self.line, self.byte) == (other.line, other.byte)
+    }
+
+    fn before(self, other: PageAt) -> bool {
+        (self.line, self.byte) < (other.line, other.byte)
+    }
+}
+
+/// The place `count` chars before `at`, a line break one, not before `floor`, a line's start.
+fn page_back(lines: &[String], mut at: PageAt, mut count: usize, floor: PageAt) -> PageAt {
+    while count > 0 && floor.before(at) {
+        if at.byte == 0 {
+            let line = at.line - 1;
+            at = PageAt { line, byte: lines[line].len(), column: lines[line].chars().count() };
+        } else {
+            let c = lines[at.line][..at.byte].chars().next_back().expect("a char before a byte past 0");
+            at = PageAt { line: at.line, byte: at.byte - c.len_utf8(), column: at.column - 1 };
+        }
+        count -= 1;
+    }
+    at
+}
+
+/// The place `count` chars after `at`, a line break one, not after `ceiling`.
+fn page_forward(lines: &[String], mut at: PageAt, mut count: usize, ceiling: PageAt) -> PageAt {
+    while count > 0 && at.before(ceiling) {
+        let text = &lines[at.line];
+        at = match text[at.byte..].chars().next() {
+            Some(c) => PageAt { line: at.line, byte: at.byte + c.len_utf8(), column: at.column + 1 },
+            None => PageAt { line: at.line + 1, byte: 0, column: 0 },
+        };
+        count -= 1;
+    }
+    at
 }
 
 impl ScreenReaderPage {
-    pub(super) fn build(self, builder: &mut A11ySubtreeBuilder) {
+    pub(super) fn build(&self, builder: &mut A11ySubtreeBuilder) {
         let mut runs = Vec::new();
         let mut value = String::new();
-        for (index, (line, text)) in self.run_texts().into_iter().enumerate() {
+        for (index, (piece, text)) in self.run_texts().into_iter().enumerate() {
             let mut run = accesskit::Node::new(Role::TextRun);
             run.set_character_lengths(text.chars().map(|char| char.len_utf8() as u8).collect::<Vec<_>>());
             value.push_str(&text);
             run.set_value(text);
             let id = builder.synthetic_node_id(index);
             builder.push_child(id, run);
-            if let Some(line) = line {
-                runs.push((line, id));
+            if let Some(piece) = piece {
+                runs.push((piece, id));
             }
         }
+        if runs.is_empty() {
+            return;
+        }
+        // The piece of the line that holds the column, the line's first one when none does.
         let position = |(line, column): (usize, usize)| {
-            let index = runs.iter().position(|(known, _)| *known == line).unwrap_or(0);
-            accesskit::TextPosition { node: runs[index].1, character_index: column.min(self.lines[index].1.chars().count()) }
+            let holds = |&&(piece, _): &&(usize, _)| {
+                let (known, start, text, _) = &self.pieces[piece];
+                *known == line && *start <= column && column - start <= text.chars().count()
+            };
+            let (piece, node) = runs.iter().find(holds).or_else(|| runs.iter().find(|(piece, _)| self.pieces[*piece].0 == line)).copied().unwrap_or(runs[0]);
+            let (_, start, text, _) = &self.pieces[piece];
+            accesskit::TextPosition { node, character_index: column.saturating_sub(*start).min(text.chars().count()) }
         };
         let selection = accesskit::TextSelection { anchor: position(self.anchor), focus: position(self.focus) };
         // accesskit_consumer derives AXValue from the runs only for single-line inputs: give the text area the page.
@@ -753,16 +873,20 @@ impl ScreenReaderPage {
         builder.parent_node().set_text_selection(selection);
     }
 
-    /// The text area's runs: each line with its newline (the last without), and the `…` upstream puts between the
-    /// two pages when pages lie between them.
+    /// The text area's runs, each with its piece: each piece with the newline after it when it runs to its line's end
+    /// (the last without), and the `…` upstream puts between the two pages when pages lie between them, or between
+    /// the pieces a trimmed text keeps.
     fn run_texts(&self) -> Vec<(Option<usize>, String)> {
         let mut runs = Vec::new();
-        let last = self.lines.len().saturating_sub(1);
-        for (index, (line, text)) in self.lines.iter().enumerate() {
-            if index > 0 && self.lines[index - 1].0 + 1 != *line {
-                runs.push((None, "\u{2026}".to_owned()));
+        let last = self.pieces.len().saturating_sub(1);
+        for (index, (line, start, text, to_end)) in self.pieces.iter().enumerate() {
+            if index > 0 {
+                let (previous_line, _, _, previous_to_end) = &self.pieces[index - 1];
+                if !(*previous_to_end && previous_line + 1 == *line && *start == 0) {
+                    runs.push((None, "\u{2026}".to_owned()));
+                }
             }
-            runs.push((Some(*line), if index < last { format!("{text}\n") } else { text.clone() }));
+            runs.push((Some(index), if index < last && *to_end { format!("{text}\n") } else { text.clone() }));
         }
         runs
     }
@@ -820,20 +944,49 @@ mod tests {
         (0..count).map(|line| format!("line {line}")).collect()
     }
 
+    fn text(page: &ScreenReaderPage) -> String {
+        page.run_texts().into_iter().map(|(_, text)| text).collect()
+    }
+
     #[test]
     fn the_page_holds_the_selection_lines() {
-        let page = screen_reader_page(&lines(25), Position { line: 12, column: 2 }, Position { line: 12, column: 2 }, 10);
-        assert_eq!((page.lines[0].0, page.lines.len()), (10, 10));
-        assert_eq!(page.lines[2].1, "line 12");
-        let neighbours = screen_reader_page(&lines(25), Position { line: 3, column: 0 }, Position { line: 12, column: 1 }, 10);
-        assert_eq!((neighbours.lines[0].0, neighbours.lines.len()), (0, 20));
-        let apart = screen_reader_page(&lines(25), Position { line: 3, column: 0 }, Position { line: 21, column: 1 }, 10);
-        let numbers: Vec<usize> = apart.lines.iter().map(|(line, _)| *line).collect();
-        assert_eq!(numbers, (0..10).chain(20..25).collect::<Vec<_>>());
-        let text: String = apart.run_texts().into_iter().map(|(_, text)| text).collect();
-        assert!(text.starts_with("line 0\n") && text.contains("line 9\n\u{2026}line 20\n") && text.ends_with("line 24"));
-        let last = screen_reader_page(&lines(25), Position { line: 24, column: 0 }, Position { line: 24, column: 0 }, 10);
-        assert_eq!((last.lines[0].0, last.lines.len()), (20, 5));
+        for trim in [false, true] {
+            let page = screen_reader_page(&lines(25), Position { line: 12, column: 2 }, Position { line: 12, column: 2 }, 10, trim);
+            assert_eq!((page.pieces[0].0, page.pieces.len()), (10, 10));
+            assert_eq!(page.pieces[2].2, "line 12");
+            let neighbours = screen_reader_page(&lines(25), Position { line: 3, column: 0 }, Position { line: 12, column: 1 }, 10, trim);
+            assert_eq!((neighbours.pieces[0].0, neighbours.pieces.len()), (0, 20));
+            let apart = screen_reader_page(&lines(25), Position { line: 3, column: 0 }, Position { line: 21, column: 1 }, 10, trim);
+            let numbers: Vec<usize> = apart.pieces.iter().map(|(line, ..)| *line).collect();
+            assert_eq!(numbers, (0..10).chain(20..25).collect::<Vec<_>>());
+            let text = text(&apart);
+            assert!(text.starts_with("line 0\n") && text.contains("line 9\n\u{2026}line 20\n") && text.ends_with("line 24"));
+            let last = screen_reader_page(&lines(25), Position { line: 24, column: 0 }, Position { line: 24, column: 0 }, 10, trim);
+            assert_eq!((last.pieces[0].0, last.pieces.len()), (20, 5));
+        }
+    }
+
+    /// screenReaderUtils.ts `trimLongText`: 500 chars before the selection and after it, and a selection over 1000
+    /// chars only its first and last 500, joined by `…`; a line break counts as one char. Untrimmed, the whole pages.
+    #[test]
+    fn a_long_text_is_trimmed_around_the_selection() {
+        let long: String = "\u{159}a".repeat(2_000);
+        let lines = vec!["first".to_string(), long.clone(), "last".to_string()];
+        let cursor = Position { line: 1, column: 2_000 };
+        let whole = screen_reader_page(&lines, cursor, cursor, 10, false);
+        assert_eq!(text(&whole), format!("first\n{long}\nlast"));
+        let trimmed = screen_reader_page(&lines, cursor, cursor, 10, true);
+        let chars: Vec<char> = long.chars().collect();
+        assert_eq!(text(&trimmed), chars[1_500..2_500].iter().collect::<String>());
+        assert_eq!((trimmed.pieces[0].0, trimmed.pieces[0].1), (1, 1_500), "the piece starts 500 chars before the cursor");
+        let near_start = screen_reader_page(&lines, Position { line: 1, column: 3 }, Position { line: 1, column: 3 }, 10, true);
+        assert_eq!(text(&near_start), format!("first\n{}", chars[..503].iter().collect::<String>()), "the line break before counts as a char");
+        let selected = screen_reader_page(&lines, Position { line: 0, column: 0 }, Position { line: 2, column: 4 }, 10, true);
+        let selected_text = text(&selected);
+        assert_eq!(selected_text, format!("first\n{}\u{2026}{}\nlast", chars[..494].iter().collect::<String>(), chars[3_505..].iter().collect::<String>()));
+        assert_eq!(selected.pieces.len(), 4);
+        let head = screen_reader_page(&lines, Position { line: 2, column: 4 }, Position { line: 0, column: 0 }, 10, true);
+        assert_eq!((head.anchor, head.focus), ((2, 4), (0, 0)), "the anchor and the head keep their sides");
     }
 
     #[gpui::test]

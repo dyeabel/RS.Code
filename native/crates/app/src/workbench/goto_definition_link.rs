@@ -10,7 +10,7 @@ use serde_json::json;
 use super::Workbench;
 use super::content_hover::{Anchor, Part, PartContent, Participant};
 use super::goto_symbol::DEFINITION;
-use crate::editor::{OpenEditor, Position, Selection, char_column, column_at_visible, expand_tabs, utf16_column, column_x};
+use crate::editor::{OpenEditor, Position, Selection, char_column, column_at_visible, expand_tabs, past_line_end, utf16_column};
 use crate::language_features::Candidate;
 use crate::references_model::{Location, Range as DtoRange};
 
@@ -158,7 +158,7 @@ impl Workbench {
         let document = editor.document();
         let text = document.lines.get(line)?;
         let tab_size = document.indentation.tab_size;
-        if visible >= column_x(text, text.chars().count(), tab_size) {
+        if past_line_end(text, visible, tab_size) {
             return None;
         }
         let uri = editor.document().uri();

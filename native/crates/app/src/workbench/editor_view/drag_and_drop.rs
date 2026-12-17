@@ -7,7 +7,7 @@ use super::Workbench;
 use crate::workbench::editor_options::{COLUMN_SELECTION, DRAG_AND_DROP};
 use crate::workbench::model_events::Cursor;
 use crate::editor::Reveal;
-use crate::editor::{Position, Selection, column_at_visible, drag_and_drop, column_x};
+use crate::editor::{Position, Selection, column_at_visible, drag_and_drop, past_line_end};
 use crate::theme::ThemeKind;
 
 #[derive(Default)]
@@ -27,7 +27,7 @@ impl Workbench {
         let editor = self.editors.active().expect("text is clickable only with an editor open");
         let text = &editor.document().lines[line];
         let tab_size = editor.document().indentation.tab_size;
-        let on_text = visible < column_x(text, text.chars().count(), tab_size);
+        let on_text = !past_line_end(text, visible, tab_size);
         let position = Position::new(line, column_at_visible(text, visible, tab_size));
         let primary = editor.selection();
         let enabled = self.editor_option(editor, &DRAG_AND_DROP) && !self.editor_option(editor, &COLUMN_SELECTION) && self.active_editor_readonly().is_none();

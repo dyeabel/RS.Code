@@ -148,21 +148,26 @@ pub struct LineLayoutKey {
 /// The x of every model column of one line, in editor columns from the line's start: `column_x`, the injected
 /// texts' widths added (`ModelLineProjectionData.translateToOutputPosition`).
 ///
-/// Fork: an ASCII line without tabs, nearly every line of code and every minified file, keeps no entry per char:
-/// each of its chars is one column wide and drawn one column wide (`char_columns`, `char_advance`), so char `n`
-/// starts at x `n`. A 4 MB line's layout cost 25 ms after each typed key and 48 MB.
+/// Fork: a line without tabs, nearly every line of code and every minified file, keeps no entry per char. Without
+/// tabs a char's width does not depend on where it stands, and nearly every char is one column wide and drawn one
+/// column wide (`char_columns`, `char_advance`): char `n` starts at x `n` plus what the few other chars before it
+/// (full-width, zero-width, bidi format) add. A 4 MB line's layout cost 25 ms after each typed key and 48 MB; a
+/// 27 MB line of Czech text, 330 MB.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineLayout {
     /// The line's length in chars.
     len: usize,
-    /// The x in columns of each char boundary without the injections (`column_x`), `len + 1` entries; empty for an
-    /// ASCII line without tabs.
+    /// The x in columns of each char boundary without the injections (`column_x`), `len + 1` entries; empty for a
+    /// line without tabs.
     text_x: Vec<f32>,
     /// The visible column each char starts at, the injected chars before it counted (`_renderLine`'s `visibleColumn`);
     /// empty with `text_x`.
     visible: Vec<usize>,
     /// With `text_x` empty: (char column, visible columns injected up to it) after each injection before the line's end.
     injected_visible: Vec<(usize, usize)>,
+    /// With `text_x` empty: (char column, x added, visible columns added) after each char not one column wide or not
+    /// drawn one column wide, the sums over it and the ones before it.
+    irregular: Vec<(usize, f32, usize)>,
     /// (char column, width, width of its last char) of each injection, by column.
     injections: Vec<(usize, f32, f32)>,
 }
@@ -170,22 +175,22 @@ pub struct LineLayout {
 impl LineLayout {
     /// `injections` are (char column, width, content) by column.
     pub fn new<'a>(text: &str, tab_size: usize, injections: impl IntoIterator<Item = (usize, f32, &'a str)>) -> Self {
-        Self::build(text, tab_size, injections.into_iter().collect(), text.is_ascii() && !text.as_bytes().contains(&b'\t'))
+        Self::build(text, tab_size, injections.into_iter().collect(), !text.as_bytes().contains(&b'\t'))
     }
 
-    /// `new`, with an entry per char unless `uniform` (the text being ASCII without tabs).
+    /// `new`, with an entry per char unless `uniform` (the text being without tabs).
     fn build(text: &str, tab_size: usize, injections: Vec<(usize, f32, &str)>, uniform: bool) -> Self {
         let widths = injections.iter().map(|&(column, width, content)| (column, width, width / content.chars().count().max(1) as f32)).collect();
         if uniform {
-            let len = text.len();
-            let mut injected_visible = Vec::new();
+            let (len, irregular) = irregular_chars(text, tab_size);
+            let mut layout = LineLayout { len, text_x: Vec::new(), visible: Vec::new(), injected_visible: Vec::new(), irregular, injections: widths };
             let mut injected = 0;
             for &(column, _, content) in injections.iter().take_while(|(column, ..)| *column < len) {
-                let start = column + injected;
+                let start = column + layout.irregular_before(column).1 + injected;
                 injected += content.chars().fold(start, |visible, c| visible + char_columns(c, visible, tab_size)) - start;
-                injected_visible.push((column, injected));
+                layout.injected_visible.push((column, injected));
             }
-            return LineLayout { len, text_x: Vec::new(), visible: Vec::new(), injected_visible, injections: widths };
+            return layout;
         }
         let mut text_x = Vec::with_capacity(text.len() + 1);
         let mut visible_at = Vec::with_capacity(text.len());
@@ -201,7 +206,7 @@ impl LineLayout {
             visible += char_columns(c, visible, tab_size);
             text_x.push(x);
         }
-        LineLayout { len: text_x.len() - 1, text_x, visible: visible_at, injected_visible: Vec::new(), injections: widths }
+        LineLayout { len: text_x.len() - 1, text_x, visible: visible_at, injected_visible: Vec::new(), irregular: Vec::new(), injections: widths }
     }
 
     /// The visible column char `column` starts at, the injected chars before it counted.
@@ -210,16 +215,22 @@ impl LineLayout {
             return self.visible[column];
         }
         let after = self.injected_visible.partition_point(|(at, _)| *at <= column);
-        column + after.checked_sub(1).map_or(0, |index| self.injected_visible[index].1)
+        column + self.irregular_before(column).1 + after.checked_sub(1).map_or(0, |index| self.injected_visible[index].1)
     }
 
     fn len(&self) -> usize {
         self.len
     }
 
+    /// With `text_x` empty: the x and the visible columns the irregular chars before char `column` add.
+    fn irregular_before(&self, column: usize) -> (f32, usize) {
+        let after = self.irregular.partition_point(|(at, ..)| *at < column);
+        after.checked_sub(1).map_or((0., 0), |index| (self.irregular[index].1, self.irregular[index].2))
+    }
+
     /// The x in columns where char `column` starts, without the injections.
     fn text_x(&self, column: usize) -> f32 {
-        if self.text_x.is_empty() { column as f32 } else { self.text_x[column] }
+        if self.text_x.is_empty() { column as f32 + self.irregular_before(column).0 } else { self.text_x[column] }
     }
 
     fn injected_before(&self, column: usize, including_column: bool) -> f32 {
@@ -270,8 +281,21 @@ impl LineLayout {
     /// to its own middle, both after the injection.
     pub fn position_at(&self, x: f32) -> (usize, usize) {
         if self.text_x.is_empty() && self.injections.is_empty() {
-            // The loop below on a line of one-column chars: the first column whose x plus half a column reaches `x`.
-            return (((x - 0.5).ceil().max(0.) as usize).min(self.len), 0);
+            if self.irregular.is_empty() {
+                // The loop below on a line of one-column chars: the first column whose x plus half a column reaches `x`.
+                return (((x - 0.5).ceil().max(0.) as usize).min(self.len), 0);
+            }
+            // The loop below without injections, searched: the middles between columns grow with the column.
+            let (mut low, mut high) = (0, self.len);
+            while low < high {
+                let column = (low + high) / 2;
+                if x > (self.x(column) + self.x(column + 1)) / 2. {
+                    low = column + 1;
+                } else {
+                    high = column;
+                }
+            }
+            return (low, 0);
         }
         let mut injections = self.injections.iter().peekable();
         for column in 0..=self.len() {
@@ -344,6 +368,29 @@ impl LineLayout {
     pub fn injection_x(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
         self.injections.iter().enumerate().map(|(index, &(column, ..))| (index, self.text_x(column.min(self.len())) + self.injections[..index].iter().map(|(_, width, _)| width).sum::<f32>()))
     }
+}
+
+/// A line without tabs' length in chars and its chars not one column wide or not drawn one column wide, as
+/// `LineLayout::irregular` holds them: none in an ASCII line.
+fn irregular_chars(text: &str, tab_size: usize) -> (usize, Vec<(usize, f32, usize)>) {
+    if text.is_ascii() {
+        return (text.len(), Vec::new());
+    }
+    let mut irregular = Vec::new();
+    let (mut len, mut x, mut visible) = (0, 0., 0);
+    for c in text.chars() {
+        // Below U+0600 no char is full-width, zero-width or a bidi format character (`char_columns`, `char_advance`).
+        if c >= '\u{600}' {
+            let (columns, advance) = (char_columns(c, 0, tab_size), char_advance(c, 0, tab_size));
+            if columns != 1 || advance != 1. {
+                x += advance - 1.;
+                visible += columns - 1;
+                irregular.push((len, x, visible));
+            }
+        }
+        len += 1;
+    }
+    (len, irregular)
 }
 
 impl OpenEditor {

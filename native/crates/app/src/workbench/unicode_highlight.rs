@@ -12,7 +12,7 @@ use textmate::StandardTokenType;
 use super::Workbench;
 use super::content_hover::{code_point_to_hex, format_code_point_markdown};
 use super::editor_status::{StatusPick, label_item};
-use crate::editor::OpenEditor;
+use crate::editor::{LineColumns, OpenEditor};
 use crate::editor::unicode_highlighter::{CodePointHighlighter, HighlightReason, UnicodeHighlighterOptions, UnicodeHighlights, is_invisible_character};
 use crate::quick_input::{Entry, Kind, QuickInput};
 use crate::workbench::editor_options::UNICODE_HIGHLIGHT_ALLOWED_CHARACTERS;
@@ -99,9 +99,17 @@ impl Workbench {
         let document = &editor.document();
         let text = &document.lines[line];
         let first = highlights.ranges.partition_point(|(start, _)| start.line < line);
+        let layout = editor.line_layout(line);
+        // Fork: the marks' offsets in one walk of the line, and none past `stopRenderingLineAfter`, as
+        // viewLineRenderer.ts draws no decoration there. Counting each mark's offset from the line's start took
+        // 3.4 s a frame on a 27 MB minified JSON line with 500 ambiguous characters across it.
+        let mut columns = LineColumns::new(text, 1);
         let mut boxes = Vec::new();
         for (start, end) in highlights.ranges[first..].iter().take_while(|(start, _)| start.line == line) {
-            let offset = text.char_indices().nth(start.column).map_or(text.len(), |(offset, _)| offset);
+            if self.stop_rendering_line_after.is_some_and(|limit| start.column >= limit) {
+                break;
+            }
+            let offset = columns.at_char(start.column).byte;
             let hidden = match document.tokens.token_type_at(&document.lines, line, offset) {
                 StandardTokenType::Comment => !options.include_comments,
                 StandardTokenType::String => !options.include_strings,
@@ -110,7 +118,7 @@ impl Workbench {
             if hidden {
                 continue;
             }
-            let (left, right) = editor.line_layout(line).range(start.column, end.column);
+            let (left, right) = layout.range(start.column, end.column);
             let (left, right) = (left * char_width, right * char_width);
             let mut mark = div().absolute().top_0().h_full().left(px(left)).w(px(right - left)).border_1().border_color(self.color("editorUnicodeHighlight.border"));
             if let Some(background) = self.theme.color("editorUnicodeHighlight.background") {

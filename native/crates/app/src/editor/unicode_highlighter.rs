@@ -136,15 +136,28 @@ pub(super) fn is_basic_ascii(c: char) -> bool {
 pub struct CodePointHighlighter<'a> {
     options: &'a UnicodeHighlighterOptions,
     pub ambiguous: HashMap<u32, u32>,
+    /// Fork: `is_candidate` of each ASCII char, so that the scan of a line past ASCII asks no set for its ASCII chars
+    /// (a minified file's line is megabytes).
+    ascii_candidates: [bool; 128],
 }
 
 impl<'a> CodePointHighlighter<'a> {
     pub fn new(options: &'a UnicodeHighlighterOptions) -> Self {
-        CodePointHighlighter { options, ambiguous: ambiguous_characters(&options.allowed_locales) }
+        let mut highlighter = CodePointHighlighter { options, ambiguous: ambiguous_characters(&options.allowed_locales), ascii_candidates: [false; 128] };
+        let ascii_candidates = std::array::from_fn(|byte| highlighter.check_candidate(char::from(byte as u8)));
+        highlighter.ascii_candidates = ascii_candidates;
+        highlighter
     }
 
     /// `getCandidateCodePoints`: whether `c` is worth checking at all.
     fn is_candidate(&self, c: char) -> bool {
+        match self.ascii_candidates.get(c as usize) {
+            Some(candidate) => *candidate,
+            None => self.check_candidate(c),
+        }
+    }
+
+    fn check_candidate(&self, c: char) -> bool {
         if self.options.non_basic_ascii {
             return !is_basic_ascii(c);
         }

@@ -3135,7 +3135,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/longbridge/gpui-fast?rev=c606fa619ddeed9fb6b2635a9a3ecba31b70f99e#c606fa619ddeed9fb6b2635a9a3ecba31b70f99e"
 dependencies = [
  "anyhow",
  "etagere",

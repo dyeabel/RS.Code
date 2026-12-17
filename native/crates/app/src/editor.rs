@@ -1920,18 +1920,11 @@ impl EditorGroup {
         }
     }
 
-<<<<<<< ours
     /// editorGroupModel.ts `setEditorActive`: an editor the group does not have changes nothing. A click or key can
     /// name a tab of an earlier frame that is gone by now (rscode#867).
     pub fn activate(&mut self, index: usize) {
         let Some(editor) = self.editors.get(index) else { return };
         let id = editor.model_id;
-=======
-    /// An index without a tab is ignored: a click handler holds the index of the frame that drew it, and the tab may
-    /// have closed since (rscode#867).
-    pub fn activate(&mut self, index: usize) {
-        let Some(id) = self.editors.get(index).map(|editor| editor.model_id) else { return };
->>>>>>> theirs
         let shown = self.recent.first().copied();
         self.recent.retain(|recent| *recent != id);
         self.recent.insert(0, id);

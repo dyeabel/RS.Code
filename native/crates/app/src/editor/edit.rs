@@ -1292,6 +1292,7 @@ impl OpenEditor {
         let document = &mut model.document;
         document.tokens.accept_edit(&document.lines, start.line, start_byte, &removed, text);
         model.semantic_tokens.accept_edit(&change);
+        model.word_index.get_mut().accept_edit(start.line, end.line, text.split('\n').count());
         drop(model);
         change
     }

@@ -63,6 +63,7 @@ pub mod unicode_highlighter;
 pub mod unusual_line_terminators;
 mod view;
 pub mod whitespace;
+pub mod word_index;
 pub mod word_operations;
 pub mod word_wrap;
 pub mod zoom;
@@ -808,6 +809,9 @@ pub struct TextModel {
     /// The placeholder model of a custom document's webview editor: whether the document is dirty.
     pub custom_document_dirty: bool,
     pub semantic_tokens: crate::semantic_tokens::ModelSemanticTokens,
+    /// Fork: the words of the text for word-based suggestions, by chunk of lines. In a cell of its own: a request
+    /// reads it while the model is borrowed to read.
+    pub word_index: RefCell<word_index::WordIndex>,
 }
 
 /// One model shared by the editors of its resource in every group.
@@ -924,7 +928,7 @@ impl OpenEditor {
     fn new(document: TextDocument, preview: bool, model_id: u32, undo_redo: edit_stack::UndoService) -> Self {
         let indentation = document.indentation;
         let guides = indent_guides(&document.lines, indentation.tab_size, indentation.indent_size(), document.off_side);
-        let model = TextModel { document, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default() };
+        let model = TextModel { document, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default(), word_index: Default::default() };
         Self::of_model(Rc::new(RefCell::new(model)), preview, model_id)
     }
 

@@ -17,7 +17,8 @@ use super::snippet_controller::{SNIPPET_CHOICE_PROVIDER, SnippetInsert};
 use super::model_events::Cursor;
 use crate::editor::Reveal;
 use crate::commands::Outcome;
-use crate::editor::{EditReason, OpenEditor, Position, Selection, pattern_word_bytes, utf16_column};
+use crate::editor::{EditReason, OpenEditor, Position, Selection, utf16_column};
+use crate::editor::word_index::{ChunkWords, WordPart, chunk_words};
 use crate::filters::FuzzyScoreOptions;
 use crate::language_features::Candidate;
 use crate::languages::Languages;
@@ -538,7 +539,8 @@ impl Workbench {
                         Call::Words(provider, supports_resolve, head) => {
                             let query = workbench.update(cx, |workbench, _| workbench.editors.all_editors().find(|editor| editor.model_id == model_id).and_then(|editor| workbench.word_query(editor, head)));
                             let Ok(Some(query)) = query else { continue };
-                            let result = cx.background_executor().spawn(async move { query.suggestions() }).await;
+                            let (result, split) = cx.background_executor().spawn(async move { query.suggestions() }).await;
+                            let _ = workbench.update(cx, |workbench, _| workbench.store_word_chunks(split));
                             added |= result["b"].as_array().is_some_and(|items| !items.is_empty());
                             answers.push(ProviderAnswer { provider, supports_resolve, result });
                         }
@@ -783,7 +785,8 @@ impl Workbench {
 
     /// `WordBasedCompletionItemProvider` with `editorWebWorker.ts` `$textualSuggest`: the words of this model and,
     /// as `editor.wordBasedSuggestions` says, of the other models of its language or of all of them. The texts are
-    /// taken here; `WordQuery::suggestions` reads them, off the main thread like the worker.
+    /// taken here; `WordQuery::suggestions` reads them, off the main thread like the worker. Fork: each model hands
+    /// its chunks of words (`editor::word_index`), copying the lines of the chunks edited since alone.
     fn word_query(&self, editor: &OpenEditor, head: Position) -> Option<WordQuery> {
         let mode = self.suggest_setting(editor, "editor.wordBasedSuggestions");
         let mode = mode.as_str().unwrap_or("matchingDocuments");
@@ -805,19 +808,32 @@ impl Workbench {
             }
         }
         let pattern = self.languages.rules(&document.language_id).and_then(|rules| rules.word_pattern.clone());
+        let pattern_key = pattern.as_ref().map_or(0, |pattern| std::sync::Arc::as_ptr(pattern) as usize);
         let line_number = head.line + 1;
         let column = |chars: usize| utf16_column(&text, chars) + 1;
         let (start, end) = word.map_or((head.column, head.column), |word| (word.start, word.end));
         let replace = json!({ "startLineNumber": line_number, "startColumn": column(start), "endLineNumber": line_number, "endColumn": column(end) });
         let insert = json!({ "startLineNumber": line_number, "startColumn": column(start), "endLineNumber": line_number, "endColumn": column(head.column) });
         drop(document);
-        let texts = models.iter().map(|model| model.document().lines.clone()).collect();
-        Some(WordQuery { texts, pattern, current, insert, replace })
+        let models = models.iter().map(|model| (model.model_id, model.word_parts(pattern_key))).collect();
+        Some(WordQuery { models, pattern, current, insert, replace })
+    }
+
+    /// Keeps the chunks' words a `WordQuery` split, in their models.
+    fn store_word_chunks(&self, split: Vec<(u32, u64, ChunkWords)>) {
+        for (model_id, generation, words) in split {
+            if let Some(editor) = self.editors.all_editors().find(|editor| editor.model_id == model_id) {
+                editor.store_words(generation, words);
+            }
+        }
     }
 
     /// `word_query` answered on the main thread.
     fn word_based_completions(&self, editor: &OpenEditor, head: Position) -> Value {
-        self.word_query(editor, head).map_or(Value::Null, WordQuery::suggestions)
+        let Some(query) = self.word_query(editor, head) else { return Value::Null };
+        let (result, split) = query.suggestions();
+        self.store_word_chunks(split);
+        result
     }
 
     fn accept_selected_suggestion(&mut self, alternative: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1038,10 +1054,10 @@ enum Call {
     Words(u64, bool, Position),
 }
 
-/// The inputs of `$textualSuggest`: the lines of the models to read, the language's word pattern (the default
-/// when none), the word at the cursor, which is left out, and the ranges every item takes.
+/// The inputs of `$textualSuggest`: the chunks of the models to read, each with its model's id, the language's word
+/// pattern (the default when none), the word at the cursor, which is left out, and the ranges every item takes.
 struct WordQuery {
-    texts: Vec<Vec<String>>,
+    models: Vec<(u32, Vec<WordPart>)>,
     pattern: Option<std::sync::Arc<onig::Regex>>,
     current: Option<String>,
     insert: Value,
@@ -1049,17 +1065,27 @@ struct WordQuery {
 }
 
 impl WordQuery {
-    fn suggestions(self) -> Value {
+    /// The suggestions, and the words of the chunks it split, by model id and chunk generation, for the models to keep.
+    fn suggestions(self) -> (Value, Vec<(u32, u64, ChunkWords)>) {
         let pattern = self.pattern.as_deref().unwrap_or(&crate::editor::in_place_replace::DEFAULT_WORD_REGEXP);
         let mut seen: Vec<String> = Vec::new();
-        let mut known = std::collections::HashSet::new();
-        'models: for lines in &self.texts {
-            for line in lines {
-                for word in pattern_word_bytes(pattern, line) {
-                    let word = &line[word];
-                    if self.current.as_deref() == Some(word) || word.parse::<f64>().is_ok() || !known.insert(word.to_string()) {
+        let mut known: std::collections::HashSet<Box<str>> = std::collections::HashSet::new();
+        let mut split = Vec::new();
+        'models: for (model_id, parts) in self.models {
+            for part in parts {
+                let words = match part {
+                    WordPart::Words(words) => words,
+                    WordPart::Lines { generation, lines } => {
+                        let words = chunk_words(pattern, &lines);
+                        split.push((model_id, generation, words.clone()));
+                        words
+                    }
+                };
+                for word in words.iter() {
+                    if self.current.as_deref() == Some(&**word) || known.contains(word) {
                         continue;
                     }
+                    known.insert(word.clone());
                     seen.push(word.to_string());
                     if seen.len() > WORD_SUGGESTIONS_LIMIT {
                         break 'models;
@@ -1069,7 +1095,7 @@ impl WordQuery {
         }
         let (insert, replace) = (self.insert, self.replace);
         let suggestions: Vec<Value> = seen.into_iter().map(|word| json!({ "a": word, "b": KIND_TEXT, "j": { "insert": insert, "replace": replace } })).collect();
-        json!({ "a": { "insert": insert, "replace": replace }, "b": suggestions })
+        (json!({ "a": { "insert": insert, "replace": replace }, "b": suggestions }), split)
     }
 }
 

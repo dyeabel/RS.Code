@@ -418,7 +418,7 @@ impl Workbench {
             // `onMouseMiddleClick`: closes the editor unless `workbench.editor.preventPinnedEditorClose` keeps it.
             .on_mouse_up(MouseButton::Middle, cx.listener(move |workbench, _: &gpui::MouseUpEvent, window, cx| {
                 workbench.activate_group(group);
-                if !workbench.prevents_mouse_close(&workbench.editors.editors[index]) {
+                if workbench.editors.editors.get(index).is_some_and(|editor| !workbench.prevents_mouse_close(editor)) {
                     drop(workbench.close_editors(vec![index], window, cx));
                 }
             }))

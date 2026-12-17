@@ -77,6 +77,20 @@ fn closing_an_already_closed_tab_in_an_empty_group_is_a_no_op(cx: &mut TestAppCo
     });
 }
 
+/// rscode#867: a stale frame's tab still gets the click after the group's last tab closed.
+#[gpui::test]
+fn a_click_on_an_already_closed_tab_is_a_no_op(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("click-closed", &["a.txt"], cx);
+    workbench.update_in(cx, |workbench, window, cx| {
+        drop(workbench.close_editors(vec![0], window, cx));
+        workbench.editors.activate(0);
+        workbench.editors.pin(0);
+        workbench.show_tab_context_menu(0, gpui::Bounds::default(), window, cx);
+        assert!(workbench.editors.editors.is_empty());
+        assert_eq!(workbench.editors.active_index(), None);
+    });
+}
+
 #[gpui::test]
 fn closing_tabs_skips_missing_indices_and_closes_each_editor_once(cx: &mut TestAppContext) {
     let (_dir, workbench, cx) = workbench_with("close-missing", &["a.txt", "b.txt", "c.txt"], cx);

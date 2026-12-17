@@ -397,7 +397,7 @@ impl Workbench {
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_tab_context_menu(index, super::editor_menus::point_anchor(event.position), window, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(move |workbench, _: &gpui::MouseUpEvent, window, cx| {
-                if !workbench.prevents_mouse_close(&workbench.editors.editors[index]) {
+                if workbench.editors.editors.get(index).is_some_and(|editor| !workbench.prevents_mouse_close(editor)) {
                     drop(workbench.close_editors(vec![index], window, cx));
                 }
             }))
@@ -855,7 +855,7 @@ impl Workbench {
             }))
             // multiEditorTabsControl.ts: a middle click closes the tab unless `preventPinnedEditorClose` keeps it.
             .on_mouse_up(MouseButton::Middle, cx.listener(move |workbench, _: &gpui::MouseUpEvent, window, cx| {
-                if !workbench.prevents_mouse_close(&workbench.editors.editors[index]) {
+                if workbench.editors.editors.get(index).is_some_and(|editor| !workbench.prevents_mouse_close(editor)) {
                     drop(workbench.close_editors(vec![index], window, cx));
                 }
             }))

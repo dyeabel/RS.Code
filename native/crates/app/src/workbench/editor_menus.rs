@@ -228,6 +228,10 @@ impl Workbench {
     /// `anchor` is the pointer, or the tab itself for Shift+F10.
     pub(super) fn show_tab_context_menu(&mut self, index: usize, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let editors = &self.editors.editors;
+        // The tab may have closed since the frame that drew it.
+        if index >= editors.len() {
+            return;
+        }
         let mut context = self.key_context(window);
         let editor_keys = [
             ("activeEditorIsNotPreview", json!(!editors[index].preview)),

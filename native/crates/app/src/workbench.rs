@@ -2632,6 +2632,8 @@ fn header_case(text: &str, uppercase: bool, preserve_case: bool) -> String {
 #[cfg(test)]
 mod scroll_frame_time;
 #[cfg(test)]
+mod editing_frame_time;
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 

@@ -66,6 +66,10 @@ fn groups(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> (V
     })
 }
 
+fn active_editor_name(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().document().name())
+}
+
 #[gpui::test]
 fn closing_an_already_closed_tab_in_an_empty_group_is_a_no_op(cx: &mut TestAppContext) {
     let (_dir, workbench, cx) = workbench_with("close-twice", &["a.txt"], cx);
@@ -180,6 +184,69 @@ fn go_back_returns_to_the_previous_editor_and_location(cx: &mut TestAppContext) 
     assert_eq!((context["canNavigateBack"].clone(), context["canNavigateForward"].clone()), (json!(false), json!(true)));
     run(&workbench, "workbench.action.navigateForward", cx);
     assert_eq!(active(&workbench, cx), "b.txt");
+}
+
+#[gpui::test]
+fn editor_navigation_follows_tab_order(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("next-previous-editor", &["a.txt", "b.txt"], cx);
+    assert_eq!(active_editor_name(&workbench, cx), "b.txt");
+    run(&workbench, "workbench.action.previousEditor", cx);
+    assert_eq!(active_editor_name(&workbench, cx), "a.txt");
+    run(&workbench, "workbench.action.nextEditor", cx);
+    assert_eq!(active_editor_name(&workbench, cx), "b.txt");
+}
+
+#[gpui::test]
+fn editor_navigation_wraps_across_groups(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("editor-navigation-groups", &["a.txt", "b.txt"], cx);
+    run(&workbench, "workbench.action.moveEditorToNextGroup", cx);
+    run(&workbench, "workbench.action.focusFirstEditorGroup", cx);
+    assert_eq!(active_editor_name(&workbench, cx), "a.txt");
+
+    run(&workbench, "workbench.action.nextEditor", cx);
+    assert_eq!(groups(&workbench, cx).1, 1);
+    assert_eq!(active_editor_name(&workbench, cx), "b.txt");
+    run(&workbench, "workbench.action.nextEditor", cx);
+    assert_eq!(groups(&workbench, cx).1, 0);
+    assert_eq!(active_editor_name(&workbench, cx), "a.txt");
+    run(&workbench, "workbench.action.previousEditor", cx);
+    assert_eq!(groups(&workbench, cx).1, 1);
+    assert_eq!(active_editor_name(&workbench, cx), "b.txt");
+}
+
+#[gpui::test]
+fn editor_navigation_in_group_wraps_without_changing_groups(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("editor-navigation-in-group", &["a.txt", "b.txt"], cx);
+    run(&workbench, "workbench.action.moveEditorToNextGroup", cx);
+    run(&workbench, "workbench.action.focusFirstEditorGroup", cx);
+
+    run(&workbench, "workbench.action.nextEditorInGroup", cx);
+    assert_eq!(groups(&workbench, cx).1, 0);
+    assert_eq!(active_editor_name(&workbench, cx), "a.txt");
+    run(&workbench, "workbench.action.previousEditorInGroup", cx);
+    assert_eq!(groups(&workbench, cx).1, 0);
+    assert_eq!(active_editor_name(&workbench, cx), "a.txt");
+}
+
+#[gpui::test]
+fn open_editor_at_index_commands_select_the_numbered_tab(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with(
+        "open-editor-at-index",
+        &["1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt", "7.txt", "8.txt", "9.txt"],
+        cx,
+    );
+    assert_eq!(active_editor_name(&workbench, cx), "9.txt");
+
+    for index in 1..=9 {
+        run(&workbench, &format!("workbench.action.openEditorAtIndex{index}"), cx);
+        assert_eq!(active_editor_name(&workbench, cx), format!("{index}.txt"));
+    }
+
+    workbench.update_in(cx, |workbench, window, cx| {
+        drop(workbench.execute_command("workbench.action.openEditorAtIndex", vec![json!(1.0)], window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(active_editor_name(&workbench, cx), "2.txt");
 }
 
 #[gpui::test]

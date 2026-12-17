@@ -193,6 +193,32 @@ fn copies_into_split(scheme: &str) -> bool {
 impl Workbench {
     pub(super) fn register_editor_group_actions(&mut self) {
         self.register_locked_group_commands();
+        for (id, next, in_group) in [
+            ("workbench.action.nextEditor", true, false),
+            ("workbench.action.previousEditor", false, false),
+            ("workbench.action.nextEditorInGroup", true, true),
+            ("workbench.action.previousEditorInGroup", false, true),
+        ] {
+            self.commands.register(id, move |workbench, _, window, cx| {
+                workbench.navigate_editor(next, in_group, window, cx);
+                Outcome::done()
+            });
+        }
+        self.commands.register("workbench.action.openEditorAtIndex", |workbench, args, window, cx| {
+            let index = args.first().and_then(|value| value.as_f64()).filter(|index| index.is_finite() && *index >= 0.0 && index.fract() == 0.0).map(|index| index as usize);
+            if let Some(index) = index {
+                let group = workbench.editors.id;
+                workbench.focus_editor_at(group, index, window, cx);
+            }
+            Outcome::done()
+        });
+        for index in 0..9 {
+            self.commands.register(format!("workbench.action.openEditorAtIndex{}", index + 1), move |workbench, _, window, cx| {
+                let group = workbench.editors.id;
+                workbench.focus_editor_at(group, index, window, cx);
+                Outcome::done()
+            });
+        }
         self.commands.register("workbench.action.closeEditorsInOtherGroups", |workbench, _, window, cx| {
             workbench.leave_panel_group();
             let keep = workbench.editors.id;
@@ -630,6 +656,10 @@ impl Workbench {
     pub(crate) fn focus_group(&mut self, group: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.activate_group(group);
         self.editors_changed(cx);
+        self.focus_active_editor(window, cx);
+    }
+
+    fn focus_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // editorGroupView.ts `focus` focuses the active pane: a webview editor focuses its webview.
         let webview = self.editors.active().and_then(|editor| self.webview_panels.panels.iter().find(|panel| panel.shows(editor)));
         match webview.map(|panel| panel.handle.clone()) {
@@ -710,6 +740,69 @@ impl Workbench {
             true => wrap.then(|| groups[0]).filter(|group| *group != self.editors.id),
             false => wrap.then(|| groups[groups.len() - 1]).filter(|group| *group != self.editors.id),
         }
+    }
+
+    /// editorActions.ts `OpenNextEditor` and `OpenPreviousEditor`: sequential tabs, then groups in grid order.
+    fn navigate_editor(&mut self, next: bool, in_group: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let group = self.editors.id;
+        let active = self.editors.active_index();
+        let editor_count = self.editors.editors.len();
+
+        if in_group {
+            if editor_count == 0 {
+                return;
+            }
+            let index = match (next, active) {
+                (true, Some(index)) => (index + 1) % editor_count,
+                (false, Some(index)) => (index + editor_count - 1) % editor_count,
+                (true, None) => 0,
+                (false, None) => editor_count - 1,
+            };
+            self.focus_editor_at(group, index, window, cx);
+            return;
+        }
+
+        let next_in_group = match (next, active) {
+            (true, Some(index)) if index + 1 < editor_count => Some(index + 1),
+            (true, None) if editor_count > 0 => Some(0),
+            (false, Some(index)) if index > 0 => Some(index - 1),
+            _ => None,
+        };
+        if let Some(index) = next_in_group {
+            self.focus_editor_at(group, index, window, cx);
+            return;
+        }
+
+        let groups: Vec<_> = self.groups_including_modal().collect();
+        let Some(active_group) = groups.iter().position(|candidate| *candidate == group) else { return };
+        for offset in 1..=groups.len() {
+            let group_index = if next {
+                (active_group + offset) % groups.len()
+            } else {
+                (active_group + groups.len() - offset % groups.len()) % groups.len()
+            };
+            let target = groups[group_index];
+            let editor_count = self.editors.group_tabs(target).0.len();
+            if editor_count > 0 {
+                self.focus_editor_at(target, if next { 0 } else { editor_count - 1 }, window, cx);
+                return;
+            }
+        }
+    }
+
+    /// editorCommands.ts `openEditorAtIndex`: open the indexed tab and focus its editor pane.
+    fn focus_editor_at(&mut self, group: u32, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editors.group_tabs(group).0.get(index).is_none() {
+            return;
+        }
+        if self.editors.id == group && self.editors.active_index() == Some(index) {
+            self.focus_active_editor(window, cx);
+            return;
+        }
+        self.activate_group(group);
+        self.editors.activate(index);
+        self.editors_changed(cx);
+        self.focus_active_editor(window, cx);
     }
 
     /// `findGroup({ direction }, active)`.

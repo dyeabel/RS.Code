@@ -20,6 +20,10 @@ pub const IDS: &[&str] = &[
     "cursorColumnSelectDown",
     "cursorColumnSelectPageUp",
     "cursorColumnSelectPageDown",
+    "cursorPageUp",
+    "cursorPageUpSelect",
+    "cursorPageDown",
+    "cursorPageDownSelect",
     "editor.unfold",
     "editor.unfoldRecursively",
     "editor.fold",
@@ -68,6 +72,11 @@ pub fn run(editor: &mut OpenEditor, command: &str, viewport: Viewport) -> Option
         "cursorColumnSelectDown" => editor.column_select_vertically(true, 1),
         "cursorColumnSelectPageUp" => editor.column_select_vertically(false, page_size),
         "cursorColumnSelectPageDown" => editor.column_select_vertically(true, page_size),
+        // coreCommands.ts: `revealAllCursors` after the move.
+        "cursorPageUp" | "cursorPageUpSelect" | "cursorPageDown" | "cursorPageDownSelect" => {
+            editor.move_vertically_by(command.starts_with("cursorPageDown"), command.ends_with("Select"), page_size);
+            Reveal::All
+        }
         _ => return editor.run_folding_command(command),
     })
 }
@@ -76,6 +85,25 @@ pub fn run(editor: &mut OpenEditor, command: &str, viewport: Viewport) -> Option
 mod tests {
     use super::*;
     use crate::editor::{EditorGroup, TextDocument};
+
+    /// coreCommands.ts `CursorPageDown`, `CursorPageUpSelect`: the cursor moves `pageSize` lines, the anchor stays
+    /// with `Select`.
+    #[test]
+    fn page_down_and_up_move_the_cursor_a_page() {
+        let languages = crate::languages::Languages::new(&[]);
+        let text = (0..200).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n");
+        let document = TextDocument::from_bytes("file", std::path::Path::new("/a.txt"), text.as_bytes(), None, &languages, &crate::default_settings().lock().unwrap());
+        let mut group = EditorGroup::default();
+        group.open(document, false);
+        let mut viewport = group.viewport;
+        viewport.height = viewport.line_height * 22.;
+        let editor = group.active_mut().unwrap();
+        assert_eq!(viewport.page_size(), 20);
+        assert_eq!(run(editor, "cursorPageDown", viewport), Some(Reveal::All));
+        assert_eq!(editor.selection().head, crate::editor::Position::new(20, 0));
+        run(editor, "cursorPageUpSelect", viewport);
+        assert_eq!((editor.selection().anchor, editor.selection().head), (crate::editor::Position::new(20, 0), crate::editor::Position::new(0, 0)));
+    }
 
     #[test]
     fn run_knows_every_registered_id() {

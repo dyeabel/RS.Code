@@ -295,6 +295,14 @@ impl OpenEditor {
         self.set_heads_past_all_injections(down);
     }
 
+    /// `cursorPageDown`/`cursorPageUp` and their `Select` forms (`CursorMoveBasedCommand` with `pageSize`): `count`
+    /// lines, each the way `cursorDown`/`cursorUp` moves one.
+    pub fn move_vertically_by(&mut self, down: bool, select: bool, count: usize) {
+        for _ in 0..count.max(1) {
+            self.move_vertically(down, select);
+        }
+    }
+
     /// Every head after the injections at it or before them, then at their cursor stop: `MoveOperations.down` and
     /// the line's or document's end land after them (`RightOfInjectedText`, the view line's max column).
     pub(super) fn set_heads_past_all_injections(&mut self, after: bool) {

@@ -37,6 +37,31 @@ pub struct Storage {
     erroneous: Arc<AtomicBool>,
 }
 
+/// The senders of every storage's writer, for `flush_all`.
+static WRITERS: Mutex<Vec<(u64, mpsc::Sender<Write>)>> = Mutex::new(Vec::new());
+/// The id of the next writer in `WRITERS`.
+static NEXT_WRITER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Waits until every open storage has written its changes: the app exits without dropping its storages, so it
+/// calls this once it has stored its state (storage.ts `close` flushes the same way).
+pub fn flush_all() {
+    let mut writers = WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut answers = Vec::new();
+    // A writer that ended cannot answer: its sender goes.
+    writers.retain(|(_, writer)| {
+        let (sender, receiver) = mpsc::channel();
+        let sent = writer.send(Write::Flush(sender)).is_ok();
+        if sent {
+            answers.push(receiver);
+        }
+        sent
+    });
+    drop(writers);
+    for answer in answers {
+        let _ = answer.recv_timeout(Duration::from_secs(5));
+    }
+}
+
 /// A change for the writer thread, or a request to answer once the changes before it are written.
 enum Write {
     Set(String, String),
@@ -45,6 +70,8 @@ enum Write {
 }
 
 struct Writer {
+    /// Its entry in `WRITERS`, which holds a sender too.
+    id: u64,
     sender: mpsc::Sender<Write>,
     thread: JoinHandle<()>,
 }
@@ -60,7 +87,9 @@ impl Storage {
         let (sender, receiver) = mpsc::channel();
         let (erroneous, name) = (storage.erroneous.clone(), storage.name());
         let thread = std::thread::Builder::new().name("storage writer".into()).spawn(move || write_changes(&connection, &receiver, &erroneous, &name)).expect("a thread starts");
-        storage.writer = Some(Writer { sender, thread });
+        let id = NEXT_WRITER.fetch_add(1, Ordering::Relaxed);
+        WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id, sender.clone()));
+        storage.writer = Some(Writer { id, sender, thread });
         storage
     }
 
@@ -179,7 +208,8 @@ impl Storage {
 impl Drop for Storage {
     fn drop(&mut self) {
         // The writer writes what is queued once its sender is gone, then ends and lets go of the connection.
-        if let Some(Writer { sender, thread }) = self.writer.take() {
+        if let Some(Writer { id, sender, thread }) = self.writer.take() {
+            WRITERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(writer, _)| *writer != id);
             drop(sender);
             let _ = thread.join();
         }
@@ -487,6 +517,19 @@ mod tests {
             storage.delete(&format!("key{index}"));
         }
         assert_eq!(storage.stored_items().len(), 0);
+    }
+
+    /// The app exits without dropping its storages: `flush_all` puts what they hold on the disk, where another
+    /// connection reads it.
+    #[test]
+    fn flush_all_writes_every_storage() {
+        let dir = test_dir("flush-all");
+        let path = dir.join("storage.db");
+        let mut storage = Storage::open(&path);
+        storage.set("workbench.panel.height", "419".into());
+        flush_all();
+        assert_eq!(read_item(&path, "workbench.panel.height").as_deref(), Some("419"));
+        std::mem::forget(storage);
     }
 
     #[test]

@@ -70,6 +70,7 @@ The fork's branch is based on the original's `main`. Fixes with a number answer 
 - A very long line (a minified file) draws and scrolls smoothly: the minimap, the line layout and the syntax colors no longer walk the whole line several times every frame.
 - Opening a large file is faster, and the window state is written to disk from a background thread in batches, as in VS Code, so saving it no longer stalls the UI.
 - Less work on every frame: cached glob patterns are matched in place, and the view layout and editor `when` clauses no longer copy the settings each time.
+- Page Up and Page Down (also with Shift) move the cursor a page in the editor; the commands were missing.
 - Notifications have a solid, frosted background instead of a see-through one.
 
 The full list is in the [commit history](https://github.com/dyeabel/RS.Code/commits/main).

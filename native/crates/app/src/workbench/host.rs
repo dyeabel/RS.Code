@@ -63,6 +63,14 @@ impl Workbench {
                 Outcome::done()
             });
         }
+        // windowActions.ts zoom: registered so keybindings/menu entries do not fail with "command not found".
+        // Window-wide zoom (`window.zoomLevel`) is n/a by decision (GPUI has no window-wide scale outside test builds).
+        for id in ["workbench.action.zoomIn", "workbench.action.zoomOut", "workbench.action.zoomReset"] {
+            self.commands.register(id, |workbench, _, _, _| {
+                workbench.notify_warning("Window zoom is not supported in RSCode yet.");
+                Outcome::done()
+            });
+        }
         self.commands.register("workbench.action.switchWindow", |workbench, _, window, cx| {
             workbench.show_switch_window(window, cx);
             Outcome::done()

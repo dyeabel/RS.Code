@@ -40,3 +40,18 @@ fn left_delete_offset_removes_the_last_emoji_component() {
     assert_eq!(left_delete_offset(2, &chars("e\u{301}")), 1);
     assert_eq!(left_delete_offset(1, &chars("\u{FE0F}")), 0);
 }
+
+/// Fork: the lengths read from a `&str` lazily match the ones of the line's chars, at every offset.
+#[test]
+fn char_lengths_read_from_a_str_match_the_ones_of_its_chars() {
+    for text in ["abc", "e\u{301}\u{302}x", "👨‍👩‍👧‍👦 a", "🇺🇸🇬🇧🇫", "a\r\nb", "가각\u{11A8}", "x\u{200D}y", ""] {
+        let chars: Vec<char> = text.chars().collect();
+        let byte = |offset: usize| text.char_indices().nth(offset).map_or(text.len(), |(byte, _)| byte);
+        for offset in 0..chars.len() {
+            assert_eq!(super::next_char_length_in(&text[byte(offset)..]), super::next_char_length(&chars, offset), "next at {offset} of {text:?}");
+        }
+        for offset in 1..=chars.len() {
+            assert_eq!(super::prev_char_length_in(&text[..byte(offset)]), super::prev_char_length(&chars, offset), "prev at {offset} of {text:?}");
+        }
+    }
+}

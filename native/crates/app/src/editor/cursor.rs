@@ -109,18 +109,30 @@ pub fn last_position(lines: &[String]) -> Position {
     Position::new(line, line_len(lines, line))
 }
 
+/// The byte offset of char `column` of `line`, its length past the end. Fork: a prefix of ASCII is read as bytes.
+fn byte_at(line: &str, column: usize) -> usize {
+    match line.get(..column) {
+        Some(prefix) if prefix.is_ascii() => column,
+        _ => line.char_indices().nth(column).map_or(line.len(), |(offset, _)| offset),
+    }
+}
+
 pub fn left(lines: &[String], position: Position) -> Position {
     match position {
         Position { column: 0, line: 0 } => position,
         Position { column: 0, line } => Position::new(line - 1, line_len(lines, line - 1)),
-        Position { line, column } => Position::new(line, column - graphemes::prev_char_length(&chars(lines, line), column)),
+        Position { line, column } => {
+            let text = &lines[line];
+            Position::new(line, column - graphemes::prev_char_length_in(&text[..byte_at(text, column)]))
+        }
     }
 }
 
 pub fn right(lines: &[String], position: Position) -> Position {
-    let text = chars(lines, position.line);
-    if position.column < text.len() {
-        Position::new(position.line, position.column + graphemes::next_char_length(&text, position.column))
+    let text = &lines[position.line];
+    let rest = &text[byte_at(text, position.column)..];
+    if !rest.is_empty() {
+        Position::new(position.line, position.column + graphemes::next_char_length_in(rest))
     } else if position.line + 1 < lines.len() {
         Position::new(position.line + 1, 0)
     } else {

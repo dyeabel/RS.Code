@@ -147,12 +147,22 @@ pub struct LineLayoutKey {
 
 /// The x of every model column of one line, in editor columns from the line's start: `column_x`, the injected
 /// texts' widths added (`ModelLineProjectionData.translateToOutputPosition`).
+///
+/// Fork: an ASCII line without tabs, nearly every line of code and every minified file, keeps no entry per char:
+/// each of its chars is one column wide and drawn one column wide (`char_columns`, `char_advance`), so char `n`
+/// starts at x `n`. A 4 MB line's layout cost 25 ms after each typed key and 48 MB.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineLayout {
-    /// The x in columns of each char boundary without the injections (`column_x`), `len + 1` entries.
+    /// The line's length in chars.
+    len: usize,
+    /// The x in columns of each char boundary without the injections (`column_x`), `len + 1` entries; empty for an
+    /// ASCII line without tabs.
     text_x: Vec<f32>,
-    /// The visible column each char starts at, the injected chars before it counted (`_renderLine`'s `visibleColumn`).
+    /// The visible column each char starts at, the injected chars before it counted (`_renderLine`'s `visibleColumn`);
+    /// empty with `text_x`.
     visible: Vec<usize>,
+    /// With `text_x` empty: (char column, visible columns injected up to it) after each injection before the line's end.
+    injected_visible: Vec<(usize, usize)>,
     /// (char column, width, width of its last char) of each injection, by column.
     injections: Vec<(usize, f32, f32)>,
 }
@@ -160,7 +170,23 @@ pub struct LineLayout {
 impl LineLayout {
     /// `injections` are (char column, width, content) by column.
     pub fn new<'a>(text: &str, tab_size: usize, injections: impl IntoIterator<Item = (usize, f32, &'a str)>) -> Self {
-        let injections: Vec<_> = injections.into_iter().collect();
+        Self::build(text, tab_size, injections.into_iter().collect(), text.is_ascii() && !text.as_bytes().contains(&b'\t'))
+    }
+
+    /// `new`, with an entry per char unless `uniform` (the text being ASCII without tabs).
+    fn build(text: &str, tab_size: usize, injections: Vec<(usize, f32, &str)>, uniform: bool) -> Self {
+        let widths = injections.iter().map(|&(column, width, content)| (column, width, width / content.chars().count().max(1) as f32)).collect();
+        if uniform {
+            let len = text.len();
+            let mut injected_visible = Vec::new();
+            let mut injected = 0;
+            for &(column, _, content) in injections.iter().take_while(|(column, ..)| *column < len) {
+                let start = column + injected;
+                injected += content.chars().fold(start, |visible, c| visible + char_columns(c, visible, tab_size)) - start;
+                injected_visible.push((column, injected));
+            }
+            return LineLayout { len, text_x: Vec::new(), visible: Vec::new(), injected_visible, injections: widths };
+        }
         let mut text_x = Vec::with_capacity(text.len() + 1);
         let mut visible_at = Vec::with_capacity(text.len());
         let (mut visible, mut x) = (0, 0.);
@@ -175,16 +201,25 @@ impl LineLayout {
             visible += char_columns(c, visible, tab_size);
             text_x.push(x);
         }
-        LineLayout { text_x, visible: visible_at, injections: injections.into_iter().map(|(column, width, content)| (column, width, width / content.chars().count().max(1) as f32)).collect() }
+        LineLayout { len: text_x.len() - 1, text_x, visible: visible_at, injected_visible: Vec::new(), injections: widths }
     }
 
     /// The visible column char `column` starts at, the injected chars before it counted.
     pub fn visible(&self, column: usize) -> usize {
-        self.visible[column]
+        if !self.text_x.is_empty() {
+            return self.visible[column];
+        }
+        let after = self.injected_visible.partition_point(|(at, _)| *at <= column);
+        column + after.checked_sub(1).map_or(0, |index| self.injected_visible[index].1)
     }
 
     fn len(&self) -> usize {
-        self.text_x.len() - 1
+        self.len
+    }
+
+    /// The x in columns where char `column` starts, without the injections.
+    fn text_x(&self, column: usize) -> f32 {
+        if self.text_x.is_empty() { column as f32 } else { self.text_x[column] }
     }
 
     fn injected_before(&self, column: usize, including_column: bool) -> f32 {
@@ -194,7 +229,7 @@ impl LineLayout {
     /// `PositionAffinity.None`: a position at an injection is before it, as the cursor draws.
     pub fn x(&self, column: usize) -> f32 {
         let column = column.min(self.len());
-        self.text_x[column] + self.injected_before(column, false)
+        self.text_x(column) + self.injected_before(column, false)
     }
 
     /// A cursor at `column` after `past` of the injections there.
@@ -207,7 +242,7 @@ impl LineLayout {
     /// `PositionAffinity.Right`: where the char at `column` starts, after the injections at it.
     pub fn char_x(&self, column: usize) -> f32 {
         let column = column.min(self.len());
-        self.text_x[column] + self.injected_before(column, true)
+        self.text_x(column) + self.injected_before(column, true)
     }
 
     /// `convertModelRangeToViewRange`: an empty range sits before the injections at it; a range starts after
@@ -234,6 +269,10 @@ impl LineLayout {
     /// it is past): an injection takes the clicks up to the middle of its last char, the char after it the clicks up
     /// to its own middle, both after the injection.
     pub fn position_at(&self, x: f32) -> (usize, usize) {
+        if self.text_x.is_empty() && self.injections.is_empty() {
+            // The loop below on a line of one-column chars: the first column whose x plus half a column reaches `x`.
+            return (((x - 0.5).ceil().max(0.) as usize).min(self.len), 0);
+        }
         let mut injections = self.injections.iter().peekable();
         for column in 0..=self.len() {
             let mut left = self.x(column);
@@ -272,22 +311,25 @@ impl LineLayout {
 
     /// `column_at` as the x of the model text alone, which the click handlers take.
     pub fn model_visible(&self, x: f32) -> f32 {
-        self.text_x[self.column_at(x)]
+        self.text_x(self.column_at(x))
     }
 
     /// `x` in the model text's x for a hover, which takes the char under the mouse (mouseTarget.ts
     /// `createMouseTargetFromHitTestPosition`'s range): an x on an injection is its column's.
     pub fn model_x(&self, x: f32) -> f32 {
+        if self.injections.is_empty() {
+            return x;
+        }
         let mut injected = 0.;
         let mut injections = self.injections.iter().peekable();
         for column in 0..=self.len() {
             while let Some((_, width, _)) = injections.next_if(|(at, ..)| *at == column) {
-                if x < self.text_x[column] + injected + width {
-                    return self.text_x[column];
+                if x < self.text_x(column) + injected + width {
+                    return self.text_x(column);
                 }
                 injected += width;
             }
-            if column < self.len() && x < self.text_x[column + 1] + injected {
+            if column < self.len() && x < self.text_x(column + 1) + injected {
                 break;
             }
         }
@@ -300,7 +342,7 @@ impl LineLayout {
 
     /// The injections of the line with their x, for drawing.
     pub fn injection_x(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
-        self.injections.iter().enumerate().map(|(index, &(column, ..))| (index, self.text_x[column.min(self.len())] + self.injections[..index].iter().map(|(_, width, _)| width).sum::<f32>()))
+        self.injections.iter().enumerate().map(|(index, &(column, ..))| (index, self.text_x(column.min(self.len())) + self.injections[..index].iter().map(|(_, width, _)| width).sum::<f32>()))
     }
 }
 

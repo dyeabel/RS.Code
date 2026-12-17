@@ -23,6 +23,7 @@ pub enum GraphemeBreakType {
 use GraphemeBreakType::*;
 
 /// `strings.nextCharLength`: the chars of the grapheme cluster starting at `offset`.
+#[cfg(test)]
 pub fn next_char_length(text: &[char], offset: usize) -> usize {
     let mut end = offset + 1;
     let mut break_type = grapheme_break_type(text[offset]);
@@ -50,6 +51,41 @@ pub fn prev_char_length(text: &[char], offset: usize) -> usize {
         start -= 1;
     }
     offset - start
+}
+
+/// Fork: `next_char_length` at the start of `text`, its chars read as far as the cluster goes, so a cursor move on a
+/// minified file's line copies none of it.
+pub fn next_char_length_in(text: &str) -> usize {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else { return 0 };
+    let mut break_type = grapheme_break_type(first);
+    let mut length = 1;
+    for c in chars {
+        let next_break_type = grapheme_break_type(c);
+        if break_between(break_type, next_break_type) {
+            break;
+        }
+        break_type = next_break_type;
+        length += 1;
+    }
+    length
+}
+
+/// Fork: `prev_char_length` at the end of `text`, read backwards as far as the cluster goes.
+pub fn prev_char_length_in(text: &str) -> usize {
+    let mut chars = text.chars().rev();
+    let Some(last) = chars.next() else { return 0 };
+    let mut break_type = grapheme_break_type(last);
+    let mut length = 1;
+    for c in chars {
+        let prev_break_type = grapheme_break_type(c);
+        if break_between(prev_break_type, break_type) {
+            break;
+        }
+        break_type = prev_break_type;
+        length += 1;
+    }
+    length
 }
 
 /// `strings.getLeftDeleteOffset`: before the last emoji component, else one char back.

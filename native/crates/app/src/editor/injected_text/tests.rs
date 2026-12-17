@@ -231,3 +231,45 @@ fn wrapping_a_padded_inlay_hint_skips_its_padding_box() {
     assert!((breaks.injected[0] - 7.).abs() < 1e-4, "{:?}", breaks.injected);
     assert_eq!(breaks.hint_splits, []);
 }
+
+/// Fork: an ASCII line without tabs keeps no entry per char; it answers every question as the per-char layout does.
+#[test]
+fn an_ascii_line_without_tabs_lays_out_as_with_an_entry_per_char() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    for _ in 0..200 {
+        let len = next(40);
+        let text: String = (0..len).map(|_| char::from(b' ' + next(95) as u8)).collect();
+        let mut columns: Vec<usize> = (0..next(4)).map(|_| next(len + 2)).collect();
+        columns.sort();
+        let contents = ["", "ab", "\tx", "猫", "a\tbc"];
+        let injections: Vec<(usize, f32, &str)> = columns.iter().map(|&column| (column, 0.5 + next(6) as f32, contents[next(contents.len())])).collect();
+        let tab_size = 1 + next(8);
+        let uniform = LineLayout::build(&text, tab_size, injections.clone(), true);
+        let per_char = LineLayout::build(&text, tab_size, injections.clone(), false);
+        assert!(uniform.text_x.is_empty() && per_char.text_x.len() == len + 1);
+        let case = format!("{text:?} {injections:?} tab {tab_size}");
+        for column in 0..=len + 1 {
+            assert_eq!(uniform.x(column), per_char.x(column), "x {column} of {case}");
+            assert_eq!(uniform.char_x(column), per_char.char_x(column), "char_x {column} of {case}");
+            assert_eq!(uniform.cursor_x(column, 1), per_char.cursor_x(column, 1), "cursor_x {column} of {case}");
+            if column < len {
+                assert_eq!(uniform.visible(column), per_char.visible(column), "visible {column} of {case}");
+            }
+        }
+        for step in -2..(4 * len as i32 + 40) {
+            let x = step as f32 / 4.;
+            assert_eq!(uniform.position_at(x), per_char.position_at(x), "position_at {x} of {case}");
+            assert_eq!(uniform.model_x(x), per_char.model_x(x), "model_x {x} of {case}");
+            assert_eq!(uniform.model_visible(x), per_char.model_visible(x), "model_visible {x} of {case}");
+            assert_eq!(uniform.on_injection(x), per_char.on_injection(x), "on_injection {x} of {case}");
+        }
+        assert_eq!(uniform.width(), per_char.width(), "{case}");
+        assert_eq!(uniform.injection_x().collect::<Vec<_>>(), per_char.injection_x().collect::<Vec<_>>(), "{case}");
+    }
+}

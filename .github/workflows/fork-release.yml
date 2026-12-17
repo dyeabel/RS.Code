@@ -30,6 +30,10 @@ defaults:
 env:
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  # The toolchain's rust-lld instead of MSVC's link.exe, and no debug info: the package ships rscode.exe without its PDB,
+  # so the debug info only cost compile and link time. Locally the same linker cut a test build from minutes to 42 s.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
 
 jobs:
   windows:
@@ -37,6 +41,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 240
     steps:
+      # Defender scans every file the build writes; the runner is thrown away after the run. Not fatal: a runner
+      # without Defender builds as before.
+      - name: Defender exclusions
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction Stop
+            'Defender exclusions added'
+          } catch {
+            "No Defender exclusions: $($_.Exception.Message)"
+          }
       # As windows.yml: LF checkouts (patches, webview CSP hashes) and long node_modules paths.
       - run: git config --global core.autocrlf false && git config --global core.eol lf && git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

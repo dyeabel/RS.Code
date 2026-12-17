@@ -1183,6 +1183,7 @@ Findings of the files, workspace and SCM rows (ui-pairs in `port/fixtures/ui-pai
 GPUI or Rust std limits Artur accepted as differences from 1.147.0; one line each.
 - Dotted borders draw dashed (GPUI has no dotted border): the Explorer's selection outline, the quick input's inactive focus outline, the search editor's high contrast match border, the editor's high contrast find match, selection highlight and word highlight borders. The 2px dotted `.squiggly-hint` and dashed `.squiggly-unnecessary` bottom borders draw solid (a single dashed side is wrong at its ends in GPUI's quad shader).
 - No element transforms: the quick input opens (250ms) and closes (150ms) as a fade without its 0.97/0.99 scale; frosted glass context menus and the action widget open without their 0.97 scale.
+- Frosted glass without a blur: only GPUI's Metal renderer blurs a backdrop (`Window::paint_backdrop_blur`), so off macOS `frosted_glass_fill` (`workbench/quick_input_view.rs`) paints the solid surface color, as with `workbench.modernUIFrostedGlass` off. At the default 80% opacity the text under a menu, a hover or the quick input showed sharp through its own. `workbench.modernUIFrostedGlassOpacity` has no effect there until those renderers blur.
 - No `all-scroll` cursor in GPUI: the editor keeps its cursors during a middle scroll session.
 - GPUI's StyledText holds no inline elements: a dialog's message icon sits beside the text, so wraps under it differ.
 - GPUI text runs carry no font size: code spans of setting descriptions keep 13px where settingsEditor2.css sets 11px.

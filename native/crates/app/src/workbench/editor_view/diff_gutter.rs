@@ -2,7 +2,6 @@
 //! and the `diffEditor/gutter/hunk` actions of extensions (git's Stage Block), shown for the change at the cursor
 //! and for every change while the pointer is over the column. The text diff editor and each multi diff file have one.
 
-use std::collections::HashMap;
 
 use gpui::{Bounds, Context, Div, MouseButton, MouseDownEvent, Pixels, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
@@ -13,7 +12,6 @@ use crate::editor::{EditReason, OpenEditor, Position};
 use crate::menus::{MenuAction, MenuId, menu_actions};
 use crate::workbench::host_requests::uri_parts;
 use crate::workbench::hover::{HoverContent, HoverOptions};
-use crate::contextkey::KeyContext;
 
 /// gutterFeature.ts `width`.
 pub(super) const GUTTER_WIDTH: f32 = 35.;
@@ -68,7 +66,7 @@ impl Workbench {
     }
 
     fn diff_hunk_actions(&self, input: &DiffInput, menu: MenuId) -> Vec<HunkAction> {
-        let mut context = HashMap::new();
+        let mut context = crate::contextkey::KeyContext::default();
         self.insert_diff_editor_context(&mut context);
         self.hunk_actions(menu, Some(&input.modified), input.inline_now, &context.into())
     }
@@ -77,11 +75,11 @@ impl Workbench {
     /// Block or Revert Selection where the modified side is writable (diffEditor.contribution.ts, an arrow side by side
     /// and a discard icon inline), then the extensions' `primary` items. A missing modified side is an empty read-only
     /// model (multiDiffEditorInput.ts `getReadonlyConfiguration`).
-    pub(super) fn hunk_actions(&self, menu: MenuId, modified: Option<&Side>, inline: bool, context: &KeyContext) -> Vec<HunkAction> {
+    pub(super) fn hunk_actions(&self, menu: MenuId, modified: Option<&Side>, inline: bool, context: &crate::contextkey::KeyContext) -> Vec<HunkAction> {
         let mut actions = Vec::new();
         if modified.is_some_and(|modified| self.readonly(&modified.scheme, &modified.path).is_none()) {
             let icon = if inline { "discard" } else { "arrow-right" };
-            let title = if menu == MenuId::DiffEditorSelectionToolbar { "Revert Selection" } else { "Revert Block" };
+            let title = if menu == MenuId::DiffEditorSelectionToolbar { crate::nls::localize_key(Some("vs/editor/browser/widget/diffEditor/diffEditor.contribution#revertSelection"), "Revert Selection") } else { crate::nls::localize_key(Some("vs/editor/browser/widget/diffEditor/diffEditor.contribution#revertHunk"), "Revert Block") };
             actions.push(HunkAction { command: REVERT.into(), icon: icon.into(), title: title.into() });
         }
         for action in menu_actions(&self.menus, menu, context) {
@@ -154,7 +152,7 @@ impl Workbench {
             if !overflow.is_empty() {
                 let overflow = overflow.to_vec();
                 let context = item.context.clone();
-                buttons = buttons.child(self.hunk_button(&key, "ellipsis", "More Actions...", "", Value::Null, cx).on_mouse_down(
+                buttons = buttons.child(self.hunk_button(&key, "ellipsis", &crate::nls::localize_key(Some("vs/base/browser/ui/toolbar/toolbar#moreActions"), "More Actions..."), "", Value::Null, cx).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
@@ -257,12 +255,9 @@ impl Workbench {
             }
         };
         if in_active_diff {
-            // diffEditorWidget.ts `revert`: the modified editor edits, also when the original side has the focus (#531).
-            let original_focused = self.editors.active_diff().is_some_and(|diff| diff.original_focused);
-            self.editors.focus_diff_side(false);
-            let outcome = self.run_indenting(move |editor, _| editor.execute_edits(edits.clone(), None, EditReason::Unknown("revert")).into_iter().collect(), cx);
-            self.editors.focus_diff_side(original_focused);
-            return outcome;
+            // diffEditorWidget.ts `revertRangeMappings` runs the edits on `this._editors.modified`, whichever side has the focus.
+            let Some(model_id) = self.editors.active_diff().and_then(|input| self.editors.diff_modified(input)).map(|editor| editor.model_id) else { return crate::commands::Outcome::done() };
+            return self.with_code_editor(model_id, move |workbench| workbench.run_indenting(move |editor, _| editor.execute_edits(edits.clone(), None, EditReason::Unknown("revert")).into_iter().collect(), cx));
         }
         let Some(model) = self.editors.model_mut(scheme, path) else { return crate::commands::Outcome::done() };
         model.push_undo_stop();
@@ -523,6 +518,57 @@ mod tests {
         assert_eq!(original, "one\nalpha beta gamma delta\nfour\nfive\n");
         assert_eq!(modified, "one\nalpha beta gamma DELTA\nfour\nfive\n");
         assert!(workbench.read_with(cx, |workbench, _| workbench.editors.active_diff().unwrap().original_focused), "the focus stays where it was");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// rscode#531: Revert Block edits the modified side of the diff, whichever side has the focus
+    /// (diffEditorWidget.ts revertRangeMappings executes on this._editors.modified).
+    #[gpui::test]
+    fn revert_block_edits_the_modified_side_whichever_side_has_the_focus(cx: &mut gpui::TestAppContext) {
+        let app_root = std::path::Path::new(env!("VSCODE_SRC")).to_path_buf();
+        let theme = crate::theme::load_theme(&[exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
+        let dir = std::env::temp_dir().join(format!("code-gpui-diff-revert-side-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&a, "a\nb\nc\nd\n").unwrap();
+        std::fs::write(&b, "a\nX\nY\nc\nd\n").unwrap();
+        let settings = std::sync::Arc::new(std::sync::Mutex::new(config::service::Settings::load(config::registry::Registry::with_extensions(&[]), dir.join("User"), None)));
+        let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), settings, crate::host_sync::HostSync::new(std::sync::mpsc::channel().0), cx));
+        cx.simulate_resize(gpui::size(px(1600.), px(900.)));
+        let uri = |path: &std::path::Path| exthost::scan::file_uri(path);
+        workbench.update_in(cx, |workbench, window, cx| {
+            drop(workbench.execute_command("selectForCompare", vec![uri(&a)], window, cx));
+            drop(workbench.execute_command("compareFiles", vec![uri(&b)], window, cx));
+        });
+        cx.run_until_parked();
+        // diffEditorCommandsService.ts focusInDiffEditor: the secondary side is the original one.
+        workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("workbench.action.compareEditor.focusSecondarySide", Vec::new(), window, cx)));
+        cx.run_until_parked();
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        };
+        draw(cx);
+        let focused = workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().document().path.clone());
+        assert_eq!(focused, a, "the original side has the focus");
+        let caret = vec![crate::editor::Selection::caret(Position::new(4, 1))];
+        workbench.update(cx, |workbench, _| workbench.editors.active_diff_modified_mut().unwrap().selections = caret.clone());
+        let revert = cx.debug_bounds("diff-hunk-diff-gutter-0-diffEditor.revert-arrow-right").expect("the change shows Revert Block");
+        cx.simulate_click(revert.center(), gpui::Modifiers::default());
+        draw(cx);
+        let (original, modified) = workbench.read_with(cx, |workbench, _| (workbench.editors.model("file", &a).unwrap().document().lines.join("\n"), workbench.editors.model("file", &b).unwrap().document().lines.join("\n")));
+        assert_eq!(modified, "a\nb\nc\nd\n", "the block goes into the modified side");
+        assert_eq!(original, "a\nb\nc\nd\n", "the original side keeps its text");
+        // The undo element keeps the cursors of the editor that ran the edit: the diff's own modified editor.
+        let undone = workbench.update(cx, |workbench, _| {
+            let editor = workbench.editors.active_diff_modified_mut().unwrap();
+            editor.undo();
+            editor.selections.clone()
+        });
+        assert_eq!(undone, caret, "the revert ran in the diff's modified editor");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

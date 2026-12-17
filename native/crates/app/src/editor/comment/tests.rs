@@ -327,6 +327,16 @@ mod line_comment {
         line_in_mixed_modes(&["<div>", "  {123}", "</div>"], (2, 4, 2, 4), &["<div>", "  {/* {123} */}", "</div>"], (2, 8, 2, 8));
     }
 
+
+    /// '#352537: comment token ending with a space does not get a second space'
+    #[test]
+    fn issue_352537_token_ending_with_a_space_gets_no_second_space() {
+        let rem = |lines: &[&str], given: Sel, expected: &[&str], expected_selection: Sel| line_with(Comments { line: Some("@REM "), ..Comments::default() }, LineCommentKind::Toggle, true, true, lines, given, expected, expected_selection);
+        rem(&["echo hello"], (1, 1, 1, 1), &["@REM echo hello"], (1, 6, 1, 6));
+        rem(&["@REM echo hello"], (1, 6, 1, 6), &["echo hello"], (1, 1, 1, 1));
+        rem(&["echo first", "    echo second"], (1, 1, 2, 16), &["@REM echo first", "@REM     echo second"], (1, 6, 2, 21));
+        rem(&["@REM echo first", "@REM     echo second"], (1, 1, 2, 21), &["echo first", "    echo second"], (1, 1, 2, 16));
+    }
 }
 
 mod block_comment {

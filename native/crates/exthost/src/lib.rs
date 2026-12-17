@@ -8,6 +8,8 @@ pub mod extension_management;
 pub mod extension_validator;
 pub mod frame;
 mod inside;
+#[cfg(windows)]
+mod job;
 pub mod language_packs;
 pub mod main_thread_bulk_edits;
 pub mod main_thread_configuration;
@@ -45,13 +47,70 @@ use frame::{Frame, FrameReader, FrameType, encode_frame};
 #[cfg(windows)]
 use pipe::{Listener, Stream};
 
-/// Stops a console child (Bun, ripgrep) of the GUI-subsystem app from opening a console window on Windows.
+/// Stops a console child of the GUI-subsystem app from opening a console window on Windows: it gets a console with no
+/// window, and its own console children share it. For a child that starts console programs (the extension host:
+/// git, language servers) or reads its console (chcp). Windows starts a conhost.exe for each such console.
 pub fn hide_console(command: &mut Command) {
     // CREATE_NO_WINDOW
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     #[cfg(not(windows))]
     let _ = command;
+}
+
+/// Starts a console child that starts no console program of its own (ripgrep, curl, netstat, a Bun worker) with no
+/// console at all on Windows: no conhost.exe, which `hide_console` costs each start (port/notes.md, "Console children
+/// on Windows"). Its stdio must be piped or null. A console program it started would open a visible console window.
+pub fn detach_console(command: &mut Command) {
+    // DETACHED_PROCESS
+    #[cfg(windows)]
+    command.creation_flags(0x0000_0008);
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
+/// Keep this guard until the child finishes. Windows closes the job on task drop or process exit,
+/// even if the child is stuck and the parent never runs its destructors.
+#[must_use]
+pub struct BackgroundJob {
+    #[cfg(windows)]
+    _handle: std::os::windows::io::OwnedHandle,
+}
+
+impl BackgroundJob {
+    /// A console program with piped or null stdio and no console children of its own.
+    pub fn spawn_leaf(command: &mut Command) -> std::io::Result<(Child, Self)> {
+        detach_console(command);
+        Self::spawn(command)
+    }
+
+    fn spawn(command: &mut Command) -> std::io::Result<(Child, Self)> {
+        #[cfg(windows)]
+        {
+            let (child, handle) = job::spawn(command)?;
+            Ok((child, Self { _handle: handle }))
+        }
+        #[cfg(not(windows))]
+        Ok((command.spawn()?, Self {}))
+    }
+}
+
+/// On Linux the kernel kills the child when its spawning thread exits, even if the app was killed.
+/// Only for a thread that stays with the child until it exits (host session or synchronous request).
+fn background_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg(target_os = "linux")]
+    if let Some(setpriv) = setpriv() {
+        let mut command = Command::new(setpriv);
+        command.args(["--pdeathsig", "KILL", "--"]).arg(program);
+        return command;
+    }
+    Command::new(program)
+}
+
+#[cfg(target_os = "linux")]
+fn setpriv() -> Option<&'static Path> {
+    static SETPRIV: std::sync::OnceLock<Option<&'static Path>> = std::sync::OnceLock::new();
+    *SETPRIV.get_or_init(|| ["/usr/bin/setpriv", "/bin/setpriv"].into_iter().map(Path::new).find(|path| path.is_file()))
 }
 
 /// The test's end of an `ExtensionHost::silent` socket.
@@ -89,9 +148,69 @@ impl Runtime {
     fn runtime_args(self) -> &'static [&'static str] {
         match self {
             // Node 22.10+ resolves require() of ESM-only packages through "module-sync" (git needs file-type); Bun 1.4.5 only with the flag.
-            Runtime::Bun => &["--conditions=module-sync"],
+            // Bun loads `.env` from its working directory, which is wherever the app was started: a project's
+            // ANTHROPIC_*/OPENAI_*/AWS_* keys would reach every extension's process.env. Node and VS Code load none.
+            Runtime::Bun => &["--conditions=module-sync", "--no-env-file"],
             Runtime::Node => &[],
         }
+    }
+}
+
+/// The oldest Bun the extension host runs on: `--conditions=module-sync` and the require interceptor's Bun path
+/// (port/notes.md "Bun (1.4.5)") need it, and package-app bundles exactly this version. An older Bun on PATH
+/// loads the git extension's native modules through the interceptor as MODULE_NOT_FOUND, failing the extension
+/// without naming the cause.
+const MIN_BUN_VERSION: (u32, u32, u32) = (1, 4, 5);
+
+/// The version in `bun --version` output ("1.4.5", with any suffix after the number ignored).
+fn parse_version(output: &str) -> Option<(u32, u32, u32)> {
+    let start = output.find(|c: char| c.is_ascii_digit())?;
+    let number: String = output[start..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let mut numbers = number.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    Some((numbers.next()?, numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)))
+}
+
+fn bun_supported(version_output: &str) -> bool {
+    parse_version(version_output).is_some_and(|version| version >= MIN_BUN_VERSION)
+}
+
+/// Why `exe` cannot run the extension host, or None when it can. Only Bun is checked: Node is the control.
+fn bun_version_error(exe: &Path) -> Option<String> {
+    let (major, minor, patch) = MIN_BUN_VERSION;
+    let needs = format!("the extension host needs Bun {major}.{minor}.{patch} or newer");
+    let remedy = format!("the packaged app bundles Bun {major}.{minor}.{patch}, or put a newer Bun first on PATH");
+    let mut version = Command::new(exe);
+    version.arg("--version");
+    hide_console(&mut version);
+    match version.output() {
+        Ok(output) if output.status.success() => {
+            let found = String::from_utf8_lossy(&output.stdout);
+            let found = found.trim();
+            if bun_supported(found) {
+                None
+            } else {
+                Some(format!("{needs} (found {found} at {}); {remedy}", exe.display()))
+            }
+        }
+        Ok(_) => Some(format!("{needs}: `{} --version` failed; {remedy}", exe.display())),
+        Err(error) => Some(format!("{needs} (no Bun runs at {}: {error}); {remedy}", exe.display())),
+    }
+}
+
+/// Refuses an unsupported Bun before spawning the host. Only a passed check is cached (every window starts a
+/// host), so upgrading Bun in place and restarting the extension host needs no app restart.
+fn check_bun_version(runtime: Runtime) -> anyhow::Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SUPPORTED: AtomicBool = AtomicBool::new(false);
+    if runtime != Runtime::Bun || SUPPORTED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    match bun_version_error(&runtime.executable()) {
+        None => {
+            SUPPORTED.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        Some(message) => Err(anyhow::anyhow!(message)),
     }
 }
 
@@ -106,7 +225,9 @@ pub fn proxy_id(name: &str) -> u8 {
 }
 
 pub fn proxy_name(rpc_id: u8) -> &'static str {
-    proxy_ids::PROXY_NAMES.get(rpc_id as usize - 1).copied().unwrap_or("<unknown proxy>")
+    // The ids are one-based, so 0 is no proxy; the subtraction is checked to keep a raw-from-the-wire 0 from
+    // underflowing where overflow checks are on (#632).
+    rpc_id.checked_sub(1).and_then(|index| proxy_ids::PROXY_NAMES.get(index as usize)).copied().unwrap_or("<unknown proxy>")
 }
 
 pub enum Incoming {
@@ -188,6 +309,7 @@ struct WriterState {
 /// A started extension host. Dropping it sends Terminate and kills the process.
 pub struct ExtensionHost {
     pub child: Child,
+    _job: BackgroundJob,
     writer: Arc<Mutex<WriterState>>,
     incoming: Receiver<Incoming>,
     socket_path: PathBuf,
@@ -207,6 +329,7 @@ pub struct HostOptions<'a> {
 impl ExtensionHost {
     /// Starts the host and completes the handshake with `init_data` (an `IExtensionHostInitData`).
     pub fn start(options: HostOptions, init_data: &serde_json::Value) -> anyhow::Result<Self> {
+        check_bun_version(options.runtime)?;
         #[cfg(unix)]
         let socket_path = std::env::temp_dir().join(format!("vscode-gpui-exthost-{}-{}.sock", std::process::id(), unique()));
         // A killed earlier process with the same (reused) pid leaves its socket file; bind fails with EADDRINUSE.
@@ -216,7 +339,7 @@ impl ExtensionHost {
         let socket_path = PathBuf::from(pipe::random_ipc_handle());
         let mut listener = Listener::bind(&socket_path)?;
 
-        let mut command = Command::new(options.runtime.executable());
+        let mut command = background_command(options.runtime.executable());
         command
             .args(options.runtime.runtime_args())
             .args(options.extra_args)
@@ -228,7 +351,7 @@ impl ExtensionHost {
             .env("DO_NOT_TRACK", "1")
             .envs(options.extra_env);
         hide_console(&mut command);
-        let child = command.spawn()?;
+        let (child, _job) = BackgroundJob::spawn(&mut command)?;
 
         let stream = accept_with_timeout(&mut listener, Duration::from_secs(30))?;
         let reader_stream = stream.try_clone()?;
@@ -236,7 +359,7 @@ impl ExtensionHost {
         let Inbox { sender, receiver: incoming } = options.inbox;
         spawn_reader(reader_stream, writer.clone(), sender);
 
-        let host = ExtensionHost { child, writer, incoming, socket_path, graceful: true };
+        let host = ExtensionHost { child, _job, writer, incoming, socket_path, graceful: true };
         host.expect_one_byte(MESSAGE_READY)?;
         host.send(serde_json::to_vec(init_data)?);
         host.expect_one_byte(MESSAGE_INITIALIZED)?;
@@ -314,9 +437,12 @@ impl ExtensionHost {
         let Inbox { sender, receiver: incoming } = inbox;
         spawn_reader(stream, writer.clone(), sender);
         // Windows has no sleep command: ping waits a second between its 61 echoes.
-        let child = if cfg!(windows) { Command::new("ping").args(["-n", "61", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn() } else { Command::new("sleep").arg("60").spawn() };
-        let child = child.unwrap();
-        (ExtensionHost { child, writer, incoming, socket_path: PathBuf::new(), graceful: false }, peer)
+        let (program, args): (_, &[&str]) = if cfg!(windows) { ("ping", &["-n", "61", "127.0.0.1"]) } else { ("sleep", &["60"]) };
+        let mut command = Command::new(program);
+        command.args(args).stdout(std::process::Stdio::null());
+        hide_console(&mut command);
+        let (child, _job) = BackgroundJob::spawn(&mut command).unwrap();
+        (ExtensionHost { child, _job, writer, incoming, socket_path: PathBuf::new(), graceful: false }, peer)
     }
 }
 
@@ -411,4 +537,110 @@ fn unique() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use std::io::BufRead;
+
+    use super::*;
+
+    /// Set in the copy of this test binary that plays the app: it starts a host and waits to be killed.
+    const PARENT_ROLE: &str = "EXTHOST_TEST_PARENT_ROLE";
+
+    /// The state letter of /proc/<pid>/stat, None once the process is gone.
+    fn process_state(pid: u32) -> Option<char> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(") ").and_then(|(_, rest)| rest.chars().next())
+    }
+
+    /// A host whose app is killed (Force Quit, the OOM killer) goes with it, even when its event loop never runs again
+    /// to notice: a stuck host otherwise kept allocating, alone, until the OOM killer took it (rscode#562).
+    #[test]
+    fn a_host_dies_with_its_killed_parent() {
+        assert!(setpriv().is_some(), "util-linux's setpriv is installed");
+        if std::env::var_os(PARENT_ROLE).is_some() {
+            let host = background_command("sleep").arg("60").spawn().unwrap();
+            // setpriv arms the signal before it execs the host: a parent killed earlier leaves the host to its own poll.
+            let exe = format!("/proc/{}/exe", host.id());
+            while std::fs::read_link(&exe).is_ok_and(|exe| exe.file_name().is_some_and(|name| name == "setpriv")) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            println!("host pid {}", host.id());
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let mut parent = Command::new(std::env::current_exe().unwrap())
+            .args(["linux_tests::a_host_dies_with_its_killed_parent", "--exact", "--nocapture"])
+            .env(PARENT_ROLE, "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = std::io::BufReader::new(parent.stdout.take().unwrap()).lines();
+        let host: u32 = lines.map_while(Result::ok).find_map(|line| line.strip_prefix("host pid ").map(str::to_owned)).expect("the parent started a host").parse().unwrap();
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while matches!(process_state(host), Some(state) if state != 'Z') && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let state = process_state(host);
+        if matches!(state, Some(state) if state != 'Z') {
+            let _ = Command::new("kill").args(["-9", &host.to_string()]).status();
+        }
+        assert!(matches!(state, None | Some('Z')), "the host outlived its killed parent (state {state:?})");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `bun --version` output and the gate the extension host start applies to it. The packaged app bundles
+    /// 1.4.5; an older Bun on PATH (a development run) must be refused by name, not by a missing native module.
+    #[test]
+    fn bun_versions_at_least_1_4_5_are_supported() {
+        for supported in ["1.4.5\n", "1.4.6", "1.5.0", "2.0.0", "1.4.5-canary.20240101"] {
+            assert!(bun_supported(supported), "{supported:?}");
+        }
+        for unsupported in ["1.4.4", "1.4.0\n", "1.3.9", "0.9.0", "", "no version here"] {
+            assert!(!bun_supported(unsupported), "{unsupported:?}");
+        }
+        assert_eq!(parse_version("1.42.7"), Some((1, 42, 7)));
+    }
+
+    #[test]
+    fn a_missing_bun_reports_the_version_it_needs() {
+        let exe = Path::new("bun-that-does-not-exist-42");
+        let error = bun_version_error(exe).expect("no such executable");
+        assert!(error.contains("1.4.5"), "{error}");
+        assert!(error.contains("bun-that-does-not-exist-42"), "{error}");
+    }
+
+    /// The host inherits the app's working directory; a `.env` there must not reach process.env (Bun loads it by
+    /// default, Node does not). Skipped when no supported Bun runs here.
+    #[test]
+    fn the_bun_host_does_not_load_a_dotenv_from_its_working_directory() {
+        let exe = Runtime::Bun.executable();
+        if let Some(error) = bun_version_error(&exe) {
+            eprintln!("skipped: {error}");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("rscode-dotenv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".env"), "RSCODE_DOTENV_PROBE=leaked\n").unwrap();
+        let output = Command::new(&exe)
+            .args(Runtime::Bun.runtime_args())
+            .args(["-e", "process.stdout.write(process.env.RSCODE_DOTENV_PROBE ?? 'absent')"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "absent");
+    }
+
+    #[test]
+    fn proxy_name_tolerates_rpc_id_zero() {
+        assert_eq!(proxy_name(0), "<unknown proxy>");
+    }
 }

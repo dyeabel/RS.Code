@@ -67,6 +67,28 @@ fn groups(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> (V
 }
 
 #[gpui::test]
+fn closing_an_already_closed_tab_in_an_empty_group_is_a_no_op(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("close-twice", &["a.txt"], cx);
+    workbench.update_in(cx, |workbench, window, cx| {
+        drop(workbench.close_editors(vec![0], window, cx));
+        assert!(workbench.editors.editors.is_empty());
+        drop(workbench.close_editors(vec![0], window, cx));
+        assert!(workbench.editors.editors.is_empty());
+    });
+}
+
+#[gpui::test]
+fn closing_tabs_skips_missing_indices_and_closes_each_editor_once(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("close-missing", &["a.txt", "b.txt", "c.txt"], cx);
+    workbench.update_in(cx, |workbench, window, cx| {
+        drop(workbench.close_editors(vec![2], window, cx));
+        drop(workbench.close_editors(vec![0, 2, 0], window, cx));
+        assert_eq!(workbench.editors.editors.len(), 1);
+        assert_eq!(workbench.editors.editors[0].document().name(), "b.txt");
+    });
+}
+
+#[gpui::test]
 fn split_editor_shows_the_same_model_in_a_new_group_to_the_right(cx: &mut TestAppContext) {
     let (_dir, workbench, cx) = workbench_with("split", &["a.txt"], cx);
     workbench.update(cx, |workbench, _| workbench.editors.active_mut().unwrap().move_to(Position::new(1, 3), false));
@@ -313,11 +335,40 @@ fn files_dropped_from_outside_open_in_the_group_the_overlay_shows(cx: &mut TestA
     workbench.update_in(cx, |workbench, window, cx| {
         let group = workbench.editor_group_id();
         workbench.editor_groups.drop_target = Some((group, Some(crate::editor_grid::Direction::Right)));
-        let target = workbench.drop_target_group(group).unwrap();
-        workbench.drop_external_paths(vec![dropped.clone()], target, window, cx);
+        workbench.drop_external_paths(vec![dropped.clone()], group, window, cx);
     });
     cx.run_until_parked();
     assert_eq!(groups(&workbench, cx), (vec![vec!["a.txt".to_owned()], vec!["b.txt".to_owned()]], 1));
+    assert!(workbench.read_with(cx, |workbench, _| !workbench.editors.active().unwrap().preview));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// multiEditorTabsControl.ts `onDrop`: files from outside dropped on a tab open pinned at its index, a workspace file
+/// as a file (`allowWorkspaceOpen: false`), not as a workspace in a new window; on the bar's empty space after the last tab.
+/// The drops go through the window, so the tab bar's handlers must take them before the group's drop area.
+#[gpui::test]
+fn a_workspace_file_dropped_on_a_tab_opens_as_a_file_at_that_tab(cx: &mut TestAppContext) {
+    use gpui::{point, px};
+    let (dir, workbench, cx) = workbench_with("tab-drop", &["a.txt", "b.txt"], cx);
+    let workspace = dir.join("team.code-workspace");
+    std::fs::write(&workspace, "{ \"folders\": [] }").unwrap();
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "dropped").unwrap();
+    let drop_at = |path: &Path, at, cx: &mut VisualTestContext| {
+        let paths = gpui::ExternalPaths(vec![path.to_path_buf()].into());
+        cx.simulate_event(gpui::FileDropEvent::Entered { position: at, paths });
+        cx.simulate_event(gpui::FileDropEvent::Pending { position: at });
+        cx.simulate_event(gpui::FileDropEvent::Submit { position: at });
+        cx.run_until_parked();
+        cx.update(|window, cx| drop(window.draw(cx)));
+    };
+    cx.update(|window, cx| drop(window.draw(cx)));
+    // On tab 1, b.txt: the file goes at its index.
+    drop_at(&workspace, cx.debug_bounds("tab-name-1").expect("the second tab").center(), cx);
+    // Past the last tab, b.txt now at 2: the bar's empty space.
+    drop_at(&notes, cx.debug_bounds("tab-name-2").expect("the last tab").right_center() + point(px(60.), px(0.)), cx);
+    let tabs = ["a.txt", "team.code-workspace", "b.txt", "notes.txt"].map(str::to_owned).to_vec();
+    assert_eq!(groups(&workbench, cx), (vec![tabs], 0));
     assert!(workbench.read_with(cx, |workbench, _| !workbench.editors.active().unwrap().preview));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -533,7 +584,7 @@ fn the_workspace_watermark_fills_up_from_the_other_entries(cx: &mut TestAppConte
     use super::super::editor_group_watermark::OTHER_ENTRIES;
     let registered = workbench.read_with(cx, |workbench, _| OTHER_ENTRIES.iter().filter(|entry| workbench.commands.get(entry.1).is_some()).count());
     assert_eq!(registered, 5, "every other entry's command is registered");
-    assert!(OTHER_ENTRIES.contains(&("Start Debugging", "workbench.action.debug.start", "run")));
+    assert!(OTHER_ENTRIES.contains(&("Start Debugging", "workbench.action.debug.start", "run", "vs/workbench/browser/parts/editor/editorGroupWatermark#watermark.startDebugging")));
 }
 
 /// editorDropTarget.ts `dropIntoPromptElement`: a drag over the middle of a group with a code editor says how to drop
@@ -871,5 +922,25 @@ fn closing_the_breakpoint_widget_in_another_group_removes_its_zone(cx: &mut Test
     move_active_editor_to_another_group(&workbench, cx);
     workbench.update_in(cx, |workbench, window, cx| workbench.close_breakpoint_widget(window, cx));
     assert_eq!(workbench.read_with(cx, |workbench, _| zones(workbench)), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// editorActions.ts: the default shortcuts repeat across changes of focus, with the original group still active
+/// when it moves. Plain arrows return to the editor after a Focus chord.
+#[gpui::test]
+fn keybinding_repeat_focuses_and_moves_real_editor_groups(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = workbench_with("group-repeat", &["a.txt", "b.txt"], cx);
+    run(&workbench, "workbench.action.moveEditorToRightGroup", cx);
+    let press = |keys: &str, cx: &mut VisualTestContext| cx.simulate_keystrokes(&crate::keybindings::primary_keys(keys));
+    press("secondary-k secondary-left", cx);
+    assert_eq!(groups(&workbench, cx).1, 0);
+    press("secondary-right", cx);
+    assert_eq!(groups(&workbench, cx).1, 1);
+    press("left", cx);
+    assert_eq!(groups(&workbench, cx).1, 1);
+    press("secondary-k left", cx);
+    assert_eq!(groups(&workbench, cx), (vec![vec!["b.txt".to_string()], vec!["a.txt".to_string()]], 0));
+    press("right", cx);
+    assert_eq!(groups(&workbench, cx), (vec![vec!["a.txt".to_string()], vec!["b.txt".to_string()]], 1));
     std::fs::remove_dir_all(dir).unwrap();
 }

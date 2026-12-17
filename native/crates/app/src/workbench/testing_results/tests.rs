@@ -204,6 +204,7 @@ fn an_opened_diffable_message_shows_expected_and_actual_in_a_diff_editor(cx: &mu
     workbench.update(cx, |workbench, _| workbench.pin_editor_font());
     workbench.update_in(cx, |workbench, window, _| {
         add_results(workbench);
+        workbench.settings.lock().unwrap().update_value_derived("diffEditor.diffAlgorithm", Some(&json!("advanced"))).unwrap();
         workbench.testing.results[0].append_message("c\0f\0b", "t1", json!({ "type": 0, "message": "not equal", "expected": "1\n2", "actual": "1\n3", "contextValue": null, "location": null }));
         workbench.open_results_element(&ResultsElement::Message { result: "r1".into(), task: 0, test: "c\0f\0b".into(), message: 1 });
         let tab = workbench.message_editor().expect("the message's diff editor").model_id;
@@ -213,6 +214,7 @@ fn an_opened_diffable_message_shows_expected_and_actual_in_a_diff_editor(cx: &mu
             assert_eq!(side(&diff.original_editor), Some(("vscode-test-data://results/r1/message/0/1/ExpectedOutput?c%00f%00b".to_owned(), vec!["1".to_owned(), "2".to_owned()])));
             assert_eq!(side(&diff.modified_editor), Some(("vscode-test-data://results/r1/message/0/1/ActualOutput?c%00f%00b".to_owned(), vec!["1".to_owned(), "3".to_owned()])));
             assert!(diff.embedded && !diff.inline_now);
+            assert_eq!(diff.diff.as_ref().unwrap().options.algorithm, diff::DiffAlgorithm::Package);
             assert_eq!(diff.diff.as_ref().map(|computed| computed.diff.changes.len()), Some(1));
             assert_eq!(workbench.line_numbers(diff.modified_editor.as_ref().expect("attached")), crate::workbench::editor_view::LineNumbers::On);
             // lineNumbersMinChars 5 (36px) and '2ch' (14px) decorations; the glyph margin (18px) on the original only.
@@ -363,5 +365,21 @@ fn the_results_tree_moves_its_focus_with_the_list_commands(cx: &mut TestAppConte
         run(workbench, "list.select");
         let message = InspectSubject::Message { result: "r1".into(), task: 0, test: "c\0f\0b".into(), message: 0 };
         assert_eq!((workbench.testing_view.results_selected.as_deref(), workbench.testing_view.results_subject.clone()), (Some("r1/0/c\0f\0b/message/0"), Some(message)));
+    });
+}
+
+#[gpui::test]
+fn localized_empty_run_preserves_identical_provider_output(cx: &mut TestAppContext) {
+    let (workbench, cx, _host) = workbench_with_tests("test-results-localized", TESTS, cx);
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/workbench/contrib/testing/browser/testResultsView/testResultsOutput": {"runNoOutput": "Brak danych wyjściowych."}
+    }));
+    workbench.update_in(cx, |workbench, _, _| {
+        add_results(workbench);
+        workbench.testing_view.results_subject = Some(InspectSubject::Task { result: "r1".into(), task: 0 });
+        assert!(workbench.terminal_output().unwrap().contains("Brak danych wyjściowych."));
+        let output = "The test run did not record any output.";
+        workbench.testing.results[0].append_output("t1", output, None, None);
+        assert_eq!(workbench.terminal_output().as_deref(), Some(output));
     });
 }

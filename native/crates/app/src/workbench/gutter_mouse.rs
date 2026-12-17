@@ -10,17 +10,27 @@ use super::model_events::Cursor;
 use crate::editor::{Position, Reveal, Selection};
 
 impl Workbench {
-    /// The gutter's mouse listeners for the row of `line`.
+    /// The gutter's mouse listeners for the row of `line`. A row keeps the line it was drawn with, so a message that
+    /// reaches it before the frame after an edit that shortened the model names a line that is gone (#482);
+    /// mouseTarget.ts resolves every target against the live view model, where such a row is no target at all.
     pub(super) fn gutter_mouse(&self, gutter: Div, line: usize, cx: &mut Context<Self>) -> Div {
+        let model_id = self.editors.active().expect("the gutter draws with an editor open").model_id;
         gutter
             .on_mouse_down(MouseButton::Left, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
+                if !workbench.row_line_active(model_id, line) {
+                    return;
+                }
                 window.focus(&workbench.editor_focus, cx);
                 workbench.selecting_text = Some(MouseDown { count: event.click_count, on_gutter: true });
                 workbench.gutter_line_select(line, event.modifiers, event.modifiers.shift, true, cx);
             }))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_line_number_context_menu(line, event.position, true, window, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
+                if workbench.row_line_active(model_id, line) {
+                    workbench.show_line_number_context_menu(line, event.position, true, window, cx);
+                }
+            }))
             .on_mouse_move(cx.listener(move |workbench, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left) && workbench.drag_scrolling.is_none() {
+                if event.pressed_button == Some(MouseButton::Left) && workbench.drag_scrolling.is_none() && workbench.row_line_active(model_id, line) {
                     workbench.drag_select(line, 0., event.modifiers, cx);
                 }
             }))

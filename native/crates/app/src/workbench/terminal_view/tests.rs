@@ -2,6 +2,54 @@ use super::super::Workbench;
 use gpui::{FontWeight, px, size};
 use std::path::Path;
 
+#[test]
+fn terminal_grid_skips_only_blanks_without_overlays_or_styling() {
+    use super::grid::skip_blank;
+    use ghostty_vt::{Cell, Color, Flags};
+
+    let blank = Cell::default();
+    assert!(skip_blank(&blank, false, false, false));
+    assert!(!skip_blank(&blank, true, false, false), "selection");
+    assert!(!skip_blank(&blank, false, true, false), "block cursor");
+    assert!(!skip_blank(&blank, false, false, true), "find match");
+    for cell in [
+        Cell { c: 'Я', ..Cell::default() },
+        Cell { zerowidth: vec!['\u{301}'], ..Cell::default() },
+        Cell { bg: Color::Indexed(4), ..Cell::default() },
+        Cell { flags: Flags::INVERSE, ..Cell::default() },
+        Cell { flags: Flags::UNDERLINE, ..Cell::default() },
+    ] {
+        assert!(!skip_blank(&cell, false, false, false));
+    }
+}
+
+#[test]
+fn terminal_grid_tracks_original_match_indices_across_wrapped_rows() {
+    use super::grid::match_at;
+    use ghostty_vt::{Column, Line, Point};
+
+    let at = |row, col| Point::new(Line(row), Column(col));
+    let matches = [
+        at(-4, 0)..=at(-4, 5),
+        at(-2, 4)..=at(-1, 1),
+        at(-1, 2)..=at(-1, 2),
+        at(-1, 5)..=at(0, 3),
+        at(0, 5)..=at(1, 0),
+    ];
+    let mut next = 0;
+    for row in -1..=0 {
+        // Skip a wide-character spacer as the painter does.
+        for column in [0, 1, 2, 4, 5, 6] {
+            let point = at(row, column);
+            let expected = matches.iter().position(|found| found.contains(&point));
+            assert_eq!(match_at(&matches, &mut next, point), expected, "{point:?}");
+        }
+    }
+    assert_eq!(match_at(&matches, &mut next, at(2, 0)), None);
+    assert_eq!(next, matches.len());
+    assert_eq!(match_at(&[], &mut 0, at(0, 0)), None);
+}
+
 /// terminalTabsList.ts: a row 4px in from the pane's edges (modernUI padding.css) with 8px padding (tabs.css), and its label
 /// one line of text, `┌ $(terminal) zsh`, so the icon follows the prefix's space.
 #[gpui::test]
@@ -393,4 +441,43 @@ fn the_terminal_scrollbar_drags_and_takes_track_presses(cx: &mut gpui::TestAppCo
     cx.simulate_mouse_move(point(x, track.center().y), None, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(viewport_y(&workbench, id, cx), workbench.read_with(cx, |workbench, _| workbench.terminal_view.instance(id).unwrap().term.history_size()), "the release ended the drag");
+}
+
+/// GPUI on Linux names a dead key composition after the composed keysym ("aacute"), a name with no key code, which the
+/// dispatch took for a lone modifier and dropped. xterm.js types its character from the keypress, as it does any
+/// printable key.
+#[gpui::test]
+fn a_key_without_a_key_code_types_its_character(cx: &mut gpui::TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = crate::theme::load_theme(&[themes], "Dark Modern").unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), crate::default_settings(), crate::host_sync::HostSync::new(std::sync::mpsc::channel().0), cx));
+    cx.update(|window, _| window.activate_window());
+    workbench.update_in(cx, |workbench, window, cx| workbench.execute_command("workbench.action.terminal.new", Vec::new(), window, cx));
+    cx.run_until_parked();
+    let typed = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.terminal_view.initial_hint_dismissed.contains(&workbench.terminal_view.instances[0].id));
+    assert!(!typed(cx));
+    let keystroke = gpui::Keystroke { modifiers: gpui::Modifiers::default(), key: "aacute".into(), key_char: Some("á".into()) };
+    cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+    cx.run_until_parked();
+    assert!(typed(cx), "aacute reached the terminal");
+}
+
+#[gpui::test]
+fn localized_terminal_actions_keep_the_terminal_title(cx: &mut gpui::TestAppContext) {
+    let (workbench, cx) = workbench_with_terminals(1, cx);
+    workbench.update_in(cx, |workbench, window, cx| {
+        let _pack = crate::nls::test_pack::set(serde_json::json!({
+            "vs/workbench/contrib/terminal/browser/terminalActions": {
+                "workbench.action.terminal.rename.prompt": "Podaj nazwę terminala"
+            }
+        }));
+        let terminal = workbench.terminal_view.active_instance_id().unwrap();
+        let title = workbench.terminal_view.instance(terminal).unwrap().title();
+        workbench.execute_command("workbench.action.terminal.rename", Vec::new(), window, cx);
+        let id = workbench.quick_inputs.find_id(|owner| matches!(owner, super::Owner::Terminal(super::TerminalInput::Rename(_)))).unwrap();
+        let input = workbench.quick_inputs.get(id).unwrap();
+        assert_eq!(input.prompt.as_deref(), Some("Podaj nazwę terminala"));
+        assert_eq!(input.input_box.value, title);
+    });
 }

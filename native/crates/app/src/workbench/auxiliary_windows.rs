@@ -167,6 +167,14 @@ impl Workbench {
         self.transfer_to_new_window(Transfer::Nothing, new_window_bounds(window.bounds(), None), cx);
     }
 
+    /// `AUX_WINDOW_GROUP` with `auxiliary: { compact: true }` (`newInNewWindow`): the new window opens compact, its
+    /// group showing no tabs until another editor joins it.
+    pub(super) fn open_compact_editor_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.open_empty_editor_window(window, cx);
+        let part = self.part_of_group(self.editors.id).expect("the new part holds the active group");
+        self.set_compact(part, true);
+    }
+
     pub(super) fn is_compact_part(&self, part: u32) -> bool {
         self.auxiliary_windows.windows.iter().any(|window| window.part == part && window.compact.is_some())
     }
@@ -296,8 +304,8 @@ impl Workbench {
         cx.defer(move |cx| {
             let titlebar = TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(10.), px(10.))) };
             // window.ts `WindowMinimumSize`.
-            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size: Some(size(px(400.), px(270.))), app_id: crate::product::linux_desktop_name(), window_decorations, ..Default::default() };
-            let opened = cx.open_window(options, |window, cx| {
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size: Some(size(px(400.), px(270.))), app_id: crate::product::linux_desktop_name(), icon: crate::app_icon::window_icon(), window_decorations, ..Default::default() };
+            let opened = cx.open_window_sync(options, |window, cx| {
                 let closing = workbench.clone();
                 window.on_window_should_close(cx, move |_, cx| {
                     let _ = closing.update(cx, |workbench, cx| {
@@ -317,6 +325,8 @@ impl Workbench {
                     _activation: cx.observe_window_activation(window, move |_, window, cx| {
                         if window.is_window_active() {
                             let _ = activated.update(cx, |workbench, cx| workbench.window_activated(Some(part), cx));
+                        } else {
+                            let _ = activated.update(cx, |workbench, _| workbench.cancel_keybinding_repeat());
                         }
                     }),
                 })
@@ -339,6 +349,7 @@ impl Workbench {
     /// auxiliaryEditorPart.ts `close` (`doClose(true)`), when the window closes: its editors that would ask before
     /// closing (dirty ones) move to the main part's active group, the others close, and the part goes.
     pub(super) fn close_auxiliary_window(&mut self, part: u32, cx: &mut Context<Self>) {
+        self.cancel_keybinding_repeat();
         if !self.auxiliary_windows.windows.iter().any(|window| window.part == part) {
             return;
         }
@@ -432,7 +443,7 @@ impl Workbench {
     }
 
     /// contextkeys.ts `IsAuxiliaryWindowFocusedContext`, and the auxiliary part's `IsAuxiliaryWindowContext`.
-    pub(super) fn auxiliary_window_context(&self, window: &Window, context: &mut std::collections::HashMap<String, Value>) {
+    pub(super) fn auxiliary_window_context(&self, window: &Window, context: &mut crate::contextkey::KeyContext) {
         let auxiliary = self.auxiliary_part_of_window(window).is_some();
         context.insert("isAuxiliaryWindowFocusedContext".into(), json!(auxiliary));
         context.insert("isAuxiliaryWindow".into(), json!(auxiliary));
@@ -469,6 +480,8 @@ impl Workbench {
             .bg(self.color("editor.background"))
             .text_color(self.color("foreground"))
             .text_size(px(13.))
+            .capture_any_mouse_down(cx.listener(|workbench, _, _, _| workbench.cancel_keybinding_repeat()))
+            .on_modifiers_changed(cx.listener(|workbench, event: &gpui::ModifiersChangedEvent, _, _| workbench.repeat_modifiers_changed(event.modifiers)))
             .capture_key_up(cx.listener(|workbench, event: &gpui::KeyUpEvent, _, cx| workbench.key_up(event, cx)))
             .on_key_down(cx.listener(Self::tab_key_down))
             .child(title_bar)
@@ -540,11 +553,12 @@ impl Workbench {
         let action_widget = self.action_widget(window, cx);
         let hover = self.hover_widget(window, cx);
         let mut overlays: Vec<AnyElement> = Vec::new();
-        overlays.extend(quick_input.map(|widget| div().absolute().top_0().left_0().child(widget).into_any_element()));
-        overlays.extend(context_menu);
-        overlays.extend(dialog);
-        overlays.extend(action_widget);
-        overlays.extend(hover);
+        overlays.extend(quick_input.map(|widget| super::webview_panels::over_webviews(div().absolute().top_0().left_0().child(widget))));
+        overlays.extend(context_menu.map(super::webview_panels::over_webviews));
+        overlays.extend(dialog.map(super::webview_panels::over_webviews));
+        overlays.extend(action_widget.map(super::webview_panels::over_webviews));
+        // As the main window's, above the overlays it belongs to (a dialog's close button) and the webviews.
+        overlays.extend(hover.map(super::webview_panels::over_webviews));
         overlays
     }
 

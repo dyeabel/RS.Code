@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{ALL_API_PROPOSALS, Environment, ProposedApi, enabled_proposed_api};
+use super::{ALL_API_PROPOSALS, Environment, ProposedApi, argv_json_arguments, enabled_proposed_api};
 
 fn built(quality: Option<&str>, is_extension_development: bool, enabled_proposed_api: Option<Vec<String>>) -> ProposedApi {
     ProposedApi::new(&Environment { is_built: true, is_extension_development, quality, enabled_proposed_api }, &json!({ "pub.listed": ["activeComment"] }))
@@ -24,8 +24,35 @@ fn reads_the_extensions_of_enable_proposed_api() {
 }
 
 #[test]
+fn argv_json_enables_the_proposals_of_the_extensions_it_lists() {
+    let dir = std::env::temp_dir().join(format!("argv-enable-proposed-api-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("argv.json");
+    let read = |content: &str| {
+        std::fs::write(&file, content).unwrap();
+        argv_json_arguments(&file)
+    };
+    // As upstream, ids that are empty or no strings are skipped.
+    let arguments = read("{\n\t// comment\n\t\"enable-proposed-api\": [\"Pub.User\", \"\", 1, \"pub.second\"],\n}\n");
+    assert_eq!(arguments, ["--enable-proposed-api", "Pub.User", "--enable-proposed-api", "pub.second"]);
+    // They add to the command line's.
+    let args = [vec!["app".to_string(), "--enable-proposed-api=a.b".to_string()], arguments].concat();
+    let enabled = enabled_proposed_api(&args);
+    assert_eq!(enabled, Some(vec!["a.b".into(), "Pub.User".into(), "pub.second".into()]));
+    let stable = built(Some("stable"), false, enabled);
+    assert_eq!(enabled_after(&stable, extension("pub.user", false, &["activeComment"])).0, json!(["activeComment"]));
+    assert_eq!(enabled_after(&stable, extension("pub.other", false, &["activeComment"])).0, json!([]));
+    // Only the bare command line flag enables every extension: an empty array, another type or no key add nothing.
+    for content in ["{ \"enable-proposed-api\": [] }", "{ \"enable-proposed-api\": true }", "{ \"enable-proposed-api\": \"pub.user\" }", "{ \"locale\": \"en\" }", ""] {
+        assert_eq!(read(content), Vec::<String>::new(), "{content}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(argv_json_arguments(&file), Vec::<String>::new());
+}
+
+#[test]
 fn reads_every_proposal_that_exists() {
-    assert_eq!(ALL_API_PROPOSALS.len(), 190);
+    assert_eq!(ALL_API_PROPOSALS.len(), 192);
     assert!(ALL_API_PROPOSALS.contains("activeComment"));
 }
 

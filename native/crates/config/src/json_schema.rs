@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::model::is_override_key;
 use crate::registry::{Registry, Scope};
 
-/// The schemas the settings schemas `$ref`, as the reference serves them (compressed), dumped by port/tools/dump-settings
+/// The schemas the settings schemas `$ref`, as the reference serves them (compressed), dumped by port/tools/generate/dump-settings
 /// with its built-in extensions; `referenced_schema` adds the installed extensions' contributions.
 pub const REFERENCED_SCHEMAS: [(&str, &str); 10] = [
     ("vscode://schemas/workbench-colors", include_str!("../schemas/workbench-colors.json")),
@@ -24,9 +24,7 @@ pub const REFERENCED_SCHEMAS: [(&str, &str); 10] = [
     // snippets.contribution.ts: configuration-editing's jsonValidation names them for snippets files.
     ("vscode://schemas/snippets", include_str!("../schemas/snippets.json")),
     ("vscode://schemas/global-snippets", include_str!("../schemas/global-snippets.json")),
-    // extensionsFileTemplate.ts `ExtensionsConfigurationSchema`, which extensions.contribution.ts registers and
-    // configuration-editing's jsonValidation names for .vscode/extensions.json (rscode#450). Written as
-    // `JSON.stringify` gives it; `referenced_schema` compresses it as `getSchemaContent` does.
+    // extensionsFileTemplate.ts `ExtensionsConfigurationSchema`: configuration-editing's jsonValidation names it for .vscode/extensions.json.
     ("vscode://schemas/extensions", include_str!("../schemas/extensions.json")),
 ];
 
@@ -329,7 +327,7 @@ pub const KEYBINDINGS_SCHEMA_ID: &str = "vscode://schemas/keybindings";
 pub const INLINE_COMPLETION_PROVIDERS_SCHEMA_ID: &str = "vscode://schemas/inlineCompletionProviderIdArgs";
 
 /// keybindingService.ts `KeybindingsJsonSchema.updateSchema`: the reference's schema for its core commands, dumped by
-/// port/tools/dump-settings, with the extensions' commands added to the command names and
+/// port/tools/generate/dump-settings, with the extensions' commands added to the command names and
 /// codeActionsContribution.ts `getKeybindingSchemaAdditions` built from the provided code action kinds.
 pub fn keybindings_schema(registry: &Registry) -> Value {
     let mut schema: Value = serde_json::from_str(include_str!("../schemas/keybindings.json")).expect("keybindings.json is JSON");
@@ -371,6 +369,7 @@ pub fn settings_schemas(registry: &Registry, in_workspace: bool) -> Vec<(&'stati
     let mut all = Map::new();
     let mut by_scope: HashMap<Scope, Map<String, Value>> = HashMap::new();
     let mut resource_language = Map::new();
+    let mut layout = Map::new();
     for key in registry.keys() {
         let property = registry.property(key).expect("a registered key");
         if is_override_key(key) {
@@ -379,6 +378,9 @@ pub fn settings_schemas(registry: &Registry, in_workspace: bool) -> Vec<(&'stati
         }
         let mut schema = (*property.schema).clone();
         schema["default"] = property.default.clone();
+        if registry.is_layout_overridable(key) {
+            layout.insert(key.clone(), schema.clone());
+        }
         all.insert(key.clone(), schema.clone());
         if property.scope == Scope::LanguageOverridable {
             resource_language.insert(key.clone(), schema.clone());
@@ -453,6 +455,7 @@ pub fn settings_schemas(registry: &Registry, in_workspace: bool) -> Vec<(&'stati
         ("vscode://schemas/settings/machine", settings_schema(properties(&[Scope::ApplicationMachine, Scope::Machine, Scope::MachineOverridable, Scope::Window, Scope::Resource]))),
         ("vscode://schemas/settings/workspace", workspace),
         ("vscode://schemas/settings/folder", folder),
+        ("vscode://schemas/settings/layout", json!({ "properties": layout, "additionalProperties": true, "allowTrailingCommas": true, "allowComments": true })),
         ("vscode://schemas/settings/configurationDefaults", config_defaults),
     ]
 }

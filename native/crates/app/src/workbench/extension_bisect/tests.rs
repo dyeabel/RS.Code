@@ -83,7 +83,7 @@ fn disabled(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> 
     workbench.read_with(cx, |workbench, _| {
         let viewlet = &workbench.extensions_viewlet;
         let disabled = workbench.local_extensions().into_iter().filter(|extension| extension.enablement == EnablementState::DisabledByEnvironment);
-        let startup = crate::workbench::extensions_view::disabled_at_startup(&viewlet.installed, &mut Storage::in_memory(), None, &[], viewlet.bisect.as_ref(), None);
+        let startup = crate::workbench::extensions_view::disabled_at_startup(&viewlet.installed, &mut Storage::in_memory(), None, &[], false, &[], viewlet.bisect.as_ref(), None);
         let disabled: Vec<String> = disabled.map(|extension| extension.local.unwrap().id).collect();
         assert_eq!(disabled, startup, "the window and the host leave out the same extensions");
         disabled

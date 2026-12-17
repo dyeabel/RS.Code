@@ -138,7 +138,7 @@ fn the_more_actions_menu_shows_view_and_sort(cx: &mut TestAppContext) {
     let titles = |cx: &mut VisualTestContext| {
         workbench.update_in(cx, |workbench, window, _| {
             let mut context = workbench.key_context(window);
-            workbench.scm_view_context(context.keys_mut());
+            workbench.scm_view_context(&mut context);
             let actions = super::flatten_submenus(workbench.menu_actions_outside(MenuId::ScmTitle, "navigation", &context));
             actions.into_iter().filter_map(|action| match action {
                 MenuAction::Command { id, checked, enabled, .. } => Some((id, checked, enabled)),
@@ -153,7 +153,7 @@ fn the_more_actions_menu_shows_view_and_sort(cx: &mut TestAppContext) {
     // scmViewPane.ts `Menus.Repositories`: a toggle per repository, then the sort keys and selection modes.
     let repositories = workbench.update_in(cx, |workbench, window, _| {
         let mut context = workbench.key_context(window);
-        workbench.scm_view_context(context.keys_mut());
+        workbench.scm_view_context(&mut context);
         workbench.menu_actions_outside(MenuId::ScmRepositories, "", &context)
     });
     let checked: Vec<(String, bool)> = repositories.into_iter().filter_map(|action| match action {
@@ -170,7 +170,7 @@ fn the_more_actions_menu_shows_view_and_sort(cx: &mut TestAppContext) {
     workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("workbench.scm.action.collapseAllRepositories", Vec::new(), window, cx)));
     let context = workbench.update_in(cx, |workbench, window, _| {
         let mut context = workbench.key_context(window);
-        workbench.scm_view_context(context.keys_mut());
+        workbench.scm_view_context(&mut context);
         context
     });
     assert_eq!(context["scmViewAreAllRepositoriesCollapsed"], json!(true));
@@ -518,7 +518,7 @@ fn the_active_resource_has_changes_while_a_group_lists_it(cx: &mut TestAppContex
 fn git_1_148_scm_welcome_and_open_merge_editor_follow_their_context_keys() {
     use crate::workbench::views_welcome::{SCM_VIEW, view_contents, visible_contents};
     let git = exthost::scan::scan_extension(&Path::new(env!("VSCODE_SRC")).join("extensions/git"), true).unwrap();
-    let context = |opening: bool| std::collections::HashMap::from([("config.git.enabled".to_string(), json!(true)), ("git.openingLocation".to_string(), json!(opening)), ("git.activeResourceHasMergeConflicts".to_string(), json!(true))]);
+    let context = |opening: bool| crate::contextkey::KeyContext::from_iter([("config.git.enabled".to_string(), json!(true)), ("git.openingLocation".to_string(), json!(opening)), ("git.activeResourceHasMergeConflicts".to_string(), json!(true))]);
     let contents = view_contents(SCM_VIEW, std::slice::from_ref(&git));
     let shown = |opening: bool| visible_contents(&contents, &context(opening).into()).into_iter().any(|content| content.content == "Opening the Git repository...");
     assert!(shown(true));
@@ -539,4 +539,25 @@ fn scm_repositories_sorted_by_path_keep_nested_ones_after_their_parent(cx: &mut 
         workbench.scm_repositories().iter().map(|provider| provider.handle).collect::<Vec<_>>()
     });
     assert_eq!(order, [2, 1, 0]);
+}
+
+#[test]
+fn scm_menus_use_the_owning_views_keys() {
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/workbench/contrib/scm/browser/scmViewPane": {
+            "repositorySingleSelectionMode": "Wybierz jedno repozytorium",
+            "setTreeViewMode": "Drzewo zmian"
+        },
+        "vs/workbench/contrib/scm/browser/scmHistoryViewPane": { "setTreeViewMode": "Drzewo historii" },
+        "vs/workbench/contrib/scm/browser/scm.contribution": { "open in integrated terminal": "Otwórz w zintegrowanym terminalu" }
+    }));
+    let items = super::menu_items();
+    let has = |menu, title: &str| items.iter().any(|item| item.menu == menu && item.title == title);
+    for menu in [MenuId::ScmRepositories, MenuId::ScmSourceControlTitle] {
+        assert!(has(menu, "Wybierz jedno repozytorium"));
+        assert!(has(menu, "Select Multiple Repositories"));
+    }
+    assert!(has(MenuId::ScmViewSort, "Drzewo zmian"));
+    assert!(has(MenuId::ScmHistoryTitle, "Drzewo historii"));
+    assert!(has(MenuId::ScmSourceControl, "Otwórz w zintegrowanym terminalu"));
 }

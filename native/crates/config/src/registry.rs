@@ -106,10 +106,10 @@ pub struct Registry {
     cached_context_keys: Option<Arc<HashMap<String, Value>>>,
 }
 
-/// The core settings of VS Code 1.147.0 as its registry holds them, dumped with port/tools/dump-settings.
+/// The core settings of VS Code 1.147.0 as its registry holds them, dumped with port/tools/generate/dump-settings.
 const CORE_SETTINGS: &str = include_str!("../core-settings.json");
 /// The core settings a `stable` build registers differently (`product.quality` gates their default or `included`),
-/// dumped with port/tools/dump-settings; null for one it does not register.
+/// dumped with port/tools/generate/dump-settings; null for one it does not register.
 const STABLE_SETTINGS: &str = include_str!("../core-settings-stable.json");
 /// RSCode's own settings, in the same shape.
 const PORT_SETTINGS: &str = include_str!("../port-settings.json");
@@ -398,6 +398,16 @@ impl Registry {
             if js_truthy(&schema["agentHost"]) {
                 report(CollectorMessage::Error(format!("Extension '{extension_id}' CANNOT use the 'agentHost' property on configuration '{key}'.")));
             }
+            // 1.151.0 (#352790): only core settings can let a named layout define them; the property is deleted.
+            let schema = match js_truthy(&schema["layoutOverridable"]) {
+                true => {
+                    report(CollectorMessage::Error(format!("Extension '{extension_id}' CANNOT use the 'layoutOverridable' property on configuration '{key}'.")));
+                    let mut schema = schema.clone();
+                    schema.as_object_mut().expect("checked to be an object").remove("layoutOverridable");
+                    std::borrow::Cow::Owned(schema)
+                }
+                false => std::borrow::Cow::Borrowed(schema),
+            };
             accepted.push((key.clone(), schema));
         }
         let sub_nodes = &node["allOf"];
@@ -407,10 +417,10 @@ impl Registry {
         for (key, schema) in accepted {
             // `included: false` goes to the excluded properties, which only policies and experiments read.
             if schema["included"] == false {
-                self.excluded.insert(key, Arc::new(schema.clone()));
+                self.excluded.insert(key, Arc::new(schema.into_owned()));
                 continue;
             }
-            let mut schema = schema.clone();
+            let mut schema = schema.into_owned();
             schema["section"] = section.clone();
             let scope = schema["scope"].as_str().map_or(Scope::Window, Scope::parse);
             let restricted = schema["restricted"].as_bool().unwrap_or_else(|| restricted.contains(&key.as_str()));
@@ -481,6 +491,15 @@ impl Registry {
         }
     }
 
+    /// Core properties as a workbench contribution registers them, for tests of what only core settings may declare.
+    #[cfg(test)]
+    pub(crate) fn register_core_properties(&mut self, properties: &Value) {
+        for (key, schema) in properties.as_object().into_iter().flatten() {
+            let default = schema.get("default").cloned();
+            self.insert(key.clone(), Property { scope: Scope::Window, restricted: false, default: Value::Null, default_default: default, source: None, schema: Arc::new(schema.clone()) });
+        }
+    }
+
     fn insert(&mut self, key: String, property: Property) {
         self.cached_default_model = None;
         self.cached_context_keys = None;
@@ -522,6 +541,11 @@ impl Registry {
 
     pub fn property(&self, key: &str) -> Option<&Property> {
         self.properties.get(key)
+    }
+
+    /// configuration.ts `isLayoutOverridableSetting` (1.151.0): a named layout can define the setting's value.
+    pub fn is_layout_overridable(&self, key: &str) -> bool {
+        self.properties.get(key).is_some_and(|property| property.schema["layoutOverridable"] == true)
     }
 
     /// Registered keys in registration order.

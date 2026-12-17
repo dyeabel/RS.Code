@@ -1,6 +1,6 @@
 # Documents
 
-[ARCHITECTURE.md](../ARCHITECTURE.md) is the map of the whole project. Read it first. Each file here goes one level deeper into one area, in the same style: what is where, why, the invariants, and what not to do. A file cites code as a path plus a symbol. If a cited path or symbol is gone, `bun port/tools/docs-check.ts` fails.
+[ARCHITECTURE.md](../ARCHITECTURE.md) is the map of the whole project. Read it first. Each file here goes one level deeper into one area, in the same style: what is where, why, the invariants, and what not to do. A file cites code as a path plus a symbol. If a cited path or symbol is gone, `bun port/tools/ci/docs-check.ts` fails.
 
 The state of the work, per upstream folder, is not here. It is in `port/ledger.md` and `port/ledger/`, with the decisions and measurements in `port/notes.md`. The words the port uses for its own parts are in [GLOSSARY.md](../GLOSSARY.md).
 
@@ -28,7 +28,7 @@ Find the row of the code you are about to change and read its file before the fi
 | `unsafe` code, FFI, a raw pointer, a `Send` or `Sync` impl | [memory-safety.md](memory-safety.md) |
 | A `render`, `key_context`, a list row, tokenization, startup | [performance.md](performance.md) |
 | A new view, a role or label, focus, an announcement, a High Contrast color | [accessibility.md](accessibility.md) |
-| `port/tools/package-app`, `app/src/update.rs`, `port/product.json`, `.github/workflows`: packages, signing, the update feed | [packaging.md](packaging.md) |
+| `port/tools/macos/package-app`, `app/src/update.rs`, `port/product.json`, `.github/workflows`: packages, signing, the update feed | [packaging.md](packaging.md) |
 | Any test, a comparison with the reference, CI | [testing.md](testing.md) |
 
 ## Reuse before adding
@@ -37,6 +37,7 @@ Before you write a helper, look for its home here. Each row is the one place the
 
 | Need | Home |
 |---|---|
+| README progress charts | `port/tools/lib/readme-chart.ts::writeChart` |
 | Theme color by upstream's key | `app/src/workbench.rs::color`, with a fallback `app/src/workbench.rs::foreground_or` |
 | Mix, fade or parse a color, or tell a light one (`Color.isLighter`) | `app/src/theme.rs::color_mix`, `app/src/theme.rs::parse_hex`, `app/src/theme.rs::is_lighter` |
 | Codicon or product icon | `app/src/workbench.rs::icon`, with its own style `app/src/workbench.rs::styled_icon` |
@@ -68,6 +69,7 @@ Before you write a helper, look for its home here. Each row is the one place the
 | Stored UI state | `storage/src/lib.rs::Storage`, under upstream's key and scope |
 | Localized string | `app/src/nls.rs::localize_in` |
 | Call the extension host | `app/src/host_sync.rs::HostSync` ([extension-host.md](extension-host.md)) |
+| Start a background worker with no console children | `exthost/src/lib.rs::BackgroundJob::spawn_leaf` ([platform.md](platform.md)) |
 | Search, look up or download an extension | `exthost/src/stores/mod.rs::Stores`, never one store's client ([extensions.md](extensions.md), "Stores") |
 | Edit text and tell the host | `app/src/editor/edit.rs::execute_edits`, then `app/src/workbench/model_events.rs::model_content_changed` |
 | Screen reader announcement, sound signal | `app/src/workbench/accessibility.rs::aria_alert`, `app/src/workbench/accessibility.rs::aria_status`, `app/src/workbench/accessibility.rs::play_signal` |
@@ -94,6 +96,7 @@ A model knows the stock library. The port uses a fork, a pin or only a part of i
 | libghostty-vt | The terminal screen, from a fork of libghostty-rs pinned by commit in `native/crates/ghostty_vt/Cargo.toml`. It needs Zig 0.17 to build. Its key encoder is not used. | [terminal.md](terminal.md) |
 | Web views | No wry. Each OS has its own: WKWebView, WebKitGTK, WebView2. | [webviews.md](webviews.md) |
 | Oniguruma | TextMate grammars run on `onig`, not on the `regex` crate: the grammars need its syntax. `onig` is a copy in `native/vendor/onig` where a search error, such as the backtracking retry limit, reads as no match instead of a panic. | [editor.md](editor.md); `native/vendor/README.md` |
+| notify | File watching runs on `notify` 9.0.0, a copy in `native/vendor/notify`: on macOS a failed `FSEventStreamCreate` fails the watch instead of freeing the stream context twice. | [files-and-search.md](files-and-search.md); `native/vendor/README.md` |
 | tree-sitter | Grammars are wasm modules, not native libraries: the `tree-sitter` crate runs them on wasmtime (feature `wasm`), one engine for every grammar and one store per parser, the parsers pooled. VS Code's queries name TextMate scopes directly, so their capture names are the scopes the themes match. | [tree-sitter.md](tree-sitter.md) |
 | SQLite | `rusqlite`, reading and writing upstream's `state.vscdb` format. | [settings-and-storage.md](settings-and-storage.md) |
 
@@ -108,4 +111,4 @@ A model knows the stock library. The port uses a fork, a pin or only a part of i
 - One paragraph per source line. Short sentences. 50 to 110 lines for an area.
 - An area document ends with `## Check a change`: the narrowest commands that fail on a mistake in the area.
 - A new document gets a row in "Change touches, read". A new shared helper gets a row in "Reuse before adding".
-- Then run `bun port/tools/docs-check.ts`.
+- Then run `bun port/tools/ci/docs-check.ts`.

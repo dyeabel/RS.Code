@@ -2,8 +2,8 @@
 
 use super::*;
 
-fn titles(value: &str, has_installed: bool) -> Vec<&'static str> {
-    visible_views(value, has_installed, true, false).iter().map(|view| view.title).collect()
+fn titles(value: &str, has_installed: bool) -> Vec<std::borrow::Cow<'static, str>> {
+    visible_views(value, has_installed, true, false).into_iter().map(|view| view.title).collect()
 }
 
 #[test]
@@ -28,14 +28,14 @@ fn searches_pick_their_views() {
     assert_eq!(titles("@builtin", true), ["Features", "Themes", "Programming Languages"]);
     assert_eq!(titles("@builtin json", true), ["Builtin"]);
     assert_eq!(titles("@recommended", true), ["Workspace Recommendations", "Other Recommendations"]);
-    assert_eq!(visible_views("@recommended", true, false, false).iter().map(|view| view.title).collect::<Vec<_>>(), ["Other Recommendations"]);
+    assert_eq!(visible_views("@recommended", true, false, false).into_iter().map(|view| view.title).collect::<Vec<_>>(), ["Other Recommendations"]);
     assert_eq!(titles("@restartrequired", true), ["Restart Required"]);
     assert_eq!(titles("@contribute:themes", true), ["Installed"]);
 }
 
 #[test]
 fn a_virtual_workspace_adds_its_unsupported_views() {
-    let titles = |virtual_workspace: bool| visible_views("@workspaceUnsupported", true, true, virtual_workspace).iter().map(|view| view.title).collect::<Vec<_>>();
+    let titles = |virtual_workspace: bool| visible_views("@workspaceUnsupported", true, true, virtual_workspace).into_iter().map(|view| view.title).collect::<Vec<_>>();
     assert_eq!(titles(false), ["Disabled in Restricted Mode", "Limited in Restricted Mode"]);
     assert_eq!(titles(true), ["Disabled in Restricted Mode", "Limited in Restricted Mode", "Disabled in Virtual Workspaces", "Limited in Virtual Workspaces"]);
     let view = visible_views("@workspaceUnsupported:virtualPartial", true, true, true).into_iter().find(|view| view.title == "Disabled in Virtual Workspaces").unwrap();
@@ -202,4 +202,27 @@ fn copied_extension_info_names_its_store_and_skips_a_missing_link() {
     let linkless = Extension { gallery: Some(GalleryExtension { detail_link: String::new(), ..gallery }), ..extension };
     assert_eq!(last_line(&linkless), "Publisher: Pub");
     assert_eq!(gallery_link(&linkless), None, "Copy Link copies nothing for it");
+}
+
+/// extensionEnablementService.ts `_isDisabledInEnv`: `--disable-extensions` keeps every user extension out of the
+/// window and leaves the built-in ones, and `--disable-extension <id>` names one whatever its origin. Neither is
+/// written to storage, so the extensions the host starts with are the only place the flags can take effect.
+#[test]
+fn the_command_line_flags_disable_extensions_at_startup() {
+    let dir = std::env::temp_dir().join(format!("rscode-disable-in-env-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let scan = |name: &str, is_builtin: bool| {
+        let folder = dir.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = serde_json::json!({ "name": name, "publisher": "test", "version": "1.0.0", "engines": { "vscode": "*" } });
+        std::fs::write(folder.join("package.json"), manifest.to_string()).unwrap();
+        exthost::scan::scan_extension(&folder, is_builtin).unwrap()
+    };
+    let extensions = [scan("one", false), scan("two", false), scan("builtin", true)];
+    let disabled = |disabled_in_env: &[String], disable_all: bool| disabled_at_startup(&extensions, &mut storage::Storage::in_memory(), None, disabled_in_env, disable_all, &[], None, None);
+    assert!(disabled(&[], false).is_empty(), "no flag leaves every extension enabled");
+    assert_eq!(disabled(&[], true), ["test.one", "test.two"], "--disable-extensions keeps the built-in extensions");
+    assert_eq!(disabled(&["test.TWO".to_owned()], false), ["test.two"], "--disable-extension matches the id ignoring case");
+    assert_eq!(disabled(&["test.builtin".to_owned()], false), ["test.builtin"], "--disable-extension names a built-in extension too");
+    let _ = std::fs::remove_dir_all(&dir);
 }

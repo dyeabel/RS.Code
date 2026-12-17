@@ -367,3 +367,20 @@ fn multi_line_pastes_follow_the_paste_warning() {
         ("Are you sure you want to paste 4 lines of text into the terminal?".into(), "Preview:\n123456789012345678901234567890…\nb\nc\n…".into())
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn localized_exit_reorders_arguments_without_changing_shell_input() {
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/workbench/contrib/terminal/browser/terminalInstance": {
+            "launchFailed.exitCodeAndCommandLine": "Kod {1}, polecenie {0}",
+            "terminated.exitCodeAndCommandLine": "Kod {1}, polecenie {0}"
+        }
+    }));
+    let script = r#"IFS= read -r line && [ "$line" = 'Kill Terminal {1} ż' ] && exit 17; exit 1"#;
+    let (mut instance, receiver) = TerminalInstance::new(1, shell(script, ""), 80, 5, Config::default());
+    instance.send_text("Kill Terminal {1} ż", true);
+    run_to_exit(&mut instance, receiver.expect("the shell spawned"), &dark_colors());
+    assert_eq!(instance.exit_code, Some(Some(17)));
+    assert_eq!(instance.exit_message(17), Some(format!("Kod 17, polecenie /bin/sh '-c', '{script}'")));
+}

@@ -123,13 +123,13 @@ impl Workbench {
     fn pick_snippet(&mut self, mut snippets: Vec<Snippet>, window: &mut Window, cx: &mut Context<Self>) {
         snippets.sort_by_key(|snippet| snippet.snippet_source);
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some("Select a snippet".into());
+        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetPicker#pick.placeholder"), "Select a snippet").into_owned());
         input.match_on_detail = true;
         input.ignore_focus_out = false;
         input.keep_scroll_position = true;
         let items = self.snippet_picks(&snippets);
         if items.is_empty() {
-            input.validation_message = Some("No snippet available".into());
+            input.validation_message = Some(crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetPicker#pick.noSnippetAvailable"), "No snippet available").into_owned());
         }
         input.set_items(items);
         let id = self.quick_inputs.add(input, Owner::Snippets(SnippetPicker { snippets }));
@@ -143,9 +143,9 @@ impl Workbench {
         for (handle, snippet) in snippets.iter().enumerate() {
             if previous.is_none_or(|previous| previous.snippet_source != snippet.snippet_source || previous.source != snippet.source) {
                 let label = match snippet.snippet_source {
-                    SnippetSource::User => "User Snippets".to_owned(),
+                    SnippetSource::User => crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetPicker#sep.userSnippet"), "User Snippets").into_owned(),
                     SnippetSource::Extension => snippet.source.clone(),
-                    SnippetSource::Workspace => "Workspace Snippets".to_owned(),
+                    SnippetSource::Workspace => crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetPicker#sep.workspaceSnippet"), "Workspace Snippets").into_owned(),
                 };
                 entries.push(Entry::Separator(Some(label)));
             }
@@ -154,9 +154,9 @@ impl Workbench {
             let mut item = Item { handle: handle as i64, detail: Some(detail), ..label_item(label) };
             if snippet.snippet_source == SnippetSource::Extension {
                 let enabled = self.snippet_enabled(snippet);
-                let (codicon, tooltip) = if enabled { ("eye-closed", "Hide from IntelliSense") } else { ("eye", "Show in IntelliSense") };
+                let (codicon, tooltip) = if enabled { ("eye-closed", crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetPicker#disableSnippet"), "Hide from IntelliSense")) } else { ("eye", crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetPicker#enable.snippet"), "Show in IntelliSense")) };
                 if !enabled {
-                    item.description = Some("(hidden from IntelliSense)".into());
+                    item.description = Some(crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetPicker#isDisabled"), "(hidden from IntelliSense)").into_owned());
                 }
                 item.buttons = vec![Button { handle: 0, codicon: Some(codicon.into()), tooltip: Some(tooltip.into()), ..Button::default() }];
             }
@@ -222,7 +222,7 @@ impl Workbench {
             entries.push(Entry::Item(Item { handle: handle as i64, detail, ..label_item(label) }));
         }
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some("Select a snippet".into());
+        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/fileTemplateSnippets#placeholder"), "Select a snippet").into_owned());
         input.match_on_detail = true;
         input.set_items(entries);
         let picked = self.choose(input, window, cx);
@@ -277,7 +277,7 @@ impl Workbench {
                         scope_names.push(name.clone());
                     }
                 }
-                let description = if scope_names.is_empty() { "(global)".to_owned() } else { format!("({})", scope_names.join(", ")) };
+                let description = if scope_names.is_empty() { crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#global.scope"), "(global)").into_owned() } else { format!("({})", scope_names.join(", ")) };
                 let mut item = Item { description: Some(description), ..label_item(&label) };
                 // Files of the same name show their source and path.
                 if let Some(source) = file.data.first().map(|snippet| snippet.source.clone()) {
@@ -326,13 +326,13 @@ impl Workbench {
         let mut rows: Vec<(Option<Item>, Option<ConfigurePick>)> = Vec::new();
         let has_existing = !existing.is_empty();
         if has_existing {
-            rows.push((None, Some(ConfigurePick::New(PathBuf::new(), "Existing Snippets".into()))));
+            rows.push((None, Some(ConfigurePick::New(PathBuf::new(), crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#group.global"), "Existing Snippets").into_owned()))));
         }
         rows.extend(existing.into_iter().map(|(item, pick)| (Some(item), Some(pick))));
-        rows.push((None, Some(ConfigurePick::New(PathBuf::new(), "New Snippets".into()))));
-        rows.push((Some(label_item("New Global Snippets file...")), Some(ConfigurePick::New(user_folder.clone(), "global".into()))));
+        rows.push((None, Some(ConfigurePick::New(PathBuf::new(), crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.global.sep"), "New Snippets").into_owned()))));
+        rows.push((Some(label_item(&crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.global"), "New Global Snippets file..."))), Some(ConfigurePick::New(user_folder.clone(), "global".into()))));
         for (name, path) in folders {
-            rows.push((Some(label_item(&format!("New Snippets file for '{name}'..."))), Some(ConfigurePick::New(path.join(".vscode"), format!("{name} workspace")))));
+            rows.push((Some(label_item(&crate::nls::localize_args("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.folder", "New Snippets file for '{0}'...", &[&name]))), Some(ConfigurePick::New(path.join(".vscode"), format!("{name} workspace")))));
         }
         rows.extend(future.into_iter().map(|(item, pick)| (Some(item), Some(pick))));
         let mut entries = Vec::new();
@@ -348,7 +348,7 @@ impl Workbench {
             }
         }
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some("Select Snippets File or Create Snippets".into());
+        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#openSnippet.pickLanguage"), "Select Snippets File or Create Snippets").into_owned());
         input.match_on_description = true;
         input.set_items(entries);
         let picked = self.choose(input, window, cx);
@@ -383,7 +383,7 @@ impl Workbench {
     fn ask_snippet_file_name(&mut self, folder: PathBuf, scope: String, window: &mut Window, cx: &mut Context<Self>) {
         let _ = std::fs::create_dir_all(&folder);
         let mut input = QuickInput::new(0, Kind::InputBox);
-        input.placeholder = Some("Type snippet file name".into());
+        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#name"), "Type snippet file name").into_owned());
         let id = self.quick_inputs.add(input, Owner::SnippetFileName(SnippetFileInput { folder, scope }));
         self.show_quick_input(id, window, cx);
         self.flush_quick_input_events(window, cx);
@@ -435,7 +435,7 @@ impl Workbench {
             let options = SnippetGetOptions { include_no_prefix_snippets: true, ..SnippetGetOptions::default() };
             let snippets: Vec<Snippet> = self.read_snippets(Some(&language), path.as_deref(), options).into_iter().filter(Snippet::uses_selection).collect();
             if !snippets.is_empty() {
-                let more = json!({ "kind": SURROUND_WITH, "title": "More...", "command": { "id": "editor.action.surroundWithSnippet", "title": "Surround with Snippet..." } });
+                let more = json!({ "kind": SURROUND_WITH, "title": crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetCodeActionProvider#more"), "More..."), "command": { "id": "editor.action.surroundWithSnippet", "title": crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/surroundWithSnippet#label"), "Surround with Snippet...") } });
                 let actions = capped(&snippets, more, |snippet| json!({ "title": snippet.name, "kind": SURROUND_WITH, "edit": edit(range, snippet) }));
                 lists.push((SURROUND_WITH_SNIPPET_PROVIDER, json!({ "actions": actions })));
             }
@@ -445,8 +445,8 @@ impl Workbench {
             let options = SnippetGetOptions { file_template_snippets: Some(true), include_no_prefix_snippets: true, ..SnippetGetOptions::default() };
             let snippets = self.read_snippets(Some(&document.language_id), path.as_deref(), options);
             let full = json!({ "startLineNumber": 1, "startColumn": 1, "endLineNumber": 1, "endColumn": 1 });
-            let more = json!({ "kind": SURROUND_WITH, "title": "Start with Snippet", "command": { "id": "workbench.action.populateFileFromSnippet", "title": "" } });
-            let actions = capped(&snippets, more, |snippet| json!({ "title": format!("Start with: {}", snippet.name), "kind": SURROUND_WITH, "edit": edit(&full, snippet) }));
+            let more = json!({ "kind": SURROUND_WITH, "title": crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/snippetCodeActionProvider#overflow.start.title"), "Start with Snippet"), "command": { "id": "workbench.action.populateFileFromSnippet", "title": "" } });
+            let actions = capped(&snippets, more, |snippet| json!({ "title": crate::nls::localize_args("vs/workbench/contrib/snippets/browser/snippetCodeActionProvider#title", "Start with: {0}", &[&snippet.name]), "kind": SURROUND_WITH, "edit": edit(&full, snippet) }));
             lists.push((FILE_TEMPLATE_PROVIDER, json!({ "actions": actions })));
         }
         lists
@@ -517,13 +517,13 @@ fn snippet_file_path(folder: &Path, name: &str) -> PathBuf {
 /// `validateInput` of the snippet file name.
 fn snippet_file_name_error(folder: &Path, name: &str) -> Option<String> {
     if name.is_empty() {
-        return Some("Invalid file name".into());
+        return Some(crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#bad_name1"), "Invalid file name").into_owned());
     }
     if !crate::file_actions::is_valid_basename(name) {
-        return Some(format!("'{name}' is not a valid file name"));
+        return Some(crate::nls::localize_args("vs/workbench/contrib/snippets/browser/commands/configureSnippets#bad_name2", "'{0}' is not a valid file name", &[&name]));
     }
     if snippet_file_path(folder, name).exists() {
-        return Some(format!("'{name}' already exists"));
+        return Some(crate::nls::localize_args("vs/workbench/contrib/snippets/browser/commands/configureSnippets#bad_name3", "'{0}' already exists", &[&name]));
     }
     None
 }

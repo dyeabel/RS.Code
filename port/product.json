@@ -8,8 +8,9 @@
 	"linuxIconName": "rscode",
 	"urlProtocol": "rscode",
 	"updateUrl": "https://github.com/dyeabel/RS.Code/releases",
+	"downloadUrl": "https://github.com/dyeabel/RS.Code/releases/latest",
 	"releaseNotesUrl": "https://github.com/rokartur/rscode/releases",
-	"release": 1,
+	"release": 3,
 	"extensionEnabledApiProposals": {
 		"mrleemurray.theme-2026": [
 			"css"
@@ -122,8 +123,7 @@
 			"scmActionButton",
 			"scmSelectedProvider",
 			"scmValidation",
-			"textSearchProvider",
-			"timeline"
+			"textSearchProvider"
 		],
 		"ms-vscode-remote.remote-wsl": [
 			"resolvers",
@@ -175,8 +175,6 @@
 		],
 		"GitHub.vscode-pull-request-github": [
 			"activeComment",
-			"agentSessionsWorkspace",
-			"agentsWindowActivation",
 			"authIssuers",
 			"chatContextProvider",
 			"chatParticipantAdditions",
@@ -219,7 +217,6 @@
 			"devDeviceId"
 		],
 		"GitHub.copilot-chat": [
-			"agentSessionsWorkspace",
 			"agentsWindowConfiguration",
 			"interactive",
 			"terminalDataWriteEvent",
@@ -303,8 +300,7 @@
 			"workspaceTrust",
 			"scmSelectedProvider",
 			"scmValidation",
-			"textSearchProvider",
-			"timeline"
+			"textSearchProvider"
 		],
 		"ms-python.vscode-pylance": [
 			"terminalShellEnv",

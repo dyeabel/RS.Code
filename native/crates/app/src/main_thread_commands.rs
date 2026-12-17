@@ -61,6 +61,7 @@ fn route(proxy: &str, method: &str) -> Option<(Path, Handler)> {
         ("MainThreadEditorInsets", _) => (Forwarded, |workbench, request, _, cx| workbench.handle_editor_insets_request(&request.method, &request.args, cx)),
         ("MainThreadWebviews" | "MainThreadWebviewPanels", _) => (Forwarded, |workbench, request, window, cx| workbench.handle_webview_request(&request.method, &request.args, window, cx)),
         ("MainThreadDecorations", _) => (Forwarded, |workbench, request, _, cx| workbench.handle_decorations_request(&request.method, &request.args, cx)),
+        ("MainThreadExtensionService", "$acquireExtensionLock" | "$releaseExtensionLock") => (Forwarded, |workbench, request, _, cx| workbench.handle_extension_lock(&request.method, &request.args, cx)),
         ("MainThreadTreeViews", _) => (Forwarded, |workbench, request, window, cx| workbench.handle_tree_view_request(&request.method, &request.args, window, cx)),
         ("MainThreadSCM", _) => (Forwarded, |workbench, request, window, cx| workbench.handle_scm_request(&request.method, &request.args, window, cx)),
         ("MainThreadNotebook" | "MainThreadNotebookDocuments" | "MainThreadNotebookEditors" | "MainThreadNotebookKernels" | "MainThreadNotebookRenderers", _) => {
@@ -160,14 +161,13 @@ fn route(proxy: &str, method: &str) -> Option<(Path, Handler)> {
         ("MainThreadWorkspace", "$lookupKerberosAuthorization") => (Forwarded, |workbench, request, _, cx| workbench.lookup_kerberos_authorization(&arg(&request, 0), cx)),
         (
             "MainThreadWorkspace",
-            "$checkExists"
-            | "$registerCanonicalUriProvider"
+            "$registerCanonicalUriProvider"
             | "$unregisterCanonicalUriProvider"
             | "$registerEditSessionIdentityProvider"
             | "$unregisterEditSessionIdentityProvider",
         ) => (Forwarded, not_ported),
         // The session's MainThreadWorkspace serves these when the window has a workspace; without one they answer null.
-        ("MainThreadWorkspace", "$startFileSearch" | "$startTextSearch" | "$requestResourceTrust") => (Forwarded, |_, _, _, _| Outcome::done()),
+        ("MainThreadWorkspace", "$startFileSearch" | "$startTextSearch" | "$checkExists" | "$requestResourceTrust") => (Forwarded, |_, _, _, _| Outcome::done()),
         ("MainThreadWorkspace", _) => (Forwarded, unknown_method),
         ("MainThreadEditorTabs", "$moveTab") => (Forwarded, |workbench, request, _, cx| {
             workbench.move_tab(arg(&request, 0).as_str().unwrap_or_default(), arg(&request, 1).as_i64().unwrap_or(-1), arg(&request, 2).as_i64().unwrap_or(-1), cx)

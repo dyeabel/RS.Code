@@ -239,7 +239,7 @@ impl Workbench {
     pub(super) fn scm_repositories_pane(&self, window: &Window, cx: &mut Context<Self>) -> ViewPane {
         let foreground = self.foreground_or("sideBarSectionHeader.foreground");
         let mut context = self.key_context(window);
-        self.scm_view_context(context.keys_mut());
+        self.scm_view_context(&mut context);
         context.insert("view".into(), json!(SCM_REPOSITORIES_VIEW));
         let inline = self.inline_actions(MenuId::ScmSourceControlTitle, Some(SCM_REPOSITORIES_VIEW), &context, Vec::new(), foreground, cx).gap(px(2.));
         let more = self.more_actions_button("scm-repositories-title-more", SCM_REPOSITORIES_VIEW, MenuId::ScmSourceControlTitle, context, Vec::new(), foreground, cx);
@@ -505,8 +505,16 @@ impl Workbench {
         let timestamp = timestamp.map(|(timestamp, duplicate)| {
             let container = div().flex_none().ml(px(2.)).mr(px(4.));
             match duplicate {
-                // scm.css `.timestamp-container.duplicate`: a 6px wide line at a quarter opacity, the time on hover.
-                true => container.min_w(px(6.)).h(px(ROW_HEIGHT)).border_l_1().border_color(foreground).opacity(0.25).group_hover(row_id.clone(), |line| line.border_l_0().opacity(0.5)).child(div().invisible().group_hover(row_id.clone(), |time| time.visible()).child(timestamp)),
+                // scm.css: the focused row keeps its focus class even when the list loses keyboard focus.
+                true => container
+                    .min_w(px(6.))
+                    .h(px(ROW_HEIGHT))
+                    .when(!selected && self.scm.repositories.focused.as_deref() != Some(id.as_str()), |line| {
+                        line.border_l_1().border_color(foreground).debug_selector(|| "scm-duplicate-timestamp-bar".into())
+                    })
+                    .opacity(0.25)
+                    .group_hover(row_id.clone(), |line| line.border_l_0().opacity(0.5))
+                    .child(div().invisible().group_hover(row_id.clone(), |time| time.visible()).child(timestamp)),
                 false => container.opacity(0.5).child(timestamp),
             }
         });
@@ -776,7 +784,7 @@ impl Workbench {
 
     /// listService.ts keys of the focused Repositories tree: `listFocus`, `listSupportsMultiselect` and the focused
     /// row's `WorkbenchTreeElement*` keys.
-    pub(super) fn scm_repositories_list_context(&self, window: &Window, context: &mut HashMap<String, serde_json::Value>) {
+    pub(super) fn scm_repositories_list_context(&self, window: &Window, context: &mut crate::contextkey::KeyContext) {
         if !self.scm.repositories.focus.is_focused(window) {
             return;
         }
@@ -937,12 +945,8 @@ impl Workbench {
                 if focus == Some(next) || self.scm_single_selection() {
                     return true;
                 }
-                // `expandMultiSelection`: moving back into the selection drops the row left, else the new row joins.
                 let mut selection = self.scm_tree_selection(&keys);
-                match selection.contains(&next) {
-                    true => selection.retain(|index| Some(*index) != focus),
-                    false => selection.push(next),
-                }
+                crate::list_tree::expand_multi_selection(&mut selection, focus.as_ref(), &next);
                 selection.sort_unstable();
                 self.select_scm_tree_rows(&keys, &selection);
                 next

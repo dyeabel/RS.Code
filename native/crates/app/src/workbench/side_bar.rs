@@ -1,12 +1,12 @@
 //! The side bar card (sidebarPart.ts) and, with `workbench.activityBar.location` `top` or `bottom`, its compact
 //! activity bar (`.header-or-footer` of paneCompositePart.ts).
 
-use gpui::{ClickEvent, Context, Div, InteractiveElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, svg};
+use gpui::{ClickEvent, Context, Div, InteractiveElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
 
 use super::Workbench;
 use super::hover::{HoverOptions, HoverPosition};
 use super::search_view::SideBarView;
-use super::view_containers::ContainerIcon;
+use super::view_containers::{ContainerIcon, IconSvg};
 
 /// The view containers of the activity bar: icon in the activity bar, icon in the compact bar, title, command, view.
 /// Icons are registered icon ids, resolved through the product icon theme and their defaults.
@@ -104,17 +104,17 @@ impl Workbench {
     }
 
     /// `compact_activity_icon`'s glyph as a drag image.
-    pub(super) fn compact_activity_drag_icon(&self, container: &'static str) -> SharedString {
+    pub(super) fn compact_activity_drag_icon(&self, container: &'static str) -> IconSvg {
         if let Some((_, icon, ..)) = VIEW_CONTAINERS.into_iter().find(|(_, _, _, command, _)| *command == container) {
-            return self.codicon_svg(icon);
+            return IconSvg::File(self.codicon_svg(icon));
         }
         match self.compact_activity_view(container) {
-            SideBarView::Testing => self.codicon_svg("beaker"),
+            SideBarView::Testing => IconSvg::File(self.codicon_svg("beaker")),
             SideBarView::Contributed(id) => match &self.tree_views.containers.iter().find(|contributed| contributed.id == id).expect("a contributed container").icon {
-                ContainerIcon::Codicon(name) => self.codicon_svg(name),
-                ContainerIcon::File(path) => path.to_string_lossy().into_owned().into(),
+                ContainerIcon::Codicon(name) => IconSvg::File(self.codicon_svg(name)),
+                icon => icon.file_svg().expect("a file icon"),
             },
-            _ => self.codicon_svg(self.container_codicon(container)),
+            _ => IconSvg::File(self.codicon_svg(self.container_codicon(container))),
         }
     }
 
@@ -149,7 +149,10 @@ impl Workbench {
             SideBarView::Testing => self.styled_icon("beaker", 36., 16., style),
             SideBarView::Contributed(id) => match &self.tree_views.containers.iter().find(|contributed| contributed.id == id).expect("a contributed container").icon {
                 ContainerIcon::Codicon(name) => self.styled_icon(name, 36., 16., style),
-                ContainerIcon::File(path) => div().debug_selector(move || format!("uri-icon-{id}")).size(px(36.)).flex_none().flex().items_center().justify_center().child(style(svg().external_path(path.to_string_lossy().into_owned()).size(px(16.)))),
+                icon => {
+                    let mask = icon.file_svg().expect("a file icon").mask();
+                    div().debug_selector(move || format!("uri-icon-{id}")).size(px(36.)).flex_none().flex().items_center().justify_center().child(style(mask.size(px(16.))))
+                }
             },
             _ => self.styled_icon(self.container_codicon(container), 36., 16., style),
         }

@@ -151,7 +151,7 @@ impl Workbench {
                 HINT if marker.has_tag(UNNECESSARY) => {
                     let border = self.theme.color("editorUnnecessaryCode.border").filter(|_| self.editor_option(editor, &SHOW_UNUSED));
                     // Accepted platform difference: .squiggly-unnecessary's 2px dashed bottom border is solid: GPUI's quad shader
-                    // leaves a single dashed border wrong at its ends (TODO in gpui_apple shaders.metal).
+                    // leaves a single dashed border wrong at its ends (TODO in gpui_platform_apple shaders.metal).
                     border.map(|border| div().absolute().bottom(px(-2.)).h(px(2.)).left(px(left)).w(px(width)).bg(border).into_any_element())
                 }
                 HINT => Some(hint_decoration(left, width, self.theme.color("editorHint.foreground"), self.theme.color("editorHint.border"))),
@@ -328,16 +328,16 @@ fn hint_decoration(left: f32, width: f32, foreground: Option<Rgba>, border: Opti
 fn markers_tooltip(stats: MarkerStatistics) -> String {
     let mut titles = Vec::new();
     if stats.errors > 0 {
-        titles.push(format!("Errors: {}", stats.errors));
+        titles.push(crate::nls::localize_args("vs/workbench/contrib/markers/browser/markers.contribution#totalErrors", "Errors: {0}", &[&stats.errors.to_string()]));
     }
     if stats.warnings > 0 {
-        titles.push(format!("Warnings: {}", stats.warnings));
+        titles.push(crate::nls::localize_args("vs/workbench/contrib/markers/browser/markers.contribution#totalWarnings", "Warnings: {0}", &[&stats.warnings.to_string()]));
     }
     if stats.infos > 0 {
-        titles.push(format!("Infos: {}", stats.infos));
+        titles.push(crate::nls::localize_args("vs/workbench/contrib/markers/browser/markers.contribution#totalInfos", "Infos: {0}", &[&stats.infos.to_string()]));
     }
     match titles.is_empty() {
-        true => "No Problems".into(),
+        true => crate::nls::localize_key(Some("vs/workbench/contrib/markers/browser/markers.contribution#noProblems"), "No Problems").into_owned(),
         false => titles.join(", "),
     }
 }

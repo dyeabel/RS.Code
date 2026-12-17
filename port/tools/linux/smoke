@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs the release build on a git repository copy of port/fixtures/workspace with
 # port/fixtures/extensions/linux-smoke-tests in it (git and emmet activate, an edit saves to disk): under Xvfb on Linux
-# (port/tools/linux-build port/tools/linux/smoke), in a window on macOS and Windows (Git Bash, windows.yml). APP
-# overrides the binary; FIXTURE=webview-tests runs that fixture instead, as port/tools/webview-check does on macOS;
+# (port/tools/build/linux-build port/tools/linux/smoke), in a window on macOS and Windows (Git Bash, windows.yml). APP
+# overrides the binary; FIXTURE=webview-tests runs that fixture instead, as port/tools/extensions/webview-check does on macOS;
 # WAYLAND=1 runs it in a headless sway instead of Xvfb. CI's smoke job runs it on the dev build.
 set -uo pipefail
 REF=$(cd upstream && pwd -P)

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use exthost::scan::scan_extension;
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{IntoElement, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 use storage::Storage;
 
@@ -33,6 +33,40 @@ fn stored(profile: &Arc<Mutex<Storage>>) -> Value {
 
 fn explorer_panes(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<&'static str> {
     workbench.read_with(cx, |workbench, _| workbench.panes(PaneContainer::Explorer).view.as_ref().unwrap().ids().to_vec())
+}
+
+#[gpui::test]
+fn view_customizations_reuse_the_parsed_maps_until_profile_storage_changes(cx: &mut TestAppContext) {
+    let profile = Arc::new(Mutex::new(Storage::in_memory()));
+    let (workbench, cx) = open(profile.clone(), cx);
+    let customizations = |cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.view_customizations());
+    let initial = customizations(cx);
+    assert!(Rc::ptr_eq(&initial, &customizations(cx)));
+
+    profile.lock().unwrap().set(VIEWS_CUSTOMIZATIONS_KEY, json!({ "viewContainerLocations": { SCM_CONTAINER: 2 }, "viewLocations": null }).to_string());
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.container_location(SCM_CONTAINER)), Part::AuxiliaryBar);
+    let imported = customizations(cx);
+    assert_eq!(imported["viewLocations"], json!({}));
+    assert!(Rc::ptr_eq(&imported, &customizations(cx)));
+
+    let next_profile = Arc::new(Mutex::new(Storage::in_memory()));
+    workbench.update(cx, |workbench, _| workbench.restore_profile_state(next_profile.clone(), next_profile));
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.container_location(SCM_CONTAINER)), Part::SideBar);
+    assert_eq!(*customizations(cx), *initial);
+}
+
+/// `visibleViewDescriptors`: the Graph moved into another side bar container is not drawn while no repository has a history
+/// provider, as in the panel. Drawing it ran `movable_view_pane`'s "Graph shows with a history provider" and aborted.
+#[gpui::test]
+fn a_graph_moved_into_another_container_is_not_drawn_without_a_history_provider(cx: &mut TestAppContext) {
+    let (workbench, cx) = open(Arc::new(Mutex::new(Storage::in_memory())), cx);
+    workbench.update_in(cx, |workbench, window, cx| {
+        workbench.move_view_to_container(SCM_HISTORY_VIEW, EXPLORER_CONTAINER, cx);
+        assert!(workbench.views_in(EXPLORER_CONTAINER).iter().any(|view| view.id == SCM_HISTORY_VIEW), "the Graph is in the Explorer");
+        assert!(workbench.active_scm_provider().is_none());
+        workbench.prepare_moved_view_panes(window, cx);
+        assert!(workbench.moved_view_panes.borrow().iter().all(|pane| pane.id != SCM_HISTORY_VIEW));
+    });
 }
 
 #[gpui::test]
@@ -148,9 +182,9 @@ fn a_view_alone_in_a_new_side_bar_entry_is_not_offered_another_one(cx: &mut Test
         let view = workbench.movable_view(TIMELINE_VIEW).unwrap();
         workbench.move_destinations(&view, container).into_iter().map(|(separator, label, _)| (separator, label)).collect::<Vec<_>>()
     });
-    assert_eq!(labels[..3], [(None, "New Panel Entry".to_string()), (None, "New Secondary Side Bar Entry".to_string()), (Some("Side Bar"), "Explorer".to_string())]);
+    assert_eq!(labels[..3], [(None, "New Panel Entry".to_string()), (None, "New Secondary Side Bar Entry".to_string()), (Some("Side Bar".to_string()), "Explorer".to_string())]);
     assert_eq!(labels[3..6], [(None, "Search".to_string()), (None, "Source Control".to_string()), (None, "Run and Debug".to_string())]);
-    assert!(labels.contains(&(Some("Panel"), "Problems".to_string())));
+    assert!(labels.contains(&(Some("Panel".to_string()), "Problems".to_string())));
     assert!(labels.iter().all(|(_, label)| label != "Testing"));
 }
 
@@ -854,6 +888,68 @@ fn a_drop_on_a_tab_clears_its_delayed_open(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(tab, gpui::MouseButton::Left, gpui::Modifiers::none());
 }
 
+#[gpui::test]
+fn movable_views_list_is_built_once_until_the_inputs_change(cx: &mut TestAppContext) {
+    let (workbench, cx) = open(Arc::new(Mutex::new(Storage::in_memory())), cx);
+    let (ids, builds) = workbench.update(cx, |workbench, _| {
+        let first = workbench.movable_views();
+        let builds = workbench.movable_views_builds();
+        let again = workbench.movable_views();
+        assert!(Rc::ptr_eq(&first, &again));
+        let _ = workbench.movable_view(OUTLINE_VIEW);
+        let _ = workbench.views_in(EXPLORER_CONTAINER);
+        (first.iter().map(|view| view.id).collect::<Vec<_>>(), (builds, workbench.movable_views_builds(), again.len()))
+    });
+    assert!(ids.len() > 15, "built-ins plus panel views: {ids:?}");
+    assert_eq!(builds.0, builds.1, "the list is not rebuilt while its inputs are unchanged");
+    assert_eq!(builds.2, ids.len());
+}
+
+#[gpui::test]
+fn registering_a_panel_view_rebuilds_the_movable_views_list(cx: &mut TestAppContext) {
+    let (workbench, cx) = open(Arc::new(Mutex::new(Storage::in_memory())), cx);
+    let before = workbench.update(cx, |workbench, _| (workbench.movable_views().len(), workbench.movable_views_builds()));
+    workbench.update(cx, |workbench, _| {
+        workbench.register_panel_view(crate::workbench::panel::PanelView {
+            id: "workbench.view.cacheTest",
+            view_id: "workbench.view.cacheTest",
+            title: "Cache Test",
+            open: |_, _, _| {},
+            render: |_, _, _| gpui::div().into_any_element(),
+            actions: |_, _, _| gpui::div().into_any_element(),
+            visible: |_| true,
+            badge: |_| None,
+        });
+    });
+    let after = workbench.update(cx, |workbench, _| {
+        let views = workbench.movable_views();
+        (views.len(), workbench.movable_views_builds(), views.iter().any(|view| view.id == "workbench.view.cacheTest"))
+    });
+    assert_eq!(after.0, before.0 + 1);
+    assert!(after.2, "the registered panel view is in the rebuilt list");
+    assert!(after.1 > before.1, "registering rebuilds the list once");
+}
+
+#[gpui::test]
+fn setting_tree_views_rebuilds_the_movable_views_list(cx: &mut TestAppContext) {
+    let (workbench, cx) = open(Arc::new(Mutex::new(Storage::in_memory())), cx);
+    let before = workbench.update(cx, |workbench, _| (workbench.movable_views().len(), workbench.movable_views_builds()));
+    // One contributed explorer view, as extension scans deliver it: no extension host needed.
+    let extension = exthost::scan::ScannedExtension {
+        id: "test.cache".into(),
+        location: "/ext/cache".into(),
+        description: json!({ "contributes": { "views": { "explorer": [{ "id": "test.cache.view", "name": "Cache Test View" }] } } }).into(),
+    };
+    workbench.update(cx, |workbench, cx| workbench.set_tree_views(std::slice::from_ref(&extension), cx));
+    let after = workbench.update(cx, |workbench, _| {
+        let views = workbench.movable_views();
+        (views.len(), workbench.movable_views_builds(), views.iter().any(|view| view.id == "test.cache.view"))
+    });
+    assert_eq!(after.0, before.0 + 1);
+    assert!(after.2, "the contributed view is in the rebuilt list");
+    assert!(after.1 > before.1, "setting the tree views rebuilds the list once");
+}
+
 /// compositeBar.ts `onDrop`: the end is the last of `visibleItems`, an unpinned one too; the line is on the last drawn item.
 #[gpui::test]
 fn a_drop_past_the_items_goes_after_an_unpinned_last_item(cx: &mut TestAppContext) {
@@ -874,4 +970,15 @@ fn a_drop_past_the_items_goes_after_an_unpinned_last_item(cx: &mut TestAppContex
     cx.simulate_mouse_up(gap, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(workbench.read_with(cx, |workbench, _| ids(workbench)).last(), Some(&EXPLORER_CONTAINER));
+}
+
+#[gpui::test]
+fn view_customizations_parse_once_until_the_stored_value_changes(cx: &mut TestAppContext) {
+    let profile = Arc::new(Mutex::new(Storage::in_memory()));
+    let (workbench, cx) = open(profile.clone(), cx);
+    let first = workbench.read_with(cx, |workbench, _| workbench.view_customizations());
+    assert!(workbench.read_with(cx, |workbench, _| std::rc::Rc::ptr_eq(&first, &workbench.view_customizations())), "an unchanged value is not parsed again");
+    profile.lock().unwrap().set(VIEWS_CUSTOMIZATIONS_KEY, json!({ "viewLocations": { OUTLINE_VIEW: SCM_CONTAINER } }).to_string());
+    let changed = workbench.read_with(cx, |workbench, _| workbench.view_customizations());
+    assert_eq!(changed["viewLocations"][OUTLINE_VIEW], SCM_CONTAINER);
 }

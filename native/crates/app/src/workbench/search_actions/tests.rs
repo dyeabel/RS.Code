@@ -14,6 +14,7 @@ use crate::languages::Languages;
 use crate::menus::MenuAction;
 use crate::theme::load_theme;
 use crate::workbench::Workbench;
+use crate::workbench::layout::Part;
 use crate::workbench::search_view::{MessagePart, RowKey, SearchField, SideBarView, keep_before_ellipsis};
 
 fn search<'a>(name: &str, cx: &'a mut TestAppContext) -> (PathBuf, gpui::Entity<Workbench>, &'a mut VisualTestContext) {
@@ -103,6 +104,26 @@ fn the_message_words_take_their_exact_width(cx: &mut TestAppContext) {
     let left = |selector: &'static str, cx: &mut VisualTestContext| f32::from(cx.debug_bounds(selector).unwrap().origin.x);
     // NoopTextSystem: "4 results in 2 files - " is 23 chars of 7.8px, 179.4, on the 0.5px device grid at 2x.
     assert_eq!(left("search-message-link-0", cx) - left("search-message", cx) - 22., 179.5);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// searchWidget.ts `setWidth`: `replaceInput.width = width - 28`, so the replace input follows the side bar's width.
+#[gpui::test]
+fn the_replace_input_follows_the_width_of_the_side_bar(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = search("search-replace-width", cx);
+    run(&workbench, "workbench.action.findInFiles", vec![json!({ "query": "alpha", "replace": "omega" })], cx);
+    let mut widths_at = |side_bar: f32| {
+        workbench.update_in(cx, |workbench, window, _| {
+            workbench.part_grid.grid.as_mut().expect("laid out by the first render").resize(Part::SideBar, side_bar);
+            window.refresh();
+        });
+        cx.update(|window, cx| drop(window.draw(cx)));
+        ["search-query-box", "search-replace-box"].map(|selector| f32::from(cx.debug_bounds(selector).expect(selector).size.width))
+    };
+    let [query, replace] = widths_at(260.);
+    let [wide_query, wide_replace] = widths_at(400.);
+    assert_eq!(wide_query - query, 140., "the side bar took the width");
+    assert_eq!((query - replace, wide_query - wide_replace), (28., 28.));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -368,6 +389,29 @@ fn open_in_editor_serializes_the_results_into_a_search_editor(cx: &mut TestAppCo
     let ranges = workbench.read_with(cx, |workbench, _| workbench.search_editors.values().next().unwrap().match_ranges.clone());
     assert_eq!(ranges.len(), 1);
     assert!(workbench.read_with(cx, |workbench, _| !workbench.editors.active().unwrap().is_dirty()));
+}
+
+/// searchEditorModel.test.ts "match foreground preserves normal syntax colors and follows high contrast themes"
+/// (1.151.0, #352678): the matches' text keeps its syntax color, but takes `editor.findMatchHighlightForeground` in
+/// the high contrast themes.
+#[gpui::test]
+fn search_editor_match_foreground_follows_only_the_high_contrast_themes(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = search("search-editor-match-foreground", cx);
+    run(&workbench, "workbench.action.findInFiles", vec![json!({ "query": "alphabet", "triggerSearch": true })], cx);
+    workbench.update(cx, |workbench, _| workbench.settings.lock().unwrap().update_value_derived("search.searchEditor.defaultNumberOfContextLines", Some(&json!(0))).unwrap());
+    run(&workbench, "search.action.openInEditor", Vec::new(), cx);
+    let themes = scan_extension(&Path::new(env!("VSCODE_SRC")).join("extensions/theme-defaults"), true).unwrap();
+    let mut colors = Vec::new();
+    for theme in ["Dark Modern", "Default High Contrast", "Default High Contrast Light", "Light Modern"] {
+        let theme = load_theme(std::slice::from_ref(&themes), theme).unwrap();
+        colors.push(workbench.update(cx, |workbench, _| {
+            workbench.theme = theme;
+            let editor = workbench.editors.active().unwrap();
+            workbench.search_editor_text_styles(editor, 3, 4).into_iter().map(|(range, style)| (range, style.color.map(gpui::Rgba::from).map(crate::webview::css_color))).collect::<Vec<_>>()
+        }));
+    }
+    // "  1: alphabet alpha": the match is "alphabet", after the 5 columns of the line number.
+    assert_eq!(colors, [vec![], vec![(5..13, Some("#ffffff".to_owned()))], vec![(5..13, Some("#000000".to_owned()))], vec![]]);
 }
 
 #[gpui::test]

@@ -111,8 +111,8 @@ fn similar_commands_by_tf_idf_follow_the_matches() {
     assert_eq!(labels(&entries), ["--similar commands", "Close Window", "Window: Zoom"]);
 }
 
-fn described(id: &str, label: &str, description: Option<&str>) -> CommandPick {
-    CommandPick { description: description.map(Into::into), ..command(id, label, None) }
+fn described(id: &str, label: &str, description: Option<&'static str>) -> CommandPick {
+    CommandPick { description: description.map(|original| CommandDescription { value: original.into(), original }), ..command(id, label, None) }
 }
 
 fn ids(entries: &[PaletteEntry]) -> Vec<String> {
@@ -152,7 +152,7 @@ fn similar_commands_with_equal_scores_are_limited_in_command_order() {
 /// `getTfIdfChunk`: the description counts with the label.
 #[test]
 fn tf_idf_reads_the_description() {
-    let described = CommandPick { description: Some("Moves focus around the workbench, also called tab trapping.".into()), ..command("a", "Toggle Tab Key Moves Focus", None) };
+    let described = described("a", "Toggle Tab Key Moves Focus", Some("Moves focus around the workbench, also called tab trapping."));
     let commands = vec![described, command("b", "Reopen Closed Editor", None), command("c", "Close Window", None)];
     let entries = command_picks(&commands, "trapping", &CommandsHistory::new(DEFAULT_HISTORY_LENGTH), &mut CommandsTfIdf::default());
     assert_eq!(labels(&entries), ["--similar commands", "Toggle Tab Key Moves Focus"]);
@@ -297,6 +297,21 @@ fn linux_lists_paste_selection() {
     assert_eq!(reference_label("workbench.action.terminal.pasteSelection"), Some("Terminal: Paste Selection into Active Terminal"));
 }
 
+/// A reference title is a formatted message ("Show References" of viewsService's "Show {0}"): under a language
+/// pack it keeps its argument, and no row shows a bare `{0}`.
+#[test]
+fn a_language_pack_fills_the_arguments_of_formatted_titles() {
+    let pack: Value = serde_json::from_str(include_str!("../../../../../port/extensions/language-pack-nb/translations/main.i18n.json")).unwrap();
+    let _pack = crate::nls::test_pack::set(pack["contents"].clone());
+    let menu = menu(&[]);
+    let label = |id: &str| menu.iter().find(|item| item.id == id).unwrap_or_else(|| panic!("{id}")).label();
+    assert_eq!(label("workbench.view.extension.references-view"), "Vis: Vis References");
+    assert_eq!(label("npm.focus"), "Utforsker: Fokuser på visningen NPM Scripts");
+    assert_eq!(label("workbench.action.debug.configure"), "Åpne 'launch.json'");
+    let bare: Vec<String> = menu.iter().map(MenuItem::label).filter(|label| label.contains("{0}")).collect();
+    assert_eq!(bare, Vec::<String>::new());
+}
+
 // Typing "toggle word wrap" over the whole palette menu: each keystroke filters, scores and sorts every command.
 // cargo gc test --release -p app -- --ignored command_palette_keystroke_time --nocapture
 #[test]
@@ -313,4 +328,60 @@ fn command_palette_keystroke_time() {
     let per_keystroke = start.elapsed() / query.len() as u32;
     println!("command palette, {} commands: {per_keystroke:?} per keystroke", commands.len());
     assert!(per_keystroke < std::time::Duration::from_millis(16), "{per_keystroke:?} per keystroke");
+}
+
+#[test]
+fn editor_localization_preserves_actions_and_preconditions() {
+    let context = std::collections::HashMap::from([("editorIsOpen".to_owned(), Value::Bool(true)), ("foldingEnabled".to_owned(), Value::Bool(true))]);
+    let english = editor_action_picks(&context);
+    let _pack = crate::nls::test_pack::set(serde_json::json!({
+        "vs/editor/contrib/find/browser/findController": {"startFindAction": "Znajdź"},
+        "vs/editor/contrib/folding/browser/folding": {"foldLevelAction.label": "Zwiń poziom {0}"}
+    }));
+    let localized = editor_action_picks(&context);
+    assert!(english.iter().map(|p| &p.id).eq(localized.iter().map(|p| &p.id)));
+    assert_eq!(localized.iter().find(|p| p.id == "actions.find").unwrap().label, "Znajdź");
+    assert!(localized.iter().any(|p| p.label == "Zwiń poziom 3"));
+    assert!(localized.iter().any(|p| p.label == "Fold"));
+}
+
+#[test]
+fn command_separators_use_the_provider_keys_and_keep_command_ids() {
+    let _pack = crate::nls::test_pack::set(serde_json::json!({
+        "vs/platform/quickinput/browser/commandsQuickAccess": {
+            "recentlyUsed": "ostatnio używane", "morecCommands": "inne polecenia", "suggested": "podobne polecenia"
+        }
+    }));
+    let mut history = CommandsHistory::new(DEFAULT_HISTORY_LENGTH);
+    history.push("undo");
+    let entries = command_picks(&commands(), "", &history, &mut CommandsTfIdf::default());
+    assert_eq!(labels(&entries)[..3], ["--ostatnio używane", "Undo", "--inne polecenia"]);
+    let picks = [command("a", "Close Window", None), command("b", "Reopen Closed Editor", None), command("c", "Window: Zoom", None)];
+    let entries = command_picks(&picks, "shut window", &history, &mut CommandsTfIdf::default());
+    assert_eq!(ids(&entries), ["--- podobne polecenia", "a", "c"]);
+}
+
+#[test]
+fn translated_command_tooltips_keep_the_original_only_in_search() {
+    let _pack = crate::nls::test_pack::set(serde_json::json!({
+        "vs/workbench/browser/parts/panel/panelActions": { "openAndClosePanel": "Pokaż lub ukryj panel" }
+    }));
+    let item = menu(&[]).into_iter().find(|item| item.id == "workbench.action.togglePanel").unwrap();
+    let pick = CommandPick { id: item.id.clone(), label: item.label(), category: item.category, description: item.description };
+    assert!(tf_idf_chunk(&pick).ends_with("Pokaż lub ukryj panel (Open/Show and Close/Hide Panel)"));
+    let entries = command_picks(&[pick], "", &CommandsHistory::new(DEFAULT_HISTORY_LENGTH), &mut CommandsTfIdf::default());
+    assert!(matches!(&entries[0], PaletteEntry::Pick(pick) if pick.tooltip.as_deref() == Some("Pokaż lub ukryj panel")));
+}
+
+#[test]
+fn localized_focus_view_recovers_the_template_and_uses_the_view_scope() {
+    let _pack = crate::nls::test_pack::set(serde_json::json!({
+        "vs/workbench/services/views/browser/viewsService": { "focus view": "Fokus na widok {0}", "show view": "Pokaż {0}" },
+        "vs/workbench/contrib/output/browser/output.contribution": { "output": "Dane wyjściowe" }
+    }));
+    assert_eq!(palette_text("workbench.panel.output.focus", None, "Focus on Output View"), "Fokus na widok Dane wyjściowe");
+    assert_eq!(palette_text("workbench.view.extension.test", None, "Show Testing"), "Pokaż Testing");
+    assert_eq!(palette_text("other", None, "Show Testing"), "Show Testing");
+    assert_eq!(palette_text("extension.focus", None, "Focus on Output View"), "Fokus na widok Output");
+    assert_eq!(palette_text("other", None, "Focus on Output View"), "Focus on Output View");
 }

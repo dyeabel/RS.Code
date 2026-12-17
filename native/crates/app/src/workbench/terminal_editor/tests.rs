@@ -106,6 +106,34 @@ fn a_panel_terminal_moves_into_a_new_editor_window(cx: &mut TestAppContext) {
     });
 }
 
+/// terminalActions.ts `TerminalCommandId.NewInNewWindow`: `createTerminal` with `AUX_WINDOW_GROUP` and
+/// `auxiliary: { compact: true }`, so the new window opens compact with the terminal as its only editor.
+#[gpui::test]
+fn new_in_new_window_opens_a_compact_window_with_a_terminal(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-terminal-new-in-window-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = std::sync::Arc::new(std::sync::Mutex::new(config::service::Settings::load(config::registry::Registry::with_extensions(&[]), dir.join("User"), None)));
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx));
+
+    workbench.update_in(cx, |workbench, window, cx| {
+        workbench.auxiliary_windows.main_window = Some(window.window_handle());
+        workbench.execute_command("workbench.action.terminal.newInNewWindow", Vec::new(), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+    workbench.update(cx, |workbench, _| {
+        let part = workbench.auxiliary_windows.part_ids().next().expect("an editor window opened");
+        assert!(workbench.is_compact_part(part), "the new window is compact");
+        let groups = workbench.part_groups(part);
+        assert_eq!(groups.len(), 1);
+        let id = terminal_editor_id(&workbench.editors.group_tabs(groups[0]).0[0]).expect("the terminal is the window's editor");
+        assert!(workbench.terminal_view.instance(id).is_some(), "the terminal runs");
+    });
+}
+
 /// The icon-picker ui-pair: the reference's search input is 25px from border to border, the icons start below it.
 #[gpui::test]
 fn the_icon_picker_search_is_a_bare_input_box(cx: &mut TestAppContext) {
@@ -852,6 +880,60 @@ fn panel_terminals_revive_in_their_groups_after_a_restart(cx: &mut TestAppContex
         let storage = workbench.workspace_storage.lock().unwrap();
         assert!(storage.get("terminal.integrated.bufferState").is_none() && storage.get("terminal.integrated.layoutInfo").is_none(), "the terminals are revived once");
     });
+}
+
+/// terminalService.ts `_shouldReviveProcesses`, case by case.
+#[test]
+fn processes_revive_as_the_revive_setting_and_the_shutdown_reason_ask() {
+    use super::should_revive_processes;
+    use crate::workbench::lifecycle::ShutdownReason::{Close, Load, Quit, Reload};
+    let on_exit = serde_json::json!("onExit");
+    let on_window_close = serde_json::json!("onExitAndWindowClose");
+    let never = serde_json::json!("never");
+    // `onExit`: quit and load; the close of the last window off macOS, which quits the app there.
+    assert!(should_revive_processes(true, &on_exit, Quit, 2, false));
+    assert!(should_revive_processes(true, &on_exit, Load, 2, true));
+    assert!(should_revive_processes(true, &on_exit, Close, 1, false));
+    assert!(!should_revive_processes(true, &on_exit, Close, 1, true), "macOS keeps the app running");
+    assert!(!should_revive_processes(true, &on_exit, Close, 2, false), "another window is still open");
+    assert!(!should_revive_processes(true, &on_exit, Reload, 1, false));
+    // `onExitAndWindowClose`: every shutdown but a reload.
+    assert!(should_revive_processes(true, &on_window_close, Close, 2, true));
+    assert!(!should_revive_processes(true, &on_window_close, Reload, 1, false));
+    // `never`, and persistent sessions off.
+    assert!(!should_revive_processes(true, &never, Quit, 1, false));
+    assert!(!should_revive_processes(false, &on_exit, Quit, 1, false));
+}
+
+/// terminalService.ts `_onBeforeShutdownAsync` on Linux and Windows: closing the only window with its close button
+/// quits the app, and its panel terminals are stored to revive on the next start as quitting stores them.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn closing_the_only_window_stores_its_terminals_to_revive(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let dir = std::env::temp_dir().join(format!("code-gpui-terminal-close-restore-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = std::sync::Arc::new(std::sync::Mutex::new(config::service::Settings::load(config::registry::Registry::with_extensions(&[]), dir.join("User"), None)));
+    let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
+    let (workbench, vcx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx));
+    workbench.update_in(vcx, |workbench, window, cx| {
+        workbench.skip_dialogs = true;
+        workbench.auxiliary_windows.main_window = Some(window.window_handle());
+        workbench.execute_command("workbench.action.terminal.new", Vec::new(), window, cx);
+        let id = workbench.terminal_view.group_instances()[0][0];
+        let colors = crate::terminal::colors::TerminalColors::new(&workbench.theme);
+        workbench.terminal_view.instance_mut(id).unwrap().process(b"closed-with-the-window\r\n", &colors);
+        workbench.shutdown(crate::workbench::lifecycle::ShutdownReason::Close, window, cx, |_, _, _| {});
+    });
+    vcx.run_until_parked();
+    let storage = workbench.update(vcx, |workbench, _| workbench.workspace_storage.clone());
+    let storage = storage.lock().unwrap();
+    let buffers = storage.get("terminal.integrated.bufferState").expect("the close stored the buffers");
+    assert!(buffers.contains("closed-with-the-window"));
+    assert!(storage.get("terminal.integrated.layoutInfo").is_some(), "the close stored the panel's groups");
+    drop(storage);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// terminalProfileQuickpick.ts's contributed section and terminalService.ts `createContributedTerminalProfile`: the

@@ -11,7 +11,7 @@ fn main() {
     let vscode = emit_vscode_src();
     let src = vscode.join("src");
     println!("cargo::rerun-if-changed={}", src.join("vs").display());
-    let call = regex::Regex::new(r#"\blocalize2?\(\s*(?:'([^']+)'|"([^"]+)"|\{\s*key:\s*['"]([^'"]+)['"](?:[^{}]|\{[^{}]*\})*\})\s*,\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`)"#).unwrap();
+    let call = regex::Regex::new(r#"\blocalize2?\(\s*(?:'([^']+)'|"([^"]+)"|\{(?:[^{}]|\{[^{}]*\})*?\bkey\s*:\s*['"]([^'"]+)['"](?:[^{}]|\{[^{}]*\})*\})\s*,\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`)"#).unwrap();
     let mut index = String::new();
     let mut files = Vec::new();
     collect_ts(&src.join("vs"), &mut files);
@@ -40,7 +40,7 @@ fn main() {
 }
 
 /// The executable's icon and version resource (resources/win32/code.ico and the VERSIONINFO electron.rc fills):
-/// Explorer, the taskbar and GPUI's window class (gpui_windows `load_icon`, icon id 1) show port/AppIcon.ico,
+/// Explorer, the taskbar and GPUI's window class (gpui_platform_windows `load_icon`, icon id 1) show port/AppIcon.ico,
 /// ImageMagick's 16-256 px render of port/AppIcon.png.
 fn embed_windows_resources(vscode: &Path) {
     let port = manifest_dir().join("../../../port");

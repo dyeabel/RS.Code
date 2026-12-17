@@ -62,29 +62,33 @@ pub fn set_or_update_entry(entries: &mut Vec<StatusEntry>, mut entry: StatusEntr
 /// `$setEntry(entryId, id, extensionId, name, text, tooltip, hasTooltipProvider, command, color, backgroundColor,
 /// alignLeft, priority, accessibilityInformation)`.
 fn entry_from_args(args: &[Value]) -> StatusEntry {
-    let extension_id = args[2].as_str();
-    let tooltip = match &args[5] {
+    // An extension can send fewer arguments than the method takes, so a missing one reads as null rather than
+    // indexing out of bounds and aborting the window (#629).
+    const NULL: Value = Value::Null;
+    let at = |index: usize| args.get(index).unwrap_or(&NULL);
+    let extension_id = at(2).as_str();
+    let tooltip = match at(5) {
         Value::String(text) => Some(text.clone()),
         Value::Object(markdown) => markdown.get("value").and_then(Value::as_str).map(str::to_owned),
         _ => None,
     };
-    let command = match &args[7] {
+    let command = match at(7) {
         Value::Null => None,
         command => Some(json!({ "id": command["id"], "arguments": command["arguments"] })),
     };
     StatusEntry {
-        entry_id: args[0].as_str().unwrap_or_default().to_owned(),
+        entry_id: at(0).as_str().unwrap_or_default().to_owned(),
         extension_id: extension_id.map(str::to_owned),
-        id: args[1].as_str().unwrap_or_default().to_owned(),
-        name: args[3].as_str().unwrap_or_default().to_owned(),
-        text: args[4].as_str().unwrap_or_default().to_owned(),
+        id: at(1).as_str().unwrap_or_default().to_owned(),
+        name: at(3).as_str().unwrap_or_default().to_owned(),
+        text: at(4).as_str().unwrap_or_default().to_owned(),
         tooltip,
         command,
-        color: Some(args[8].clone()).filter(|color| !color.is_null()),
-        background_color: Some(args[9].clone()).filter(|color| !color.is_null()),
+        color: Some(at(8).clone()).filter(|color| !color.is_null()),
+        background_color: Some(at(9).clone()).filter(|color| !color.is_null()),
         kind: None,
-        align_left: args[10] == true,
-        priority: args[11].as_f64().unwrap_or(0.),
+        align_left: at(10).as_bool() == Some(true),
+        priority: at(11).as_f64().unwrap_or(0.),
         secondary: extension_id.map_or(0, string_hash),
         show_progress: false,
     }
@@ -194,7 +198,7 @@ impl Workbench {
     }
 
     pub(crate) fn dispose_extension_status_entry(&mut self, args: &[Value], cx: &mut Context<Self>) -> Outcome {
-        self.status_entries.retain(|entry| Some(entry.entry_id.as_str()) != args[0].as_str());
+        self.status_entries.retain(|entry| Some(entry.entry_id.as_str()) != args.first().and_then(Value::as_str));
         cx.notify();
         Outcome::done()
     }
@@ -206,6 +210,12 @@ mod tests {
 
     fn entry(entry_id: &str, align_left: bool, priority: f64) -> StatusEntry {
         entry_from_args(&[json!(entry_id), json!(entry_id), Value::Null, json!(""), json!(entry_id), Value::Null, json!(false), Value::Null, Value::Null, Value::Null, json!(align_left), json!(priority)])
+    }
+
+    #[test]
+    fn a_set_entry_with_no_arguments_does_not_panic() {
+        // $setEntry read its fields straight out of the argument vector, so an empty one indexed out of bounds.
+        assert_eq!(entry_from_args(&[]).entry_id, "");
     }
 
     #[test]

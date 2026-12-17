@@ -287,6 +287,39 @@ fn an_empty_tree_without_a_message_shows_its_welcome_content(cx: &mut TestAppCon
     assert!(cx.debug_bounds("codicon-github").is_none(), "a refresh keeps the tree until the new roots arrive");
 }
 
+/// treeView.ts `TreeDataSource.getChildren`: a failed `$getChildren` leaves the roots unresolved instead of empty,
+/// so the view asks for them again when it shows, rather than staying empty for the rest of the window's life; a
+/// redraw on its own asks nothing.
+#[gpui::test]
+fn a_failed_root_fetch_is_asked_again_when_the_view_shows(cx: &mut TestAppContext) {
+    let (workbench, cx, receiver) = workbench_with("failed-roots", cx);
+    workbench.update(cx, |workbench, cx| workbench.expand_pane(crate::workbench::view_panes::PaneContainer::Explorer, VIEW, cx));
+    request(&workbench, cx, "$registerTreeViewDataProvider", json!([VIEW, {}]));
+    // Three draws with every `$getChildren` rejected, as a provider whose account is signed out answers.
+    let mut asked: Vec<&'static str> = Vec::new();
+    for _ in 0..3 {
+        draw(cx);
+        for message in receiver.try_iter() {
+            if let Some(reply) = message.reply {
+                let _ = reply.send(if message.method == "$getChildren" { Err(json!({ "message": "No account" })) } else { Ok(Value::Null) });
+            }
+            asked.push(message.method);
+        }
+        draw(cx);
+    }
+    assert_eq!(asked.iter().filter(|method| **method == "$getChildren").count(), 1, "the failed fetch is not asked again on every frame: {asked:?}");
+    let notified = workbench.read_with(cx, |workbench, _| workbench.notifications.model.items.iter().map(|item| item.message.raw.clone()).collect::<Vec<_>>());
+    assert_eq!(notified, vec!["No account".to_string()]);
+    assert!(workbench.read_with(cx, |workbench, _| workbench.tree_views.trees[VIEW].roots.is_none()), "the failed fetch leaves the roots unresolved");
+
+    workbench.update(cx, |workbench, cx| workbench.set_part_hidden(crate::workbench::layout::Part::SideBar, true, cx));
+    draw(cx);
+    workbench.update(cx, |workbench, cx| workbench.set_part_hidden(crate::workbench::layout::Part::SideBar, false, cx));
+    let messages = sent(&receiver, cx, &[(Value::Null, json!([[0, item("a", None, 0)]]))]);
+    assert!(messages.contains(&format!("$getChildren([\"{VIEW}\",null])")), "the view that shows again fetches its roots: {messages:?}");
+    assert_eq!(rows(&workbench, cx), vec![("a".into(), 0)]);
+}
+
 /// viewsExtensionPoint.ts `isValidViewsContainer`, `addViews` and `isValidViewDescriptors` collector messages.
 #[test]
 fn invalid_views_and_view_containers_are_extension_messages() {
@@ -344,4 +377,128 @@ fn a_view_when_sees_the_workspace_trust_keys() {
     assert!(holds("isWorkspaceTrustEnabled && probe.ready"));
     let untrusted = super::ViewWhenContext { keys: &keys, trust_enabled: json!(true), trusted: json!(false) };
     assert!(!crate::contextkey::Expr::deserialize("isWorkspaceTrusted").unwrap().evaluate(&untrusted));
+}
+
+/// treeView.ts `refresh` and `elementsToRefresh`: a refresh that arrives while the view's tree is hidden is fetched
+/// when the tree shows again. Without it a tree whose roots came back empty stays empty, and the view keeps the
+/// welcome content `TreeViewPane.shouldShowWelcome` draws over it (rscode#533).
+#[gpui::test]
+fn a_refresh_that_arrives_while_the_tree_is_hidden_is_fetched_when_it_shows(cx: &mut TestAppContext) {
+    let (workbench, cx, receiver) = workbench_with("refresh-hidden", cx);
+    request(&workbench, cx, "$registerTreeViewDataProvider", json!([VIEW, {}]));
+    sent(&receiver, cx, &[]);
+
+    // The first root fetch of the shown view answers with no items: `has_roots` is false, so the view draws its
+    // welcome content instead of the tree.
+    workbench.update(cx, |workbench, cx| workbench.expand_pane(crate::workbench::view_panes::PaneContainer::Explorer, VIEW, cx));
+    let messages = sent(&receiver, cx, &[(Value::Null, json!([[0]]))]);
+    assert!(messages.contains(&format!("$getChildren([\"{VIEW}\",null])")), "{messages:?}");
+    assert!(workbench.read_with(cx, |workbench, _| !workbench.tree_views.trees[VIEW].has_roots), "the tree is empty");
+    assert!(rows(&workbench, cx).is_empty());
+
+    // The side bar hides, so the tree hides with it, and the extension's data changes while it is hidden.
+    let toggle = |cx: &mut VisualTestContext| {
+        drop(workbench.update_in(cx, |workbench, window, cx| workbench.execute_command("workbench.action.toggleSidebarVisibility", Vec::new(), window, cx)));
+        draw(cx);
+    };
+    toggle(cx);
+    let messages = sent(&receiver, cx, &[]);
+    assert!(messages.contains(&format!("$setVisible([\"{VIEW}\",false])")), "{messages:?}");
+    request(&workbench, cx, "$refresh", json!([VIEW]));
+    assert_eq!(sent(&receiver, cx, &[]), Vec::<String>::new(), "a hidden tree fetches nothing yet");
+
+    toggle(cx);
+    let messages = sent(&receiver, cx, &[(Value::Null, json!([[0, item("a", None, 0)]]))]);
+    assert!(messages.contains(&format!("$getChildren([\"{VIEW}\",null])")), "the waiting refresh is fetched when the tree shows: {messages:?}");
+    assert_eq!(rows(&workbench, cx), vec![("a".into(), 0)]);
+    assert!(workbench.read_with(cx, |workbench, _| workbench.tree_views.trees[VIEW].has_roots), "the tree has items, so the welcome content gives way");
+}
+
+/// mainThreadTreeViews.test.ts: a failed group has no children, and other groups keep their indices.
+#[gpui::test]
+fn get_children_batch_only_fails_the_parents_whose_children_could_not_be_fetched(cx: &mut TestAppContext) {
+    let children = [
+        (Value::Null, json!([[0, item("p1", None, 2), item("p2", None, 2), item("p3", None, 2), item("canceled", None, 2)]])),
+        (json!(["p1", "p2", "p3", "canceled"]), json!([[0, item("child1", Some("p1"), 0)], {"index": 1, "message": "Expected failure"}, [2, item("child3", Some("p3"), 0)]])),
+    ];
+    let (workbench, cx, _) = shown_tree("batch", json!({}), &children, false, cx);
+    workbench.read_with(cx, |workbench, _| {
+        let children = &workbench.tree_views.trees[VIEW].children;
+        assert_eq!(children["p1"], ["child1"]);
+        assert!(children["p2"].is_empty());
+        assert_eq!(children["p3"], ["child3"]);
+        assert!(children["canceled"].is_empty());
+        assert_eq!(workbench.notifications.model.items.iter().map(|item| item.message.raw.as_str()).collect::<Vec<_>>(), ["Expected failure"]);
+    });
+}
+
+/// treeview.test.ts #307375: show the view before registration, then drop on the empty tree.
+#[gpui::test]
+fn an_empty_tree_shown_before_its_drop_controller_accepts_drops(cx: &mut TestAppContext) {
+    for message in [None, Some("Drop files here")] {
+        let (workbench, cx, receiver) = workbench_with(if message.is_some() { "drop-message" } else { "drop-empty" }, cx);
+        workbench.update(cx, |workbench, cx| {
+            workbench.tree_views.views.iter_mut().find(|view| view.id == "test.hidden").unwrap().when = None;
+            cx.notify();
+        });
+        draw(cx); // Lay out the second pane before expanding it as the drag source.
+        workbench.update(cx, |workbench, cx| {
+            for view in [VIEW, "test.hidden"] {
+                workbench.expand_pane(crate::workbench::view_panes::PaneContainer::Explorer, view, cx);
+            }
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("tree-message-test.tree").is_some());
+        if let Some(message) = message {
+            request(&workbench, cx, "$setMessage", json!([VIEW, message]));
+        }
+        request(&workbench, cx, "$registerTreeViewDataProvider", json!([VIEW, {"hasHandleDrop": true, "dropMimeTypes": ["text/uri-list"]}]));
+        request(&workbench, cx, "$registerTreeViewDataProvider", json!(["test.hidden", {"hasHandleDrag": true, "dragMimeTypes": ["text/uri-list"]}]));
+        let fetched = sent_with(&receiver, cx, |method, args| match method {
+            "$getChildren" if args[0] == VIEW => json!([[0]]),
+            "$getChildren" => json!([[0, item("source", None, 0)]]),
+            _ => Value::Null,
+        });
+        assert_eq!(cx.debug_bounds("tree-message-test.tree").is_some(), message.is_some());
+        draw(cx);
+        let source = cx.debug_bounds("tree-row-source").unwrap_or_else(|| panic!("{fetched:?}")).center();
+        let target = workbench.read_with(cx, |workbench, _| workbench.scrollable_handle(VIEW).bounds().center());
+        cx.simulate_mouse_down(source, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(source + gpui::point(gpui::px(0.), gpui::px(5.)), gpui::MouseButton::Left, gpui::Modifiers::none());
+        sent_with(&receiver, cx, |_, _| Value::Null);
+        cx.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let dropped = sent_with(&receiver, cx, |_, _| Value::Null);
+        let [("$handleDrop", args)] = dropped.as_slice() else { panic!("{dropped:?}") };
+        assert_eq!(args[0], VIEW);
+        assert!(args[3].is_null());
+    }
+}
+
+/// viewsExtensionPoint.ts descriptor validation.
+#[test]
+fn view_registration_messages_follow_the_display_language_pack() {
+    use super::validate_view_descriptors;
+
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/workbench/api/browser/viewsExtensionPoint": {
+            "ViewContainerDoesnotExist": "Unbekannter Container: {0}",
+            "requirearray": "Array erwartet",
+            "requirestring": "{0} fehlt",
+            "optstring": "{0} muss eine Zeichenfolge sein",
+            "optenum": "{0} muss einer dieser Werte sein: {1}",
+        },
+    }));
+    let extension = exthost::scan::ScannedExtension {
+        id: "test.translated-views".into(),
+        location: "/x".into(),
+        description: json!({ "contributes": { "views": { "missing": [{ "id": "test.translated", "name": "Test" }] } } }).into(),
+    };
+    let views = super::contributed_views(&[extension]);
+    assert_eq!(views[0].container, "explorer");
+    assert_eq!(crate::perf::messages("test.translated-views"), [(crate::notifications::Severity::Warning, "Unbekannter Container: missing".to_owned())]);
+    assert_eq!(validate_view_descriptors(&json!({})).unwrap_err(), "Array erwartet");
+    assert_eq!(validate_view_descriptors(&json!([{}])).unwrap_err(), "id fehlt");
+    assert_eq!(validate_view_descriptors(&json!([{"id":"a","name":"A","when":true}])).unwrap_err(), "when muss eine Zeichenfolge sein");
+    assert_eq!(validate_view_descriptors(&json!([{"id":"a","name":"A","visibility":"other"}])).unwrap_err(), "visibility muss einer dieser Werte sein: visible, hidden, collapsed");
 }

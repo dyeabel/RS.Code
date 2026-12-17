@@ -90,7 +90,7 @@ pub mod test_quality {
 }
 
 /// The port's version users see: VS Code's `version` with product.json `release` (port/product.json, the port's build
-/// of that VS Code version) as a fourth number, `1.150.0.1` or `1.150.0.1-insider`. Extensions see `crate::VERSION`.
+/// of that VS Code version) as a fourth number, `1.151.0.1` or `1.151.0.1-insider`. Extensions see `crate::VERSION`.
 pub fn display_version() -> String {
     with_release(get("version").as_str().unwrap_or_default(), get("release").as_u64().unwrap_or(0))
 }
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(super::name_short(), "RSCode");
         assert_eq!(super::get("urlProtocol"), "rscode");
         assert_eq!(super::get("darwinBundleIdentifier"), "com.rokartur.rscode");
-        assert!(super::get("version").as_str().is_some_and(|version| version.starts_with("1.150")));
+        assert!(super::get("version").as_str().is_some_and(|version| version.starts_with("1.151")));
     }
 
     #[test]
@@ -134,7 +134,7 @@ mod tests {
         super::load(std::path::Path::new(env!("VSCODE_SRC")), false);
         let release = super::get("release").as_u64().expect("port/product.json has release");
         assert!(release > 0);
-        assert_eq!(super::display_version(), format!("1.150.0.{release}"));
+        assert_eq!(super::display_version(), format!("1.151.0.{release}"));
     }
 
     /// The release is the port's: extensions (init data, gallery and engines checks) keep VS Code's version.
@@ -142,7 +142,7 @@ mod tests {
     fn extensions_see_the_vscode_version_without_the_release() {
         super::load(std::path::Path::new(env!("VSCODE_SRC")), false);
         assert!(super::get("release").as_u64().is_some_and(|release| release > 0));
-        assert_eq!(crate::version_for_quality(Some("stable")), "1.150.0");
-        assert_eq!(crate::version_for_quality(Some("insider")), "1.150.0-insider");
+        assert_eq!(crate::version_for_quality(Some("stable")), "1.151.0");
+        assert_eq!(crate::version_for_quality(Some("insider")), "1.151.0-insider");
     }
 }

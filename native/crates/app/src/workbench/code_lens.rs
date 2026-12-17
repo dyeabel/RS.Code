@@ -72,7 +72,7 @@ impl Workbench {
     }
 
     /// `editorHasCodeLensProvider`.
-    pub(super) fn code_lens_context(&self, context: &mut std::collections::HashMap<String, Value>) {
+    pub(super) fn code_lens_context(&self, context: &mut crate::contextkey::KeyContext) {
         let Some(editor) = self.editors.active() else { return };
         let uri = editor.document().uri();
         let language = editor.document().language_id.clone();
@@ -290,7 +290,10 @@ impl Workbench {
                 workbench.put_code_lenses_in_cache();
                 workbench.release_code_lens_lists(old);
                 workbench.resolve_code_lenses_soon(cx);
-                cx.notify();
+                match workbench.code_lenses.model_id {
+                    Some(id) => workbench.notify_editor_parts(Some(id), cx),
+                    None => cx.notify(),
+                }
             });
         }));
     }
@@ -569,7 +572,7 @@ impl Workbench {
             return;
         }
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some("Select a command".into());
+        input.placeholder = Some(crate::nls::localize_key(Some("vs/editor/contrib/codelens/browser/codelensController#placeHolder"), "Select a command").into_owned());
         self.show_status_picker(input, rows, window, cx);
     }
 

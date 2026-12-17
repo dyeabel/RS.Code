@@ -48,7 +48,19 @@ impl Workbench {
     /// `dialogService.about`: the product name and its details with Copy and OK; Copy puts the details on the clipboard.
     fn show_about_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let details = about_details(&os_properties());
-        let answer = dialog::show_message_box(window, crate::dialog::InTests::Refuse, PromptLevel::Info, crate::product::name_long(), Some(&format!("\n{details}")), &["Copy", "OK"], None, cx);
+        let answer = dialog::show_message_box(
+            window,
+            crate::dialog::InTests::Refuse,
+            PromptLevel::Info,
+            crate::product::name_long(),
+            Some(&format!("\n{details}")),
+            &[
+                &crate::nls::localize_key(Some("vs/workbench/electron-browser/parts/dialogs/dialogHandler#copy"), "&&Copy"),
+                &crate::nls::localize_key(Some("vs/workbench/electron-browser/parts/dialogs/dialogHandler#okButton"), "OK"),
+            ],
+            None,
+            cx,
+        );
         cx.spawn(async move |_, cx| {
             if let Ok((0, _)) = answer.await {
                 let _ = cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(details)));
@@ -65,21 +77,32 @@ fn os_properties() -> (String, String, String) {
     (machine.os_type, machine.arch, machine.release)
 }
 
-/// `IOSProperties` as Node's `os` gives them: type, arch and release.
+/// `IOSProperties` as Node's `os` gives them: type, arch and release (nativeHostMainService.ts `getOSProperties`).
 #[cfg(unix)]
 fn os_properties() -> (String, String, String) {
-    // SAFETY: uname fills the zeroed struct with NUL-terminated strings.
-    let release = unsafe {
+    // SAFETY: uname only writes into the struct it is given, here a zeroed one that outlives the call.
+    let name = unsafe {
         let mut name: libc::utsname = std::mem::zeroed();
         libc::uname(&mut name);
-        std::ffi::CStr::from_ptr(name.release.as_ptr()).to_string_lossy().into_owned()
+        name
+    };
+    unix_os_properties(&name.sysname, &name.release)
+}
+
+/// Node's `os.type()` and `os.release()` are uname's `sysname` and `release` as they are (`Darwin`, `Linux`,
+/// `FreeBSD`); `os.arch()` is the arch Node was built for.
+#[cfg(unix)]
+fn unix_os_properties(sysname: &[libc::c_char], release: &[libc::c_char]) -> (String, String, String) {
+    let field = |chars: &[libc::c_char]| {
+        let bytes: Vec<u8> = chars.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
     };
     let arch = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
         other => other,
     };
-    ("Darwin".into(), arch.into(), release)
+    (field(sysname), arch.into(), field(release))
 }
 
 /// `createNativeAboutDialogDetails`: the version, commit, date and OS.
@@ -94,7 +117,16 @@ fn about_details((os_type, arch, release): &(String, String, String)) -> String 
     };
     let commit = product("commit").unwrap_or_else(|| "Unknown".into());
     let date = product("date").unwrap_or_else(|| "Unknown".into());
-    format!("Version: {version}\nCommit: {commit}\nDate: {date}\nOS: {os_type} {arch} {release}")
+    // createNativeAboutDialogDetails includes Electron and Copilot runtime rows. Omit those rows
+    // after formatting, even when a pack reorders them. OS and product metadata cannot contain NUL.
+    let os = format!("{os_type} {arch} {release}");
+    let unused = "\0";
+    let details = crate::nls::localize_args(
+        "vs/platform/dialogs/electron-browser/dialog#aboutDetail",
+        "Version: {0}\nCommit: {1}\nDate: {2}\nElectron: {3}\nElectronBuildId: {4}\nChromium: {5}\nNode.js: {6}\nV8: {7}\n@github/copilot: {8}\n@microsoft/copilot-sdk: {9}\nOS: {10}",
+        &[&version, &commit, &date, unused, unused, unused, unused, unused, unused, unused, &os],
+    );
+    details.lines().filter(|line| !line.contains(unused)).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -107,8 +139,24 @@ mod tests {
         let details = about_details(&("Test OS".into(), "test-arch".into(), "1.0".into()));
         let lines: Vec<&str> = details.lines().collect();
         let release = crate::product::get("release").as_u64().unwrap();
-        assert_eq!(lines[0], format!("Version: 1.150.0.{release}"));
+        let version = format!("1.151.0.{release}");
+        assert_eq!(lines[0], format!("Version: {version}"));
         assert_eq!(&lines[1..], ["Commit: Unknown", "Date: Unknown", "OS: Test OS test-arch 1.0"]);
+        let _pack = crate::nls::test_pack::set(serde_json::json!({
+            "vs/platform/dialogs/electron-browser/dialog": { "aboutDetail": "System: {10}\nElectron: {3}\nWersja: {0}" }
+        }));
+        let localized = about_details(&("Test OS".into(), "test-arch".into(), "1.0".into()));
+        assert_eq!(localized, format!("System: Test OS test-arch 1.0\nWersja: {version}"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn about_dialog_os_is_uname_sysname_and_release() {
+        let chars = |text: &str| text.bytes().chain([0]).map(|b| b as libc::c_char).collect::<Vec<_>>();
+        let (os_type, _, release) = unix_os_properties(&chars("Linux"), &chars("7.3.8-300.fc45.x86_64"));
+        assert_eq!((os_type.as_str(), release.as_str()), ("Linux", "7.3.8-300.fc45.x86_64"));
+        let expected = if cfg!(target_os = "macos") { "Darwin" } else if cfg!(target_os = "linux") { "Linux" } else { return };
+        assert_eq!(os_properties().0, expected);
     }
 
     #[gpui::test]

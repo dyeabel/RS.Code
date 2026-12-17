@@ -32,6 +32,30 @@ fn children_sort_by_line_then_by_file_name_order() {
     assert_eq!(collection.children_of("ctrl"), ["ctrl\0test9", "ctrl\0Test10", "ctrl\0k", "ctrl\0y", "ctrl\0z"]);
 }
 
+/// rscode#466: `TreeSorter` compares two tests of one file by line and all others by label, so lists that mix both have
+/// cycles (z before a by line, a before m and m before z by label).
+#[test]
+fn tests_of_one_file_mixed_with_others_sort_without_a_total_order() {
+    let test = |label: &str, line: Option<u32>, sort_text: Option<&str>| {
+        let range = line.map(|line| json!({ "startLineNumber": line, "startColumn": 1, "endLineNumber": line, "endColumn": 2 }));
+        json!({ "op": 0, "item": { "expand": 0, "item": { "extId": format!("ctrl\0{label}"), "label": label, "tags": [], "sortText": sort_text, "uri": { "scheme": "file", "path": "/w/f.cs" }, "range": range } } })
+    };
+    let sorted = |tests: &[Value]| {
+        let mut collection = TestCollection::default();
+        collection.apply(tests);
+        collection.children_of("ctrl").iter().map(|id| id.rsplit('\0').next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    // A list on which the standard library's sort notices the inconsistent comparison and panics.
+    let many: Vec<Value> = (0..40).map(|i| test(&format!("t{}", i * 37 % 40), (i % 2 == 0).then_some(40 - i), None)).collect();
+    let order = sorted(&many);
+    let line = |label: &String| many.iter().map(|op| &op["item"]["item"]).find(|item| item["label"] == **label).unwrap()["range"]["startLineNumber"].as_u64();
+    let lines: Vec<u64> = order.iter().filter_map(line).collect();
+    assert!(order.len() == 40 && lines.len() == 20 && lines.is_sorted(), "{order:?} {lines:?}");
+
+    assert_eq!(sorted(&[test("z", Some(10), None), test("a", Some(20), None), test("m", None, None)]), ["z", "m", "a"], "by line among the places of the file's tests");
+    assert_eq!(sorted(&[test("z", Some(1), None), test("x", Some(1), Some("m")), test("a", Some(1), None)]), ["z", "x", "a"], "in the extension's order around the test with a sortText");
+}
+
 #[test]
 fn terminal_states_do_not_go_back_and_parents_compute_the_worst() {
     let mut result = TestResult::new("r".into(), json!({ "targets": [{ "testIds": ["c\0a"] }] }));
@@ -67,30 +91,6 @@ fn default_profile_respects_tags() {
     let profiles = [profile(1, Some("fast"), true), profile(2, Some("slow"), false), profile(3, None, false)];
     assert_eq!(default_profile(&profiles, GROUP_RUN, &test).map(|profile| profile.profile_id), Some(2));
     assert_eq!(default_profile(&profiles, GROUP_DEBUG, &test), None);
-}
-
-/// #466: tests with and without ranges in one list make `compare_tests` cyclic (A < B < C < A); the sort still
-/// orders them, without the panic of `slice::sort_by`, and keeps the ordered pairs it can.
-#[test]
-fn a_cyclic_test_order_sorts_without_panicking() {
-    let test = |id: &str, label: &str, line: Option<u32>| TestItem {
-        id: id.into(),
-        expand: ExpandState::NotExpandable,
-        item: match line {
-            Some(line) => json!({ "label": label, "uri": { "scheme": "file", "path": "/w/f.cs" }, "range": { "startLineNumber": line } }),
-            None => json!({ "label": label }),
-        },
-    };
-    let mut items: Vec<TestItem> = (0..40).map(|index| test(&index.to_string(), &format!("{}", (index * 7) % 40), (index % 3 != 0).then_some(index))).collect();
-    items.reverse();
-    sort_tests(&mut items, compare_tests);
-    assert_eq!(items.len(), 40);
-    let mut list = vec![test("a", "z", Some(10)), test("b", "a", Some(20)), test("c", "m", None)];
-    sort_tests(&mut list, compare_tests);
-    assert_eq!(list.len(), 3);
-    let mut sorted = vec![test("2", "b", None), test("1", "a", None), test("3", "c", None)];
-    sort_tests(&mut sorted, compare_tests);
-    assert_eq!(sorted.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["1", "2", "3"]);
 }
 
 /// On Windows a test's `fsPath` has a lowercase drive letter; an editor's path may have it uppercase. Both name the

@@ -20,7 +20,6 @@ use crate::custom_tree::{Collapsible, CustomTree, DragAndDrop, TreeItem};
 use crate::markdown::MarkdownString;
 use crate::menus::MenuId;
 use crate::notifications::{Node, Severity, parse_linked_text};
-use crate::contextkey::KeyContext;
 
 #[cfg(test)]
 mod tests;
@@ -159,27 +158,27 @@ pub(super) fn contributed_views(extensions: &[exthost::scan::ScannedExtension]) 
                 continue;
             }
             if key == "remote" && !proposed("contribViewsRemote") {
-                report(Severity::Warning, format!("View container '{key}' requires 'enabledApiProposals: [\"contribViewsRemote\"]' to be added to 'Remote'."));
+                report(Severity::Warning, crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#ViewContainerRequiresProposedAPI", "View container '{0}' requires 'enabledApiProposals: [\"contribViewsRemote\"]' to be added to 'Remote'.", &[key]));
                 continue;
             }
             if key == "agentSessions" && !proposed("chatSessionsProvider") {
-                report(Severity::Warning, format!("View container '{key}' requires 'enabledApiProposals: [\"chatSessionsProvider\"]'."));
+                report(Severity::Warning, crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#RequiresChatSessionsProposedAPI", "View container '{0}' requires 'enabledApiProposals: [\"chatSessionsProvider\"]'.", &[key]));
                 continue;
             }
             let container = if known_containers.contains(key) {
                 key.clone()
             } else {
-                report(Severity::Warning, format!("View container '{key}' does not exist and all views registered to it will be added to 'Explorer'."));
+                report(Severity::Warning, crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#ViewContainerDoesnotExist", "View container '{0}' does not exist and all views registered to it will be added to 'Explorer'.", &[key]));
                 "explorer".to_owned()
             };
             for view in container_views.as_array().expect("validated") {
                 let id = view["id"].as_str().expect("validated");
                 if ids.contains(id) {
-                    report(Severity::Error, format!("Cannot register multiple views with same id `{id}`"));
+                    report(Severity::Error, crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#duplicateView1", "Cannot register multiple views with same id `{0}`", &[id]));
                     continue;
                 }
                 if built_in_views.iter().any(|built_in| built_in == id) {
-                    report(Severity::Error, format!("A view with id `{id}` is already registered."));
+                    report(Severity::Error, crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#duplicateView2", "A view with id `{0}` is already registered.", &[id]));
                     continue;
                 }
                 // `getViewType`: a falsy type is a tree.
@@ -189,7 +188,7 @@ pub(super) fn contributed_views(extensions: &[exthost::scan::ScannedExtension]) 
                     Value::String(kind) if kind == "webview" => true,
                     Value::Number(number) if number.as_f64() == Some(0.) => false,
                     kind => {
-                        report(Severity::Error, format!("Unknown view type `{}`.", kind.as_str().map_or_else(|| kind.to_string(), String::from)));
+                        report(Severity::Error, crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#unknownViewType", "Unknown view type `{0}`.", &[&kind.as_str().map_or_else(|| kind.to_string(), String::from)]));
                         continue;
                     }
                 };
@@ -204,7 +203,7 @@ pub(super) fn contributed_views(extensions: &[exthost::scan::ScannedExtension]) 
 
 /// viewsExtensionPoint.ts `isValidViewDescriptors`.
 fn validate_view_descriptors(views: &Value) -> Result<(), String> {
-    let Some(views) = views.as_array() else { return Err("views must be an array".into()) };
+    let Some(views) = views.as_array() else { return Err(crate::nls::localize_key(Some("vs/workbench/api/browser/viewsExtensionPoint#requirearray"), "views must be an array").into_owned()) };
     // `descriptor.x && typeof descriptor.x !== 'string'`: a JS-truthy value that is not a string.
     let truthy_non_string = |value: &Value| match value {
         Value::Null | Value::Bool(false) | Value::String(_) => false,
@@ -214,18 +213,18 @@ fn validate_view_descriptors(views: &Value) -> Result<(), String> {
     for view in views {
         for property in ["id", "name"] {
             if !view[property].is_string() {
-                return Err(format!("property `{property}` is mandatory and must be of type `string`"));
+                return Err(crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#requirestring", "property `{0}` is mandatory and must be of type `string`", &[property]));
             }
         }
         for property in ["when", "icon", "contextualTitle"] {
             if truthy_non_string(&view[property]) {
-                return Err(format!("property `{property}` can be omitted or must be of type `string`"));
+                return Err(crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#optstring", "property `{0}` can be omitted or must be of type `string`", &[property]));
             }
         }
         let visibility = &view["visibility"];
         let falsy = matches!(visibility, Value::Null | Value::Bool(false)) || visibility == "" || visibility.as_f64() == Some(0.);
         if !falsy && !["visible", "hidden", "collapsed"].iter().any(|value| visibility == value) {
-            return Err("property `visibility` can be omitted or must be one of visible, hidden, collapsed".into());
+            return Err(crate::nls::localize_args("vs/workbench/api/browser/viewsExtensionPoint#optenum", "property `{0}` can be omitted or must be one of {1}", &["visibility", "visible, hidden, collapsed"]));
         }
     }
     Ok(())
@@ -247,6 +246,8 @@ impl Workbench {
         let removed = self.removed_view_containers(&containers);
         self.tree_views.views = contributed_views(extensions);
         self.tree_views.containers = containers;
+        self.load_raster_icons(cx);
+        *self.movable_views_cache.borrow_mut() = None;
         self.dispose_removed_view_commands();
         self.register_view_container_commands();
         let mut shown = Vec::new();
@@ -319,15 +320,17 @@ impl Workbench {
                 };
                 // treeView.ts `refresh`: the tree is created when its view is visible; before that nothing is fetched.
                 if self.tree_views.visible.contains(&id) {
+                    self.invalidate_tree_children(&id, parents);
+                    self.fetch_missing_children(cx);
+                } else {
+                    // treeView.ts `refresh` on a hidden view: the parents wait in `elementsToRefresh` and are fetched
+                    // when the tree shows again (`sync_tree_views`).
+                    let tree = self.tree_views.trees.get_mut(&id).expect("the tree was found at the top of this arm");
                     for parent in parents {
-                        if let Some(tree) = self.tree_views.trees.get_mut(&id) {
-                            match &parent {
-                                None => tree.roots = None,
-                                Some(parent) => drop(tree.children.remove(parent)),
-                            }
+                        if !tree.to_refresh.contains(&parent) {
+                            tree.to_refresh.push(parent);
                         }
                     }
-                    self.fetch_missing_children(cx);
                 }
                 cx.notify();
             }
@@ -439,26 +442,29 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `TreeViewDataProvider.getChildrenBatch`: `$getChildren` answers one `[index, ...items]` group per parent.
+    /// mainThreadTreeViews.ts `getChildrenBatch`: a parent gets `[index, ...items]`, an error, or no group on cancellation.
     fn fetch_tree_children(&mut self, id: String, parents: Option<Vec<String>>, cx: &mut Context<Self>) -> Task<()> {
         let tree = self.tree_views.trees.entry(id.clone()).or_default();
         let keys: Vec<Option<String>> = match &parents {
             None => vec![None],
             Some(parents) => parents.iter().cloned().map(Some).collect(),
         };
+        for key in &keys {
+            tree.fetch_failed.remove(key);
+        }
         tree.fetching.extend(keys.iter().cloned());
         let reply = self.host.call("ExtHostTreeViews", "$getChildren", vec![json!(id), json!(parents)]);
         cx.spawn(async move |workbench, cx| {
             let groups = match reply.await {
-                Ok(Ok(Value::Array(groups))) => groups,
+                Ok(Ok(Value::Array(groups))) => Some(groups),
                 Ok(Err(error)) => {
                     let _ = workbench.update(cx, |workbench, cx| {
                         workbench.notify_error(error["message"].as_str().unwrap_or_default());
                         cx.notify();
                     });
-                    Vec::new()
+                    None
                 }
-                _ => Vec::new(),
+                _ => None,
             };
             let _ = workbench.update(cx, |workbench, cx| {
                 if parents.is_none() {
@@ -468,9 +474,23 @@ impl Workbench {
                 for key in &keys {
                     tree.fetching.remove(key);
                 }
+                // treeView.ts `TreeDataSource.getChildren`: a rejected fetch leaves the element unresolved, with no
+                // children of its own, and the next refresh or show of the view asks for them again.
+                let Some(groups) = groups else {
+                    tree.fetch_failed.extend(keys.iter().cloned());
+                    cx.notify();
+                    return;
+                };
                 let mut children: Vec<Vec<Value>> = vec![Vec::new(); keys.len()];
+                let mut errors = Vec::new();
                 for group in groups {
-                    let Value::Array(mut group) = group else { continue };
+                    let Value::Array(mut group) = group else {
+                        // `convertTransferChildren`: an ITreeChildrenErrorDto leaves just this parent's slot empty.
+                        if let Some(message) = group["message"].as_str() {
+                            errors.push(message.to_owned());
+                        }
+                        continue;
+                    };
                     let Some(index) = group.first().and_then(Value::as_u64).map(|index| index as usize).filter(|index| *index < keys.len()) else { continue };
                     group.remove(0);
                     children[index] = group;
@@ -478,6 +498,9 @@ impl Workbench {
                 let mut checked = Vec::new();
                 for (key, items) in keys.iter().zip(children) {
                     checked.extend(tree.set_children(key.as_deref(), items));
+                }
+                for message in errors {
+                    workbench.notify_error(message);
                 }
                 if !checked.is_empty() {
                     workbench.send_checkbox_states(&id, &checked);
@@ -497,16 +520,32 @@ impl Workbench {
         fetch
     }
 
+    /// treeView.ts `refresh`: drops what the parents hold, so the next `fetch_missing_children` asks for it again.
+    /// `has_roots` stays as it is until the new roots arrive, so a tree that has items does not flash its welcome
+    /// content while it refreshes.
+    fn invalidate_tree_children(&mut self, id: &str, parents: Vec<Option<String>>) {
+        let Some(tree) = self.tree_views.trees.get_mut(id) else { return };
+        for parent in parents {
+            tree.fetch_failed.remove(&parent);
+            match parent {
+                None => tree.roots = None,
+                Some(parent) => drop(tree.children.remove(&parent)),
+            }
+        }
+    }
+
     /// Fetches the roots of each shown tree with a provider and the children of its expanded items.
     fn fetch_missing_children(&mut self, cx: &mut Context<Self>) {
         let visible: Vec<String> = self.tree_views.visible.iter().cloned().collect();
         for id in visible {
             let Some(tree) = self.tree_views.trees.get(&id).filter(|tree| tree.has_provider) else { continue };
             if tree.roots.is_none() {
-                drop(self.fetch_roots(&id, cx));
+                if !tree.fetch_failed.contains(&None) {
+                    drop(self.fetch_roots(&id, cx));
+                }
                 continue;
             }
-            let missing: Vec<String> = tree.missing_children().into_iter().filter(|handle| !tree.fetching.contains(&Some(handle.clone()))).collect();
+            let missing: Vec<String> = tree.missing_children().into_iter().map(Some).filter(|handle| !tree.fetching.contains(handle) && !tree.fetch_failed.contains(handle)).flatten().collect();
             if !missing.is_empty() {
                 self.fetch_tree_children(id, Some(missing), cx).detach();
             }
@@ -527,7 +566,15 @@ impl Workbench {
             }
             if visible {
                 self.tree_views.visible.insert(id.to_owned());
+                // treeView.ts `onDidChangeBodyVisibility`: a tree that shows refreshes, so a failed fetch is asked again.
+                if let Some(tree) = self.tree_views.trees.get_mut(id) {
+                    tree.fetch_failed.clear();
+                }
                 drop(self.host.activate_by_event(&format!("onView:{id}")));
+                // treeView.ts: the shown tree runs the refreshes `elementsToRefresh` held while it was hidden, which
+                // `fetch_missing_children` below fetches.
+                let waiting = self.tree_views.trees.get_mut(id).map(|tree| std::mem::take(&mut tree.to_refresh)).unwrap_or_default();
+                self.invalidate_tree_children(id, waiting);
             } else {
                 self.tree_views.visible.remove(id);
             }
@@ -557,8 +604,6 @@ impl Workbench {
         let collapse_all = tree.show_collapse_all.then(|| self.action_bar_item(id, "collapse-all", self.search_action("collapse-all", static_id(&format!("workbench.actions.treeView.{id}.collapseAll")), true, cx), cx));
         // paneCompositePart.css: 4px after each title action.
         let actions = div().flex().gap(px(4.)).child(self.inline_actions(MenuId::ViewTitle, Some(id), &context, Vec::new(), foreground, cx).gap(px(4.))).children(collapse_all).into_any_element();
-        // treeView.ts `updateMessage`: `noDataProviderMessage` until the extension registers a provider.
-        let no_provider = (!tree.has_provider).then(|| json!("There is no data provider registered that can provide view data."));
         let set_message = tree.message.as_ref().filter(|message| *message != "");
         // treeView.ts `TreeViewPane.shouldShowWelcome`: no provider or an empty tree, and no message set; viewPane.ts
         // `ViewWelcomeController.render` keeps the tree when no content's `when` holds.
@@ -568,6 +613,8 @@ impl Workbench {
             let body = self.scrollable(id, None, body, cx).size_full().into_any_element();
             return super::view_panes::ViewPane { id, title, description: tree.description.clone(), actions: Some(actions), draws_more: false, show_actions: focus.is_focused(window), body };
         }
+        // treeView.ts `updateMessage`: `noDataProviderMessage` until the extension registers a provider.
+        let no_provider = (set_message.is_none() && !tree.has_provider).then(|| Value::String(crate::nls::localize_key(Some("vs/workbench/browser/parts/views/treeView#no-dataprovider"), "There is no data provider registered that can provide view data.").into_owned()));
         let message = set_message.or(no_provider.as_ref()).map(|message| self.tree_view_message(id, message, &context, cx));
         let focused = focus.is_focused(window);
         let controller = tree.drag_and_drop.clone();
@@ -597,7 +644,7 @@ impl Workbench {
     }
 
     /// treeView.ts `showMessage` in views.css `.message`: a string as text, a markdown string by `processMessage`.
-    fn tree_view_message(&self, id: &str, message: &Value, context: &KeyContext, cx: &mut Context<Self>) -> Div {
+    fn tree_view_message(&self, id: &str, message: &Value, context: &crate::contextkey::KeyContext, cx: &mut Context<Self>) -> Div {
         let selector = format!("tree-message-{id}");
         let container = div().debug_selector(move || selector).flex().pt(px(4.)).pb(px(4.)).pl(px(18.)).pr(px(12.)).line_height(px(18.2));
         if let Some(text) = message.as_str() {

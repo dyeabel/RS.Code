@@ -3,6 +3,11 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn index_accepts_a_translator_comment_before_the_key() {
+    assert!(INDEX.lines().any(|line| line == "vs/workbench/contrib/debug/browser/repl\tdebugFocusConsole\tFocus on Debug Console View"));
+}
+
+#[test]
 fn index_maps_english_messages_to_the_pack() {
     let index = "vs/a\tinstalled\tInstalled\nvs/b\tinstalled\tInstalled\nvs/c\tquote\tSay \\\"hi\\\"\\n\n";
     let contents = json!({ "vs/b": { "installed": "Installé" }, "vs/c": { "quote": "Dis « salut »" } });
@@ -54,6 +59,35 @@ fn the_build_index_holds_workbench_messages() {
 }
 
 #[test]
+fn a_formatted_title_gets_its_arguments_in_the_pack_text() {
+    let show = Some("vs/workbench/services/views/browser/viewsService#show view");
+    let focus = Some("vs/workbench/services/views/browser/viewsService#focus view");
+    let _pack = test_pack::set(json!({
+        "vs/workbench/services/views/browser/viewsService": { "show view": "{0} anzeigen", "focus view": "Fokus auf Ansicht \"{0}\"" },
+        "vs/platform/action/common/actionCommonCategories": { "view": "Anzeigen" },
+    }));
+    assert_eq!(localize_formatted(show, "Show References"), "References anzeigen");
+    assert_eq!(localize_formatted(focus, "Focus on NPM Scripts View"), "Fokus auf Ansicht \"NPM Scripts\"");
+    assert_eq!(localize_formatted(focus, "Reveal NPM Scripts"), "Reveal NPM Scripts", "a title that is not its message stays English");
+    assert_eq!(localize_formatted(Some("vs/platform/action/common/actionCommonCategories#view"), "View"), "Anzeigen", "a message without arguments");
+    assert_eq!(localize_formatted(Some("vs/workbench/services/views/browser/viewsService#toggle view"), "Toggle Panel"), "Toggle Panel", "no translation");
+}
+
+#[test]
+fn arguments_are_read_from_a_formatted_message() {
+    let texts = |values: &[&str]| Some(values.iter().map(|value| value.to_string()).collect::<Vec<_>>());
+    assert_eq!(arguments("Show {0}", "Show References"), texts(&["References"]));
+    assert_eq!(arguments("Open '{0}'", "Open 'launch.json'"), texts(&["launch.json"]));
+    assert_eq!(arguments("{0} of {1}", "3 of 12"), texts(&["3", "12"]));
+    assert_eq!(arguments("{1} in {0}, {1}", "a in b, a"), texts(&["b", "a"]));
+    assert_eq!(arguments("{0} and {0}", "a and b"), None, "one argument, two texts");
+    assert_eq!(arguments("{0}{1}", "ab"), None, "no literal between two arguments");
+    assert_eq!(arguments("Show {0}", "Toggle Panel"), None);
+    assert_eq!(format("{1}: {0} ({2})", &["a".to_owned(), "b".to_owned()]), "b: a ({2})");
+    assert_eq!(format("a {} {x} {0", &["b".to_owned()]), "a {} {x} {0", "braces that are no argument");
+}
+
+#[test]
 fn unescapes_typescript_literals() {
     assert_eq!(unescape(r"It\'s \u00e9t\u00e9\t\\"), "It's été\t\\");
 }
@@ -84,4 +118,19 @@ fn argv_locale_is_written_and_cleared() {
 fn the_windows_ui_language_is_the_os_locale() {
     let locale = os_locale();
     assert!(locale.len() >= 2 && locale.chars().all(|char| char.is_ascii_alphanumeric() || char == '-'), "{locale}");
+}
+
+#[test]
+fn localize_args_reorders_and_repeats_without_interpreting_user_text() {
+    let key = "vs/example#move";
+    let english = "Move {0} to {1}";
+    let args = ["file {1}", "dir"];
+    {
+        let _pack = test_pack::set(json!({ "vs/example": { "move": "Do {1}: {0} ({0})", "empty": "" } }));
+        assert_eq!(localize_args(key, english, &args), "Do dir: file {1} (file {1})");
+        for missing in ["vs/example#empty", "vs/example#missing"] {
+            assert_eq!(localize_args(missing, english, &args), "Move file {1} to dir");
+        }
+    }
+    assert_eq!(localize_args(key, english, &args), "Move file {1} to dir");
 }

@@ -774,3 +774,36 @@ fn the_code_editor_reads_the_scrollbar_sizes(cx: &mut TestAppContext) {
     assert_eq!(f32::from(lines.right()), bounds.right() - 30., "the lines end at the overview ruler");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// contextmenu.ts `_onContextMenu` shows no menu for a target it cannot resolve to a position, and mouseTarget.ts
+/// resolves against the live view model: a right press from a row the model lost shows nothing instead of aborting.
+#[gpui::test]
+fn a_right_click_on_a_line_the_model_lost_shows_no_menu(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("editor-menu-stale-line", &["a.txt"], cx);
+    let pointer = point(px(400.), px(200.));
+    workbench.update(cx, |workbench, _| {
+        let editor = workbench.editors.active_mut().unwrap();
+        editor.select_all();
+        let _ = editor.type_text("hello world");
+    });
+    let lines = workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().document().lines.len());
+    assert_eq!(lines, 1, "replacing the whole text leaves the model with one line");
+
+    workbench.update_in(cx, |workbench, window, cx| workbench.show_text_context_menu(1, 0., pointer, window, cx));
+    assert!(workbench.read_with(cx, |workbench, _| workbench.context_menu.is_none()), "the text area shows no menu for a line that is gone");
+
+    workbench.update_in(cx, |workbench, window, cx| workbench.show_editor_context_menu(1, 3.2, pointer, window, cx));
+    assert!(workbench.read_with(cx, |workbench, _| workbench.context_menu.is_none()), "the editor menu shows nothing for a line that is gone");
+
+    let selections = |cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().selections.clone());
+    let caret = Selection::caret(Position::new(0, 11));
+    assert_eq!(selections(cx), [caret], "the caret sits at the end of the typed line");
+    workbench.update_in(cx, |workbench, window, cx| workbench.show_line_number_context_menu(1, pointer, true, window, cx));
+    assert!(workbench.read_with(cx, |workbench, _| workbench.context_menu.is_none()), "the gutter shows no menu for a line that is gone");
+    assert_eq!(selections(cx), [caret], "the gutter selects no line that is gone");
+
+    // The fixture contributes no `editor/lineNumber/context` item, so no menu opens for a live line either; what the
+    // live path does do is select the line, which a line that is gone must not.
+    workbench.update_in(cx, |workbench, window, cx| workbench.show_line_number_context_menu(0, pointer, true, window, cx));
+    assert_eq!(selections(cx), [Selection { anchor: Position::new(0, 0), head: Position::new(0, 11) }], "the line the model has is still selected");
+}

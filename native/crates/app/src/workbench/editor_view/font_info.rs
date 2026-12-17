@@ -90,9 +90,7 @@ pub(in crate::workbench) fn font_features(settings: &str) -> gpui::FontFeatures 
         let entry = entry.trim();
         let Some(quote) = entry.chars().next().filter(|quote| *quote == '\'' || *quote == '"') else { continue };
         let Some((tag, value)) = entry[1..].split_once(quote) else { continue };
-        if tag.len() != 4 || !tag.is_ascii() {
-            continue;
-        }
+        let Some(tag) = <[u8; 4]>::try_from(tag.as_bytes()).ok().and_then(gpui::FontFeatureTag::new) else { continue };
         let value = match value.trim() {
             "" | "on" => 1,
             "off" => 0,
@@ -101,9 +99,9 @@ pub(in crate::workbench) fn font_features(settings: &str) -> gpui::FontFeatures 
                 Err(_) => continue,
             },
         };
-        features.push((tag.to_owned(), value));
+        features.push((tag, value));
     }
-    gpui::FontFeatures(std::sync::Arc::new(features))
+    gpui::FontFeatures::new(features)
 }
 
 #[cfg(test)]
@@ -198,7 +196,7 @@ mod tests;
 /// rscode#421: `editor.fontLigatures` as `font-feature-settings`.
 #[test]
 fn font_ligatures_become_font_features() {
-    let list = |settings: &str| font_features(settings).0.as_ref().clone();
+    let list = |settings: &str| font_features(settings).tag_value_list().iter().map(|(tag, value)| (tag.as_ref().to_owned(), *value)).collect::<Vec<_>>();
     let pairs = |pairs: &[(&str, u32)]| pairs.iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>();
     assert_eq!(list(&crate::webview::font_ligatures(&serde_json::json!(false))), pairs(&[("liga", 0), ("calt", 0)]));
     assert_eq!(list(&crate::webview::font_ligatures(&serde_json::json!(true))), pairs(&[("liga", 1), ("calt", 1)]));

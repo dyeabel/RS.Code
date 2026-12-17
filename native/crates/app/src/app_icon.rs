@@ -29,7 +29,7 @@ pub fn image(look: &str, dark: bool, bundled: bool) -> Option<&'static [u8]> {
     }
 }
 
-/// Linux and Windows have no Dock: the window icon is the desktop file's or the executable's, as for VS Code there.
+/// Linux and Windows have no Dock: the window icon is `window_icon` (X11) or the desktop file's, and the executable's on Windows.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn image(_look: &str, _dark: bool, _bundled: bool) -> Option<&'static [u8]> {
     None
@@ -48,6 +48,34 @@ pub fn logo(_look: &str, _dark: bool) -> &'static [u8] {
     include_bytes!("../../../../port/AppIcon.png")
 }
 
+/// Side in px of the X11 windows' `_NET_WM_ICON`. 256 covers a taskbar button and its window thumbnail at 200 % (WSLg
+/// sends the largest icon of the property to Windows) for a 256 KiB property instead of the 1 MiB of the 512 px file.
+pub const WINDOW_ICON_SIZE: u32 = 256;
+
+/// The windows' icon (gpui `WindowOptions::icon`, which its X11 backend writes as `_NET_WM_ICON` before mapping):
+/// the desktop file's picture, `port/AppIcon.png`, at `WINDOW_ICON_SIZE`. A window without that property has no icon
+/// of its own wherever no desktop file is found for its WM_CLASS: an unpacked archive installs none, and WSLg's
+/// compositor (weston-mirror rdprail-shell) only reads `/usr/share/applications` and friends, keyed by the desktop
+/// file name's last dot component (`rscode`), which `com.rokartur.rscode` never matches, so it shows WSL's Tux.
+#[cfg(target_os = "linux")]
+pub fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    static ICON: std::sync::OnceLock<std::sync::Arc<image::RgbaImage>> = std::sync::OnceLock::new();
+    Some(ICON.get_or_init(|| std::sync::Arc::new(window_icon_image(logo("default", false)))).clone())
+}
+
+/// macOS takes the bundle's (or the Dock's) icon and Windows the executable's icon resource.
+#[cfg(not(target_os = "linux"))]
+pub fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    None
+}
+
+/// `png` as 8-bit RGBA scaled to `WINDOW_ICON_SIZE` square.
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code, reason = "only Linux windows carry the icon"))]
+fn window_icon_image(png: &[u8]) -> image::RgbaImage {
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).expect("port/AppIcon.png is a PNG").to_rgba8();
+    image::imageops::resize(&image, WINDOW_ICON_SIZE, WINDOW_ICON_SIZE, image::imageops::FilterType::Lanczos3)
+}
+
 /// Sets the Dock icon; `None` restores the bundle's.
 #[cfg(all(not(test), target_os = "macos"))]
 pub fn set(image: Option<&[u8]>) {
@@ -64,3 +92,6 @@ pub fn set(image: Option<&[u8]>) {
 /// Tests run off the main thread without an NSApplication; the workbench's `app_icon` records the swap.
 #[cfg(any(test, target_os = "linux", target_os = "windows"))]
 pub fn set(_image: Option<&[u8]>) {}
+
+#[cfg(test)]
+mod tests;

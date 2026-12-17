@@ -9,6 +9,7 @@ use onig::{Regex, RegexOptions, Syntax};
 use serde_json::Value;
 
 use crate::keybindings::Os;
+use crate::nls::{localize_args, localize_key};
 
 /// A lookup of context key values (`IContext`); `None` is JavaScript's `undefined`.
 pub trait Context {
@@ -21,51 +22,72 @@ impl Context for HashMap<String, Value> {
     }
 }
 
-/// The workbench's context keys: its own over the configuration's `config.*` keys, which are shared, not copied.
-/// The workbench gathers them several times a frame, and the configuration's keys are a few thousand values.
+/// The workbench's context keys (contextKeyService.ts): its own keys over the `config.*` keys of every setting
+/// (`ConfigAwareContextValuesContainer`), which are shared with the configuration rather than copied. The settings'
+/// keys are thousands, and the workbench takes its context several times a frame (menus, title actions, tab bar
+/// buttons): copying them each time, and freeing the copy, was a quarter of the main thread while the window drew.
+/// Reads see a key of the workbench's over a setting's of the same name, as when the settings' map was copied first
+/// and the workbench's keys written over it.
 #[derive(Clone, Debug, Default)]
 pub struct KeyContext {
-    keys: HashMap<String, Value>,
+    /// The `config.*` keys, the configuration's (`Configuration::context_keys`).
     config: Arc<HashMap<String, Value>>,
+    /// Every other key, and a setting's key written over.
+    keys: HashMap<String, Value>,
+    /// Settings' keys removed: hidden from reads, as `config` is shared.
+    removed: Vec<String>,
 }
 
 impl KeyContext {
-    /// `keys` over `config`.
-    pub fn new(keys: HashMap<String, Value>, config: Arc<HashMap<String, Value>>) -> KeyContext {
-        KeyContext { keys, config }
+    /// The context of `config`'s keys and no other.
+    pub fn new(config: Arc<HashMap<String, Value>>) -> Self {
+        KeyContext { config, keys: HashMap::new(), removed: Vec::new() }
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
-        self.keys.get(key).or_else(|| self.config.get(key))
+        match self.keys.get(key) {
+            Some(value) => Some(value),
+            None if self.removed.iter().any(|removed| removed == key) => None,
+            None => self.config.get(key),
+        }
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }
 
-    /// Sets a key over the configuration's value of it; the value it replaces.
-    pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
-        let previous = self.config.get(&key).cloned();
-        self.keys.insert(key, value).or(previous)
+    pub fn insert(&mut self, key: String, value: Value) {
+        if !self.removed.is_empty() {
+            self.removed.retain(|removed| *removed != key);
+        }
+        self.keys.insert(key, value);
     }
 
-    /// Unsets a key; one of the configuration's is dropped from a copy of them, which only a rare caller needs.
-    pub fn remove(&mut self, key: &str) -> Option<Value> {
-        let removed = self.keys.remove(key);
-        match self.config.contains_key(key) {
-            true => Arc::make_mut(&mut self.config).remove(key).or(removed),
-            false => removed,
+    /// Sets `key` unless it has a value (`entry(key).or_insert(value)`).
+    pub fn insert_if_absent(&mut self, key: String, value: Value) {
+        if !self.contains_key(&key) {
+            self.insert(key, value);
         }
     }
 
-    /// The keys set over the configuration's, for a part that adds its own.
-    pub fn keys_mut(&mut self) -> &mut HashMap<String, Value> {
-        &mut self.keys
+    /// Removes `key`, returning the value it had.
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        let previous = self.get(key).cloned();
+        self.keys.remove(key);
+        if self.config.contains_key(key) && !self.removed.iter().any(|removed| removed == key) {
+            self.removed.push(key.to_string());
+        }
+        previous
     }
 
-    /// Every key with its value, the configuration's unless set over.
+    /// Every key and its value, each once.
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
-        self.keys.iter().chain(self.config.iter().filter(|(key, _)| !self.keys.contains_key(*key)))
+        let shown = |key: &String| !self.keys.contains_key(key) && !self.removed.contains(key);
+        self.keys.iter().chain(self.config.iter().filter(move |(key, _)| shown(key)))
+    }
+
+    fn len(&self) -> usize {
+        self.iter().count()
     }
 }
 
@@ -75,30 +97,38 @@ impl Context for KeyContext {
     }
 }
 
-/// Equal when every key has the same value, wherever each side keeps it.
 impl PartialEq for KeyContext {
-    fn eq(&self, other: &KeyContext) -> bool {
-        self.iter().count() == other.iter().count() && self.iter().all(|(key, value)| other.get(key) == Some(value))
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().all(|(key, value)| other.get(key) == Some(value))
+    }
+}
+
+impl From<HashMap<String, Value>> for KeyContext {
+    fn from(keys: HashMap<String, Value>) -> Self {
+        KeyContext { config: Arc::default(), keys, removed: Vec::new() }
+    }
+}
+
+impl FromIterator<(String, Value)> for KeyContext {
+    fn from_iter<I: IntoIterator<Item = (String, Value)>>(iter: I) -> Self {
+        HashMap::from_iter(iter).into()
+    }
+}
+
+impl Extend<(String, Value)> for KeyContext {
+    fn extend<I: IntoIterator<Item = (String, Value)>>(&mut self, iter: I) {
+        for (key, value) in iter {
+            self.insert(key, value);
+        }
     }
 }
 
 impl std::ops::Index<&str> for KeyContext {
     type Output = Value;
 
+    /// The value of `key`; panics without one, as `HashMap`'s index does.
     fn index(&self, key: &str) -> &Value {
-        self.get(key).unwrap_or_else(|| panic!("no context key {key}"))
-    }
-}
-
-impl Extend<(String, Value)> for KeyContext {
-    fn extend<T: IntoIterator<Item = (String, Value)>>(&mut self, keys: T) {
-        self.keys.extend(keys);
-    }
-}
-
-impl From<HashMap<String, Value>> for KeyContext {
-    fn from(keys: HashMap<String, Value>) -> KeyContext {
-        KeyContext { keys, config: Arc::default() }
+        self.get(key).unwrap_or_else(|| panic!("no context key {key:?}"))
     }
 }
 
@@ -905,9 +935,9 @@ pub struct LexingError {
 
 fn hint_did_you_mean(meant: &[&str]) -> Option<String> {
     match meant {
-        [a] => Some(format!("Did you mean {a}?")),
-        [a, b] => Some(format!("Did you mean {a} or {b}?")),
-        [a, b, c] => Some(format!("Did you mean {a}, {b} or {c}?")),
+        [_] => Some(localize_args("vs/platform/contextkey/common/scanner#contextkey.scanner.hint.didYouMean1", "Did you mean {0}?", meant)),
+        [_, _] => Some(localize_args("vs/platform/contextkey/common/scanner#contextkey.scanner.hint.didYouMean2", "Did you mean {0} or {1}?", meant)),
+        [_, _, _] => Some(localize_args("vs/platform/contextkey/common/scanner#contextkey.scanner.hint.didYouMean3", "Did you mean {0}, {1} or {2}?", meant)),
         _ => None,
     }
 }
@@ -1062,7 +1092,7 @@ impl Scanner {
             self.current += 1;
         }
         if self.is_at_end() {
-            self.error(Some(HINT_QUOTE.into()));
+            self.error(Some(localize_key(Some("vs/platform/contextkey/common/scanner#contextkey.scanner.hint.didYouForgetToOpenOrCloseQuote"), HINT_QUOTE).into_owned()));
             return;
         }
         self.current += 1;
@@ -1077,7 +1107,7 @@ impl Scanner {
         loop {
             if p >= self.input.len() {
                 self.current = p;
-                self.error(Some(HINT_ESCAPE_SLASH.into()));
+                self.error(Some(localize_key(Some("vs/platform/contextkey/common/scanner#contextkey.scanner.hint.didYouForgetToEscapeSlash"), HINT_ESCAPE_SLASH).into_owned()));
                 return;
             }
             let ch = self.input[p];
@@ -1136,10 +1166,10 @@ impl Parser {
     pub fn parse(&mut self, input: &str) -> Option<Expr> {
         if input.is_empty() {
             self.parsing_errors.push(ParsingError {
-                message: "Empty context key expression".into(),
+                message: localize_key(Some("vs/platform/contextkey/common/contextkey#contextkey.parser.error.emptyString"), "Empty context key expression").into_owned(),
                 offset: 0,
                 lexeme: String::new(),
-                additional_info: Some("Did you forget to write an expression? You can also put 'false' or 'true' to always evaluate to false or true, respectively.".into()),
+                additional_info: Some(localize_key(Some("vs/platform/contextkey/common/contextkey#contextkey.parser.error.emptyString.hint"), "Did you forget to write an expression? You can also put 'false' or 'true' to always evaluate to false or true, respectively.").into_owned()),
             });
             return None;
         }
@@ -1151,8 +1181,8 @@ impl Parser {
         let expr = self.or().ok()?;
         if !self.is_at_end() {
             let peek = self.peek().clone();
-            let additional_info = (peek.kind == TokenType::Str).then(|| "Did you forget to put && or || before the token?".to_string());
-            self.parsing_errors.push(ParsingError { message: "Unexpected token".into(), offset: peek.offset, lexeme: peek.lexeme(), additional_info });
+            let additional_info = (peek.kind == TokenType::Str).then(|| localize_key(Some("vs/platform/contextkey/common/contextkey#contextkey.parser.error.unexpectedToken.hint"), "Did you forget to put && or || before the token?").into_owned());
+            self.parsing_errors.push(ParsingError { message: localize_key(Some("vs/platform/contextkey/common/contextkey#contextkey.parser.error.unexpectedToken"), "Unexpected token").into_owned(), offset: peek.offset, lexeme: peek.lexeme(), additional_info });
             return None;
         }
         expr
@@ -1191,7 +1221,7 @@ impl Parser {
             TokenType::LParen => {
                 self.advance();
                 let expr = self.or()?;
-                self.consume(TokenType::RParen, "closing parenthesis ')'")?;
+                self.consume(TokenType::RParen, "vs/platform/contextkey/common/contextkey#contextkey.parser.error.closingParenthesis", "closing parenthesis ')'")?;
                 Ok(expr.map(|expr| expr.negate()))
             }
             TokenType::Str => {
@@ -1216,7 +1246,7 @@ impl Parser {
             TokenType::LParen => {
                 self.advance();
                 let expr = self.or()?;
-                self.consume(TokenType::RParen, "closing parenthesis ')'")?;
+                self.consume(TokenType::RParen, "vs/platform/contextkey/common/contextkey#contextkey.parser.error.closingParenthesis", "closing parenthesis ')'")?;
                 Ok(expr)
             }
             TokenType::Str => {
@@ -1226,7 +1256,7 @@ impl Parser {
                     return self.regex_value(&key).map(Some);
                 }
                 if self.match_one(TokenType::Not) {
-                    self.consume(TokenType::In, "'in' after 'not'.")?;
+                    self.consume(TokenType::In, "vs/platform/contextkey/common/contextkey#contextkey.parser.error.noInAfterNot", "'in' after 'not'.")?;
                     let right = self.value();
                     return Ok(Some(Expr::not_in(&key, &right)));
                 }
@@ -1266,10 +1296,10 @@ impl Parser {
             }
             TokenType::Eof => {
                 self.parsing_errors.push(ParsingError {
-                    message: "Unexpected end of expression".into(),
+                    message: localize_key(Some("vs/platform/contextkey/common/contextkey#contextkey.parser.error.unexpectedEOF"), "Unexpected end of expression").into_owned(),
                     offset: peek.offset,
                     lexeme: String::new(),
-                    additional_info: Some("Did you forget to put a context key?".into()),
+                    additional_info: Some(localize_key(Some("vs/platform/contextkey/common/contextkey#contextkey.parser.error.unexpectedEOF.hint"), "Did you forget to put a context key?").into_owned()),
                 });
                 Err(ParseError)
             }
@@ -1407,18 +1437,18 @@ impl Parser {
         false
     }
 
-    fn consume(&mut self, kind: TokenType, expected: &str) -> Result<(), ParseError> {
+    fn consume(&mut self, kind: TokenType, key: &str, expected: &str) -> Result<(), ParseError> {
         if self.peek().kind == kind {
             self.advance();
             return Ok(());
         }
         let peek = self.peek().clone();
-        Err(self.expected_but_got(expected, &peek))
+        Err(self.expected_but_got(&localize_key(Some(key), expected), &peek))
     }
 
     fn expected_but_got(&mut self, expected: &str, got: &Token) -> ParseError {
         let lexeme = got.lexeme();
-        self.parsing_errors.push(ParsingError { message: format!("Expected: {expected}\nReceived: '{lexeme}'."), offset: got.offset, lexeme, additional_info: None });
+        self.parsing_errors.push(ParsingError { message: localize_args("vs/platform/contextkey/common/contextkey#contextkey.parser.error.expectedButGot", "Expected: {0}\nReceived: '{1}'.", &[expected, &lexeme]), offset: got.offset, lexeme, additional_info: None });
         ParseError
     }
 }
@@ -1434,3 +1464,22 @@ fn regex_from_lexeme(lexeme: &str) -> Option<JsRegex> {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn localized_diagnostics_preserve_tokens() {
+    let _pack = crate::nls::test_pack::set(serde_json::json!({
+        "vs/platform/contextkey/common/scanner": { "contextkey.scanner.hint.didYouMean2": "{1} lub {0}?" },
+        "vs/platform/contextkey/common/contextkey": {
+            "contextkey.parser.error.expectedButGot": "{1} zamiast {0}",
+            "contextkey.parser.error.noInAfterNot": "operator in"
+        }
+    }));
+    let (_, errors) = Scanner::scan("x = y");
+    assert_eq!(errors[0].additional_info.as_deref(), Some("=~ lub ==?"));
+    assert_eq!(errors[0].lexeme, "=");
+    let mut parser = Parser::new(true);
+    assert!(parser.parse("x not customKey").is_none());
+    let error = &parser.parsing_errors[0];
+    assert_eq!(error.message, "customKey zamiast operator in");
+    assert_eq!((error.offset, error.lexeme.as_str()), (6, "customKey"));
+}

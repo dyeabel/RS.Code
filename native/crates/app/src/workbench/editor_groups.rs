@@ -413,7 +413,7 @@ impl Workbench {
     }
 
     /// The editor part's context keys (editorPart.ts `handleContextKeys`, editorGroupView.ts).
-    pub(super) fn editor_groups_context(&self, context: &mut HashMap<String, Value>) {
+    pub(super) fn editor_groups_context(&self, context: &mut crate::contextkey::KeyContext) {
         let groups = self.part_groups(self.editor_groups.part);
         // The modal group is in no grid: its keys follow the part's group active before it.
         let active = self.editors.group_ids_mru().into_iter().find(|group| groups.contains(group)).expect("the part has a group");
@@ -437,6 +437,12 @@ impl Workbench {
             groups.extend(self.part_groups(part));
         }
         groups
+    }
+
+    /// editorParts.ts `getGroups(GRID_APPEARANCE)` includes the modal part for editor lookups and host columns.
+    /// Keep it out of the grid used for splits and layout.
+    pub(super) fn groups_including_modal(&self) -> impl Iterator<Item = u32> {
+        self.groups_in_grid_order().into_iter().chain(self.modal_group_open().then_some(MODAL_GROUP))
     }
 
     /// A part's groups in grid order.
@@ -1079,6 +1085,11 @@ impl Workbench {
                 workbench.editor_groups.drop_target = None;
                 workbench.move_dragged_tab(dragged, group, Some(index), window, cx);
             }))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_l_2().border_color(border))
+            .on_drop(cx.listener(move |workbench, paths: &ExternalPaths, window, cx| {
+                workbench.editor_groups.drop_target = None;
+                workbench.drop_external_paths_on_tabs(paths.paths().to_vec(), group, index, window, cx);
+            }))
     }
 
     /// multiEditorTabsControl.ts: a tab dropped on the add tab button goes after the last tab.
@@ -1163,8 +1174,7 @@ impl Workbench {
             }))
             .on_drop(cx.listener(move |workbench, dragged: &DraggedTerminal, window, cx| workbench.drop_terminal(*dragged, group, window, cx)))
             .on_drop(cx.listener(move |workbench, paths: &ExternalPaths, window, cx| {
-                let Some(target) = workbench.drop_target_group(group) else { return };
-                workbench.drop_external_paths(paths.paths().to_vec(), target, window, cx);
+                workbench.drop_external_paths(paths.paths().to_vec(), group, window, cx);
             }))
             .children(overlay)
     }
@@ -1178,6 +1188,8 @@ impl Workbench {
     /// `.drop-overlay-label`: body1 type, 4px by 8px padding, the small radius and the `dropIntoPrompt` colors.
     fn drop_into_prompt(&self) -> Div {
         let key = if matches!(crate::keybindings::OS, crate::keybindings::Os::Macintosh) { "⇧" } else { "Shift" };
+        let prompt = crate::nls::localize_key(Some("vs/workbench/browser/parts/editor/editorDropTarget#dropIntoEditorPrompt"), "Hold __{0}__ to drop into editor");
+        let (before, after) = prompt.split_once("__{0}__").unwrap_or(("Hold ", " to drop into editor"));
         // dnd.css `.drop-overlay-label i`: the key as a keybinding.
         let key = div().px(px(8.)).mx(px(1.)).border_1().border_color(gpui::hsla(0., 0., 0.8, 0.4)).rounded(px(5.)).bg(gpui::rgba(0xffffff0d)).child(key);
         div()
@@ -1195,9 +1207,9 @@ impl Workbench {
             .when_some(self.theme.color("editorGroup.dropIntoPromptBorder"), |prompt, border| prompt.border_color(border))
             .bg(self.color("editorGroup.dropIntoPromptBackground"))
             .text_color(self.color("editorGroup.dropIntoPromptForeground"))
-            .child("Hold ")
+            .child(before.to_owned())
             .child(key)
-            .child(" to drop into editor")
+            .child(after.to_owned())
     }
 
     /// editordroptarget.css, paneview.css: drop overlay `key` with `fill` at `rect` (left, top, width and height as
@@ -1254,23 +1266,43 @@ impl Workbench {
         })
     }
 
-    /// dnd.ts `ResourcesDropHandler.handleDrop` for files from outside the window: a workspace file or a single folder
-    /// opens in a new window, several folders enter an untitled workspace (`handleWorkspaceDrop`), the files open
-    /// pinned in the target group and join the recently opened list.
-    pub(super) fn drop_external_paths(&mut self, paths: Vec<PathBuf>, target: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let workspaces: Vec<&PathBuf> = paths.iter().filter(|path| path.is_dir() || path.extension().is_some_and(|extension| extension == "code-workspace")).collect();
+    /// dnd.ts `handleWorkspaceDrop` runs before editorDropTarget.ts `ensureTargetGroup`: only files need a split.
+    pub(super) fn drop_external_paths(&mut self, paths: Vec<PathBuf>, group: u32, window: &mut Window, cx: &mut Context<Self>) {
+        use super::workspace_actions::Openable;
+
+        let mut workspaces = Vec::new();
+        let mut has_workspace_file = false;
+        for path in &paths {
+            if path.extension().is_some_and(|extension| extension == "code-workspace") {
+                has_workspace_file = true;
+            } else if !path.is_dir() {
+                continue;
+            }
+            workspaces.push(path.clone());
+        }
         if !workspaces.is_empty() {
-            let folders: Vec<super::workspace_editing::FolderToAdd> = workspaces.iter().filter(|path| path.is_dir()).map(|path| super::workspace_editing::file_folder_to_add((*path).clone(), None)).collect();
-            // Upstream's `isTemporaryWorkspace` branch is left out: the port has no `tmp:` workspaces.
-            if workspaces.len() > folders.len() || folders.len() == 1 {
-                for path in workspaces {
-                    super::host::open_new_window(Some(path.clone()), cx);
-                }
+            self.editor_groups.drop_target = None;
+            if has_workspace_file || workspaces.len() == 1 {
+                self.open_window(workspaces.into_iter().map(Openable::Workspace).collect(), None, false, window, cx);
             } else {
+                let folders = workspaces.into_iter().map(|path| super::workspace_editing::file_folder_to_add(path, None)).collect();
                 self.create_and_enter_workspace(folders, None, window, cx);
             }
             return;
         }
+        let target = self.drop_target_group(group).unwrap_or(group);
+        self.open_dropped_files(paths, target, None, window, cx);
+    }
+
+    /// multiEditorTabsControl.ts `onDrop` for files from outside the window: its `ResourcesDropHandler` has
+    /// `allowWorkspaceOpen: false`, so a workspace file opens as a file, and the files open pinned at `index` in `group`.
+    pub(super) fn drop_external_paths_on_tabs(&mut self, paths: Vec<PathBuf>, group: u32, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dropped_files(paths, group, Some(index), window, cx);
+    }
+
+    /// dnd.ts `ResourcesDropHandler.handleDrop` past the workspace check: the files join the recently opened list and
+    /// open pinned in `target`, from `index` on when given (editorGroupView.ts `openEditors`).
+    fn open_dropped_files(&mut self, paths: Vec<PathBuf>, target: u32, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let files: Vec<PathBuf> = paths.into_iter().filter(|path| path.is_file()).collect();
         if files.is_empty() {
             return;
@@ -1280,8 +1312,15 @@ impl Workbench {
         self.recently_opened_changed(window, cx);
         self.activate_group(target);
         // The drop picked the group: a locked one takes the files too.
-        for path in files {
-            self.open_file_in_active_group("file", path, true, window, cx);
+        for (offset, path) in files.into_iter().enumerate() {
+            self.open_file_in_active_group("file", path.clone(), true, window, cx);
+            // A custom editor opens later (`open_with_resolver`): it is not in the group yet and stays where it opens.
+            if let (Some(index), Some(from)) = (index, self.editors.find("file", &path)) {
+                self.editors.move_editor(from, index + offset);
+            }
+        }
+        if index.is_some() {
+            self.editors_changed(cx);
         }
         window.focus(&self.editor_focus.clone(), cx);
         cx.notify();
@@ -1412,17 +1451,24 @@ impl Workbench {
             |_, _, _| (),
             move |_, _, window, _| {
                 let moved = workbench.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
                     moved.update(cx, |workbench, cx| {
                         let grid = workbench.editor_groups.grid.as_mut().expect("a sash drags in the grid");
                         let Some((_, orientation)) = grid.dragged_sash() else { return };
                         let position = if orientation == Orientation::Horizontal { event.position.x } else { event.position.y };
-                        grid.drag_sash(f32::from(position), event.modifiers.alt);
-                        cx.notify();
+                        if grid.drag_sash(f32::from(position), event.modifiers.alt) {
+                            workbench.notify_editor_view(cx);
+                        }
                     });
                 });
                 let released = workbench.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
                     released.update(cx, |workbench, cx| {
                         workbench.editor_groups.grid.as_mut().expect("a sash drags in the grid").end_sash_drag();
                         cx.notify();

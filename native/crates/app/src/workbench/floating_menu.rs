@@ -12,7 +12,6 @@ use super::hover::{HoverContent, HoverOptions};
 use crate::editor::OpenEditor;
 use crate::keybindings;
 use crate::menus::{CommandIcon, MenuAction, MenuId, menu_actions};
-use crate::contextkey::KeyContext;
 
 /// `--vscode-cornerRadius-medium` and `-small`.
 const RADIUS_MEDIUM: f32 = 6.;
@@ -38,7 +37,7 @@ impl Workbench {
 
     /// multiDiffEditor.ts `MultiDiffEditorContentMenuOverlay` over the diffs' root, shown while the menu has actions;
     /// style.css `.multi-diff-root-floating-menu`: 28px from the right (`spacing-size280`), 24px from the bottom.
-    pub(super) fn multi_diff_floating_menu(&self, context: &KeyContext, resource: serde_json::Value, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn multi_diff_floating_menu(&self, context: &crate::contextkey::KeyContext, resource: serde_json::Value, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let actions = self.content_menu_actions(MenuId::MultiDiffEditorContent, context);
         let single = actions.len() == 1;
         let widget = self.floating_toolbar("multi-diff-floating-menu", actions, resource, window, cx)?;
@@ -96,7 +95,7 @@ impl Workbench {
     }
 
     /// `getActionBarActions(...).primary` of `menu` without separators and submenus.
-    fn content_menu_actions(&self, menu: MenuId, context: &KeyContext) -> Vec<FloatingAction> {
+    fn content_menu_actions(&self, menu: MenuId, context: &crate::contextkey::KeyContext) -> Vec<FloatingAction> {
         let mut actions = Vec::new();
         for action in menu_actions(&self.menus, menu, context) {
             if let MenuAction::Command { id, title, enabled, .. } = action {

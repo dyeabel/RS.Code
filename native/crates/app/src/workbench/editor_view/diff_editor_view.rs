@@ -239,6 +239,9 @@ impl Workbench {
     /// Recomputes the active diff and places its view zones in its modified editor; other diff editors take theirs
     /// back.
     pub(in crate::workbench) fn update_diff_editor(&mut self) {
+        if self.editors.diffs.is_empty() {
+            return;
+        }
         let options = diff_options(|key| self.setting(key));
         let side_by_side = self.diff_side_by_side();
         let active = self.editors.active_tab().map(|tab| tab.model_id);
@@ -253,7 +256,7 @@ impl Workbench {
             }
             // testResultsOutput.ts `diffEditorOptions`: an embedded diff widget reads no `diffEditor.*` setting.
             let (options, side_by_side, hide_unchanged) = match input.embedded {
-                true => (diff::DiffOptions { ignore_trim_whitespace: false, max_computation_time_ms: 5000, compute_moves: false, extend_to_subwords: false }, true, None),
+                true => (diff::DiffOptions { max_computation_time_ms: 5000, ..Default::default() }, true, None),
                 false => (options, side_by_side, self.hide_unchanged_regions()),
             };
             let placed = std::mem::take(&mut input.placed_zones);
@@ -386,7 +389,7 @@ impl Workbench {
             .bg(background)
             .text_color(foreground)
             .when_some(self.theme.color("contrastBorder"), |widget, border| widget.border_1().border_color(border))
-            .child("Show Whitespace Differences")
+            .child(crate::nls::localize_key(Some("vs/workbench/contrib/codeEditor/browser/diffEditorHelper#hintWhitespace"), "Show Whitespace Differences").into_owned())
             // The editor under the widget would take the press and move its cursor.
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|workbench, _, _, cx| {
@@ -398,8 +401,8 @@ impl Workbench {
 
     /// diffEditorHelper.ts `hintTimeout`: Remove Limit sets `diffEditor.maxComputationTime` to 0.
     fn prompt_diff_quit_early(&mut self, max_computation_time_ms: u64) {
-        let mut notification = Notification::new(Severity::Warning, format!("The diff algorithm was stopped early (after {max_computation_time_ms} ms.)"));
-        notification.primary = vec![Action { id: REMOVE_DIFF_LIMIT.into(), label: "Remove Limit".into(), run: Run::Command(REMOVE_DIFF_LIMIT.into(), Vec::new()) }];
+        let mut notification = Notification::new(Severity::Warning, crate::nls::localize_args("vs/workbench/contrib/codeEditor/browser/diffEditorHelper#hintTimeout", "The diff algorithm was stopped early (after {0} ms.)", &[&max_computation_time_ms.to_string()]));
+        notification.primary = vec![Action { id: REMOVE_DIFF_LIMIT.into(), label: crate::nls::localize_key(Some("vs/workbench/contrib/codeEditor/browser/diffEditorHelper#removeTimeout"), "Remove Limit").into_owned(), run: Run::Command(REMOVE_DIFF_LIMIT.into(), Vec::new()) }];
         self.notify(notification);
     }
 
@@ -409,7 +412,7 @@ impl Workbench {
         let model = |uri: &Value| uri_parts(uri).ok().and_then(|(scheme, path)| self.editors.model(scheme, &path));
         let (Some(original), Some(modified)) = (model(original), model(modified)) else { return Value::Null };
         let (original, modified) = (&original.document().lines, &modified.document().lines);
-        let options = diff::DiffOptions { ignore_trim_whitespace, max_computation_time_ms, compute_moves, extend_to_subwords: false };
+        let options = diff::DiffOptions { algorithm: diff::DiffAlgorithm::Advanced, ignore_trim_whitespace, max_computation_time_ms, compute_moves, extend_to_subwords: false };
         let result = diff::compute_diff(original, modified, options);
         let line_range = |range: LineRange| json!({ "startLineNumber": range.start, "startColumn": 1, "endLineNumber": range.end, "endColumn": 1 });
         let text_range = |range: diff::Range, lines: &[String]| {
@@ -528,7 +531,7 @@ impl Workbench {
 
     /// The context keys of an active diff editor (editor.ts `TextCompareEditorActiveContext` and the diff
     /// editor's own `isInDiffEditor`).
-    pub(in crate::workbench) fn insert_diff_editor_context(&self, context: &mut std::collections::HashMap<String, Value>) {
+    pub(in crate::workbench) fn insert_diff_editor_context(&self, context: &mut crate::contextkey::KeyContext) {
         let Some(input) = self.editors.active_diff() else { return };
         if let Some(custom) = &input.custom {
             // webviewEditor.ts `WebviewEditor.ID`, sideBySideEditor.ts `SideBySideEditor.ID`.
@@ -953,6 +956,7 @@ impl Workbench {
             .relative()
             .when_some(background, |ruler, background| ruler.bg(background))
             .on_scroll(cx.listener(|workbench, event: &ScrollEvent, window, cx| workbench.editor_wheel(event, window, cx)))
+            .on_pinch(self.editor_pinch(modified.model_id, cx))
             .child(
                 canvas(
                     // edgeScrollbar.ts: at the window's edge the ruler hands the modified editor's scrollbar a press.

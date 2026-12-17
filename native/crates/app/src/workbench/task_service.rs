@@ -29,7 +29,7 @@ const STATUS_INFO: u8 = 1;
 const STATUS_WARNING: u8 = 2;
 const STATUS_ERROR: u8 = 3;
 
-fn task_status(severity: u8, icon: &'static str, tooltip: &'static str) -> TerminalStatus {
+fn task_status(severity: u8, icon: &'static str, tooltip: std::borrow::Cow<'static, str>) -> TerminalStatus {
     TerminalStatus { id: TASK_STATUS, severity, icon: Some(icon), tooltip: Some(tooltip) }
 }
 
@@ -47,7 +47,7 @@ const PANEL_NEW: u64 = 3;
 /// or it closes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum WaitOnExit {
-    Message(&'static str),
+    Message { key: &'static str, english: &'static str },
     Wait,
     Close,
 }
@@ -58,10 +58,10 @@ fn wait_on_exit(presentation: &Value, is_background: bool) -> WaitOnExit {
     let reveal = presentation["reveal"].as_u64().unwrap_or(REVEAL_ALWAYS);
     if close != Some(true) && (reveal != REVEAL_NEVER || !is_background || close == Some(false)) {
         if presentation["panel"].as_u64() == Some(PANEL_NEW) {
-            return WaitOnExit::Message("Press any key to close the terminal.");
+            return WaitOnExit::Message { key: "vs/workbench/contrib/tasks/browser/terminalTaskSystem#closeTerminal", english: "Press any key to close the terminal." };
         }
         if presentation["showReuseMessage"] != false {
-            return WaitOnExit::Message("Terminal will be reused by tasks, press any key to close it.");
+            return WaitOnExit::Message { key: "vs/workbench/contrib/tasks/browser/terminalTaskSystem#reuseTerminal", english: "Terminal will be reused by tasks, press any key to close it." };
         }
         return WaitOnExit::Wait;
     }
@@ -221,7 +221,7 @@ impl Workbench {
     }
 
     pub(super) fn task_remove_folders_vetoes(&self, folders: &[PathBuf]) -> Vec<String> {
-        self.running_tasks_in_folders(folders).iter().map(|task| format!("The task '{}' is running.", task.label)).collect()
+        self.running_tasks_in_folders(folders).iter().map(|task| crate::nls::localize_args("vs/workbench/contrib/tasks/browser/abstractTaskService#taskRunningRemovingFolder", "The task '{0}' is running.", &[&task.label])).collect()
     }
 
     pub(super) fn terminate_tasks_in_folders(&mut self, folders: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
@@ -353,8 +353,11 @@ impl Workbench {
         self.tasks.definitions.iter().filter(|definition| enabled(&definition.when)).map(|definition| definition.task_type.clone()).collect()
     }
 
-    pub(super) fn task_context(&self, context: &mut HashMap<String, Value>) {
+    pub(super) fn task_context(&self, context: &mut crate::contextkey::KeyContext) {
         context.insert("taskCommandsRegistered".into(), Value::Bool(self.tasks.commands_registered));
+        // tasks.ts `TASK_RUNNING_STATE`: taskService.ts sets it from `isActiveSync`, which asks whether any active
+        // task holds a terminal; the port's active tasks all run in one.
+        context.insert("taskRunning".into(), Value::Bool(!self.tasks.active.is_empty()));
         for (key, supported) in ["customExecutionSupported", "shellExecutionSupported", "processExecutionSupported"].into_iter().zip(self.tasks.supported_executions) {
             if let Some(supported) = supported {
                 context.insert(key.into(), Value::Bool(supported));
@@ -563,7 +566,7 @@ impl Workbench {
             true => {
                 let launch = ShellLaunchConfig { name: Some(task.name.clone()), extension_pty: true, is_feature_terminal: true, cwd: self.terminal_initial_cwd(), ..Default::default() };
                 // A custom execution's `initialText` is the message alone, written with `writeln`.
-                let echo = (task.presentation["echo"] != false).then(|| format!("{}\r\n", format_message_for_terminal(&format!("Executing task: {}", task.label))));
+                let echo = (task.presentation["echo"] != false).then(|| format!("{}\r\n", format_message_for_terminal(&crate::nls::localize_args("vs/workbench/contrib/tasks/browser/terminalTaskSystem#task.executing", "Executing task: {0}", &[&task.label]))));
                 (launch, echo.unwrap_or_default())
             }
             false => self.task_launch_config(&task, &execution),
@@ -658,7 +661,7 @@ impl Workbench {
             Some("terminateNewest") => self.restart_task_instance(task, newest, window, cx),
             Some("terminateOldest") => self.restart_task_instance(task, terminals[0], window, cx),
             Some("silent") => {}
-            Some("warn") => self.notify_warning("The instance limit for this task has been reached."),
+            Some("warn") => self.notify_warning(crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/abstractTaskService#TaskSystem.InstancePolicy.warn"), "The instance limit for this task has been reached.")),
             _ => self.show_instance_picker(task, terminals, window, cx),
         }
     }
@@ -734,8 +737,9 @@ impl Workbench {
             // `needsFolderQualification`: a .code-workspace names the folder.
             let folder = self.workspace().filter(|workspace| workspace.file.is_some()).and(task.workspace_folder.as_deref()).and_then(Path::file_name);
             match folder {
-                Some(folder) => format!("Executing task in folder {}: {echo}", folder.to_string_lossy()),
-                None => format!("Executing task: {echo}"),
+                Some(folder) => crate::nls::localize_args("vs/workbench/contrib/tasks/browser/terminalTaskSystem#task.executingInFolder", "Executing task in folder {0}: {1}", &[&folder.to_string_lossy(), &echo]),
+                None if command_line_info.is_some() => crate::nls::localize_args("vs/workbench/contrib/tasks/browser/terminalTaskSystem#task.executing.shellIntegration", "Executing task: {0}", &[&echo]),
+                None => crate::nls::localize_args("vs/workbench/contrib/tasks/browser/terminalTaskSystem#task.executing.shell-integration", "Executing task: {0}", &[&echo]),
             }
         });
         let initial_text = crate::terminal::task_initial_text(&cwd, message.as_deref(), command_line_info.as_deref());
@@ -767,7 +771,7 @@ impl Workbench {
                 }
             };
             let Some(mut matcher) = matcher else {
-                self.log_task_error(&format!("Problem matcher {reference} can't be resolved. The matcher will be ignored"));
+                self.log_task_error(&crate::nls::localize_args("vs/workbench/contrib/tasks/browser/terminalTaskSystem#unknownProblemMatcher", "Problem matcher {0} can't be resolved. The matcher will be ignored", &[&reference.to_string()]));
                 continue;
             };
             if let (Some(prefix), Some(folder)) = (&matcher.file_prefix, &folder) {
@@ -776,6 +780,11 @@ impl Workbench {
             matchers.push(matcher);
         }
         (!matchers.is_empty()).then(|| ProblemCollector::new(matchers, &WorkbenchMarkers(self)))
+    }
+
+    /// Whether terminal `terminal` runs a task, whose output its problem matchers read.
+    pub(super) fn runs_task(&self, terminal: u32) -> bool {
+        self.tasks.active.iter().any(|active| active.terminal == terminal)
     }
 
     /// Task terminal output for its problem collector.
@@ -821,7 +830,7 @@ impl Workbench {
         instance.remove_status(TASK_STATUS);
         if has_collector || single_run {
             // terminalStatusList.ts `_applyAnimationSetting`: without animation the spinner is a play icon.
-            instance.add_status(task_status(STATUS_INFO, if animate { "loading~spin" } else { "play" }, "Task is running"));
+            instance.add_status(task_status(STATUS_INFO, if animate { "loading~spin" } else { "play" }, crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.active"), "Task is running")));
         }
     }
 
@@ -830,10 +839,10 @@ impl Workbench {
         let Some(instance) = self.terminal_view.instance_mut(terminal) else { return };
         instance.remove_status(TASK_STATUS);
         let status = match collector.max_severity {
-            _ if collector.number_of_matches == 0 => task_status(STATUS_INFO, "check", "Task succeeded and waiting..."),
-            Some(SEVERITY_ERROR) => task_status(STATUS_ERROR, "error", "Task has errors and is waiting..."),
-            Some(SEVERITY_WARNING) => task_status(STATUS_WARNING, "warning", "Task has warnings and is waiting..."),
-            Some(SEVERITY_INFO) => task_status(STATUS_INFO, "info", "Task has infos and is waiting..."),
+            _ if collector.number_of_matches == 0 => task_status(STATUS_INFO, "check", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.succeededInactive"), "Task succeeded and waiting...")),
+            Some(SEVERITY_ERROR) => task_status(STATUS_ERROR, "error", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.errorsInactive"), "Task has errors and is waiting...")),
+            Some(SEVERITY_WARNING) => task_status(STATUS_WARNING, "warning", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.warningsInactive"), "Task has warnings and is waiting...")),
+            Some(SEVERITY_INFO) => task_status(STATUS_INFO, "info", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.infosInactive"), "Task has infos and is waiting...")),
             _ => return,
         };
         instance.add_status(status);
@@ -848,11 +857,11 @@ impl Workbench {
                 instance.statuses.clear();
                 return;
             }
-            (Some(0), None | Some(..SEVERITY_WARNING)) => task_status(STATUS_INFO, "check", "Task succeeded"),
-            (Some(code), _) if code != 0 => task_status(STATUS_ERROR, "error", "Task has errors"),
-            (_, Some(SEVERITY_ERROR)) => task_status(STATUS_ERROR, "error", "Task has errors"),
-            (_, Some(SEVERITY_WARNING)) => task_status(STATUS_WARNING, "warning", "Task has warnings"),
-            (_, Some(SEVERITY_INFO)) => task_status(STATUS_INFO, "info", "Task has infos"),
+            (Some(0), None | Some(..SEVERITY_WARNING)) => task_status(STATUS_INFO, "check", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.succeeded"), "Task succeeded")),
+            (Some(code), _) if code != 0 => task_status(STATUS_ERROR, "error", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.errors"), "Task has errors")),
+            (_, Some(SEVERITY_ERROR)) => task_status(STATUS_ERROR, "error", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.errors"), "Task has errors")),
+            (_, Some(SEVERITY_WARNING)) => task_status(STATUS_WARNING, "warning", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.warnings"), "Task has warnings")),
+            (_, Some(SEVERITY_INFO)) => task_status(STATUS_INFO, "info", crate::nls::localize_key(Some("vs/workbench/contrib/tasks/browser/taskTerminalStatus#taskTerminalStatus.infos"), "Task has infos")),
             _ => return,
         };
         instance.add_status(status);
@@ -1059,9 +1068,9 @@ mod tests {
 
     #[test]
     fn wait_on_exit_follows_get_wait_on_exit_value() {
-        let reuse = WaitOnExit::Message("Terminal will be reused by tasks, press any key to close it.");
+        let reuse = WaitOnExit::Message { key: "vs/workbench/contrib/tasks/browser/terminalTaskSystem#reuseTerminal", english: "Terminal will be reused by tasks, press any key to close it." };
         assert_eq!(wait_on_exit(&Value::Null, false), reuse);
-        assert_eq!(wait_on_exit(&json!({ "panel": PANEL_NEW }), false), WaitOnExit::Message("Press any key to close the terminal."));
+        assert_eq!(wait_on_exit(&json!({ "panel": PANEL_NEW }), false), WaitOnExit::Message { key: "vs/workbench/contrib/tasks/browser/terminalTaskSystem#closeTerminal", english: "Press any key to close the terminal." });
         assert_eq!(wait_on_exit(&json!({ "showReuseMessage": false }), false), WaitOnExit::Wait);
         assert_eq!(wait_on_exit(&json!({ "close": true }), false), WaitOnExit::Close);
         assert_eq!(wait_on_exit(&json!({ "reveal": REVEAL_NEVER }), true), WaitOnExit::Wait);
@@ -1319,10 +1328,14 @@ mod tests {
         workbench.update_in(cx, |workbench, window, _| {
             let before = workbench.key_context(window);
             assert_eq!(before.get("taskCommandsRegistered"), Some(&Value::Bool(false)));
+            // tasks.ts `TASK_RUNNING_STATE`, which enables the Terminal menu's Manage items.
+            assert_eq!(before.get("taskRunning"), Some(&Value::Bool(false)));
             assert_eq!(resolver.resolve(&before, &[], chord), crate::keybindings::Resolution::NoMatchingKb);
             workbench.start_tasks();
             let after = workbench.key_context(window);
             assert_eq!(after.get("taskCommandsRegistered"), Some(&Value::Bool(true)));
+            workbench.tasks.active.push(ActiveTask { task: Task { id: "build".into(), label: "build".into(), ..Task::default() }, key: "build".into(), terminal: 1, start_id: None, collector: None, waiters: Vec::new(), busy: true, started: true });
+            assert_eq!(workbench.key_context(window).get("taskRunning"), Some(&Value::Bool(true)));
             assert_eq!(
                 resolver.resolve(&after, &[], chord),
                 crate::keybindings::Resolution::KbFound { command: "workbench.action.tasks.build".into(), args: None, bubble: false }

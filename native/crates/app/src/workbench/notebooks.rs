@@ -703,11 +703,13 @@ impl Workbench {
     /// Opens or activates the notebook's editor; the editor id the host knows it by.
     pub(super) fn show_notebook(&mut self, key: &str, options: &Value, window: &mut Window, cx: &mut Context<Self>) -> NotebookResult {
         let path = Path::new(key);
-        self.activate_column(&options["position"], Some((NOTEBOOK_EDITOR_SCHEME, path)));
-        let pinned = options["pinned"] != false;
-        if !options["position"].as_i64().is_some_and(|column| column >= 0) {
-            self.leave_locked_group(NOTEBOOK_EDITOR_SCHEME, path);
+        if !self.enter_requested_modal_group(&options["position"], window, cx) {
+            self.activate_column(&options["position"], Some((NOTEBOOK_EDITOR_SCHEME, path)));
+            if !options["position"].as_i64().is_some_and(|column| column >= 0) {
+                self.leave_locked_group(NOTEBOOK_EDITOR_SCHEME, path);
+            }
         }
+        let pinned = options["pinned"] != false;
         let previous = self.editors.active_tab().map(|editor| editor.model_id);
         match self.editors.editors.iter().position(|editor| editor.document().is(NOTEBOOK_EDITOR_SCHEME, path)) {
             Some(index) => {
@@ -801,8 +803,7 @@ impl Workbench {
         self.interactive_input_changed();
         self.release_notebooks();
         let visible: Vec<(Option<usize>, u32)> = self
-            .groups_in_grid_order()
-            .into_iter()
+            .groups_including_modal()
             .enumerate()
             .filter_map(|(column, group)| self.editors.group_active_tab(group).filter(|editor| editor.document().scheme == NOTEBOOK_EDITOR_SCHEME).map(|editor| (Some(column), editor.model_id)))
             .collect();

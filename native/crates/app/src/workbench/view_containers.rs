@@ -3,10 +3,11 @@
 //! view, their side bar, the panel tabs of panel containers (panel.rs), and the `<view id>.focus` and
 //! `workbench.view.extension.<id>` commands.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::{ClickEvent, Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, svg};
+use base64::Engine;
+use gpui::{ClickEvent, Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Svg, Window, div, px, svg};
 use serde_json::{Value, json};
 
 use super::Workbench;
@@ -33,7 +34,94 @@ pub(super) struct ViewContainer {
 
 pub(super) enum ContainerIcon {
     Codicon(String),
+    /// An SVG icon file.
     File(PathBuf),
+    /// A PNG, JPEG, GIF or WebP icon file and the SVG `raster_icon_svg` makes of it, which `load_raster_icons` reads on
+    /// the background executor when the container registers: `None` until then.
+    Raster(PathBuf, Option<Arc<[u8]>>),
+}
+
+impl ContainerIcon {
+    /// The SVG a file icon draws from (`icon_mask`), `None` for a codicon.
+    pub(super) fn file_svg(&self) -> Option<IconSvg> {
+        match self {
+            ContainerIcon::Codicon(_) => None,
+            ContainerIcon::File(path) => Some(IconSvg::File(path.to_string_lossy().into_owned().into())),
+            ContainerIcon::Raster(_, svg) => Some(IconSvg::Data(svg.clone())),
+        }
+    }
+}
+
+/// The SVG of an activity item's icon: a file (an SVG icon, a codicon), or the bytes of a raster icon's SVG, which are
+/// in memory so that drawing it reads no file (docs/performance.md, rule 1).
+#[derive(Clone)]
+pub(super) enum IconSvg {
+    File(SharedString),
+    Data(Option<Arc<[u8]>>),
+}
+
+impl IconSvg {
+    /// paneCompositeBar.ts `toCompositeBarActionItem`: a container's icon file is the CSS `mask` of its action label,
+    /// so the label's color shows through the image's alpha, whatever its format; GPUI's svg element draws an SVG's
+    /// alpha in its text color. A raster icon not read yet draws nothing, as the label does while its mask loads.
+    pub(super) fn mask(&self) -> Svg {
+        match self {
+            IconSvg::File(path) => svg().external_path(path.clone()),
+            IconSvg::Data(Some(data)) => svg().data(data),
+            IconSvg::Data(None) => svg(),
+        }
+    }
+}
+
+/// Whether the icon file is a raster image, which GPUI's svg element cannot parse (rscode#448).
+fn raster_mime(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// A raster icon file as the `<image>` of a 24px SVG, centered and scaled to fit as `mask-size` does for a square
+/// icon, the image inlined as a `data:` URL so that drawing it reads no file; `None` for an SVG or a file that cannot
+/// be read. Reads the file: called on the background executor.
+fn raster_icon_svg(path: &Path) -> Option<Arc<[u8]>> {
+    let mime = raster_mime(path)?;
+    let bytes = std::fs::read(path).ok()?;
+    let href = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><image width="24" height="24" href="data:{mime};base64,{href}"/></svg>"#).into_bytes().into())
+}
+
+impl Workbench {
+    /// Reads the raster icons of the contributed containers on the background executor, once per registration, and
+    /// keeps their SVGs in `ContainerIcon::Raster` for the activity bar to draw.
+    pub(super) fn load_raster_icons(&self, cx: &mut Context<Self>) {
+        let rasters: Vec<(&'static str, PathBuf)> = self.tree_views.containers.iter().filter_map(|container| match &container.icon {
+            ContainerIcon::Raster(path, None) => Some((container.id, path.clone())),
+            _ => None,
+        }).collect();
+        if rasters.is_empty() {
+            return;
+        }
+        let read = cx.background_executor().spawn(async move { rasters.into_iter().filter_map(|(id, path)| Some((id, raster_icon_svg(&path)?, path))).collect::<Vec<_>>() });
+        cx.spawn(async move |workbench, cx| {
+            let svgs = read.await;
+            let _ = workbench.update(cx, |workbench, cx| {
+                for (id, svg, read_path) in svgs {
+                    let container = workbench.tree_views.containers.iter_mut().find(|container| container.id == id);
+                    if let Some(ViewContainer { icon: ContainerIcon::Raster(path, slot @ None), .. }) = container
+                        && *path == read_path
+                    {
+                        *slot = Some(svg);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// `registerCustomViewContainers` for the two side bars and the panel, in extension order.
@@ -43,7 +131,13 @@ pub(super) fn contributed_view_containers(extensions: &[exthost::scan::ScannedEx
         let (Some(key), Some(title), Some(icon)) = (descriptor["id"].as_str(), descriptor["title"].as_str(), descriptor["icon"].as_str()) else { continue };
         let icon = match icon.strip_prefix("$(").and_then(|name| name.strip_suffix(')')) {
             Some(name) => ContainerIcon::Codicon(name.to_owned()),
-            None => ContainerIcon::File(extension.location.join(icon)),
+            None => {
+                let path = extension.location.join(icon);
+                match raster_mime(&path) {
+                    Some(_) => ContainerIcon::Raster(path, None),
+                    None => ContainerIcon::File(path),
+                }
+            }
         };
         containers.push(ViewContainer { id: static_id(&format!("workbench.view.extension.{key}")), key: key.to_owned(), title: title.to_owned(), icon, location });
     }
@@ -362,10 +456,13 @@ impl Workbench {
     }
 
     /// viewDescriptorService.ts `<view id>.active` of the contributed views.
-    pub(super) fn view_containers_context(&self, context: &mut HashMap<String, Value>) {
+    pub(super) fn view_containers_context(&self, context: &mut crate::contextkey::KeyContext) {
+        let mut enabled = std::collections::HashSet::new();
+        if !self.tree_views.containers.is_empty() {
+            enabled.extend(self.movable_views().iter().filter(|view| self.view_when_holds(view)).map(|view| self.view_container(view)));
+        }
         for container in &self.tree_views.containers {
-            let enabled = self.views_in(container.id).iter().any(|view| self.view_when_holds(view));
-            context.insert(format!("viewContainer.{}.enabled", container.id), json!(enabled));
+            context.insert(format!("viewContainer.{}.enabled", container.id), json!(enabled.contains(container.id)));
         }
         for view in &self.tree_views.views {
             if view.when.as_ref().is_none_or(|when| when.evaluate(&self.context_keys)) {
@@ -388,15 +485,16 @@ impl Workbench {
             let icon = match (&container.icon, active) {
                 (ContainerIcon::Codicon(name), true) => self.active_view_icon(name),
                 (ContainerIcon::Codicon(name), false) => self.inactive_view_icon(name, inactive),
-                (ContainerIcon::File(path), _) => {
+                (icon, _) => {
                     let color = if active { self.color("modernActivityBarItem.activeForeground") } else { inactive };
-                    div().w(px(36.)).h(px(36.)).flex().items_center().justify_center().child(svg().external_path(path.to_string_lossy().into_owned()).size(px(24.)).text_color(color))
+                    let mask = icon.file_svg().expect("a file icon").mask();
+                    div().w(px(36.)).h(px(36.)).flex().items_center().justify_center().child(mask.size(px(24.)).text_color(color))
                 }
             };
             let title: &'static str = static_id(&container.title);
             let drag_icon = match &container.icon {
-                ContainerIcon::Codicon(name) => self.codicon_svg(name),
-                ContainerIcon::File(path) => path.to_string_lossy().into_owned().into(),
+                ContainerIcon::Codicon(name) => IconSvg::File(self.codicon_svg(name)),
+                icon => icon.file_svg().expect("a file icon"),
             };
             items.push((id, self.activity_composite_item(self.action_bar_item("activity", id, icon.id(id), cx), "activity", id, title, drag_icon, active, cx).relative().children(self.container_activity_badge(id, false)).cursor_pointer().child(self.composite_hover(title, id, hover)).on_click(cx.listener(move |workbench, event: &ClickEvent, window, cx| workbench.activity_item_clicked(active, id, event, window, cx)))));
         }

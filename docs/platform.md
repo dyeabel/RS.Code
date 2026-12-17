@@ -62,17 +62,17 @@ A behavior that depends on the OS but calls nothing of it is not `cfg` code. It 
 - GTK has no loop of its own here: `app/src/webview/linux.rs::pump_gtk` runs its events from GPUI's loop. GTK lives on the thread that initialized it, GPUI's main thread, so every GTK call is made there.
 - Tests run in parallel on a developer's machine, so a test build must not touch machine state. `app/src/clipboard.rs` replaces its `pasteboard` module with a per-thread one under `cfg(test)`, and `app/src/file_dialog.rs` uses GPUI's path prompts in tests. A new glue module that writes shared state (the pasteboard, global hot keys, the Dock) needs the same switch.
 - `app/src/keybindings.rs::OS` has no Linux value: a Linux build reads `Macintosh`. Code that must tell Linux from macOS today uses `cfg`, and the M23 rows of the ledger name what moves when the value exists.
-- A Windows child process that is a console program opens a console window unless it is started through `exthost/src/lib.rs::hide_console`.
+- Use `exthost/src/lib.rs::hide_console` when a Windows child needs a console for itself or its children. For a background worker with piped or null stdio and no console children, `exthost/src/lib.rs::BackgroundJob::spawn_leaf` skips the console entirely. Keep the job until the worker finishes. Windows stops that child when its job closes, so never use this for a relaunch or an installer that must outlive the app.
 - An OS file may be a `shortcut:` stub that compiles and answers a constant (`app/src/power/windows.rs` for idle time and battery). Read the `//!` header of the OS file before relying on it.
 
 ## Check a change
 
-Run each from the checkout root. The macOS commands build on the Studio through `port/tools/studio`.
+Run each from the checkout root. The macOS commands build on the Studio through `port/tools/infra/studio`.
 
-- The portable half and the host tests of the Windows and Linux pure parts, on macOS: `port/tools/cargo-test power::tests`, `port/tools/cargo-test dialog::tests`, `port/tools/cargo-test file_dialog::tests`, `port/tools/cargo-test system_wide_keybindings`, `port/tools/cargo-test -p exthost proxy_rules`.
-- Linux compiles and its tests pass: `port/tools/linux-build 'cd native && cargo gc check -p app -p exthost --all-targets'`, then the module's tests in the same container, under Xvfb when they open a window (`dialog::linux`, the keyboard layout, the X11 key grabs).
-- Linux starts: `port/tools/linux-build port/tools/linux/smoke`.
-- Windows compiles: `port/tools/windows-build 'cargo gc xwin check -p app -p exthost --all-targets --target x86_64-pc-windows-msvc'`. This is a compile check only; nothing runs.
+- The portable half and the host tests of the Windows and Linux pure parts, on macOS: `port/tools/checks/cargo-test power::tests`, `port/tools/checks/cargo-test dialog::tests`, `port/tools/checks/cargo-test file_dialog::tests`, `port/tools/checks/cargo-test system_wide_keybindings`, `port/tools/checks/cargo-test -p exthost proxy_rules`.
+- Linux compiles and its tests pass: `port/tools/build/linux-build 'cd native && cargo gc check -p app -p exthost --all-targets'`, then the module's tests in the same container, under Xvfb when they open a window (`dialog::linux`, the keyboard layout, the X11 key grabs).
+- Linux starts: `port/tools/build/linux-build port/tools/linux/smoke`.
+- Windows compiles: `port/tools/build/windows-build 'cargo gc xwin check -p app -p exthost --all-targets --target x86_64-pc-windows-msvc'`. This is a compile check only; nothing runs.
 - The SAFETY gate per OS: the three commands of [memory-safety.md](memory-safety.md), "The checks".
 - CI, after the push. `.github/workflows/ci.yml` runs on each push to `main` and each pull request: clippy's SAFETY check on macOS arm64 and Linux x64 and arm64, a smoke start on macOS arm64 and Linux x64, and `cargo test --workspace` on macOS arm64 and, under `xvfb-run`, on Linux x64 and arm64. The Linux test jobs are `continue-on-error`, so a red one does not fail the run: open the job and read it.
 - Windows tests run only in `.github/workflows/windows.yml`, started by hand (`gh workflow run windows.yml --ref <branch>`): a release build and `cargo test -p app -p exthost` on x64 and arm64. Run it for every change to a `windows.rs` file or to code under `cfg(windows)`.

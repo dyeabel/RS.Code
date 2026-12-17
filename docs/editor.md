@@ -16,7 +16,7 @@ Three types in `app/src/editor.rs` carry the state:
 
 **Invariant:** the caller of an edit hands the returned `ContentChanged` to `app/src/workbench/model_events.rs::model_content_changed`, and a cursor move without an edit goes to `app/src/workbench/model_events.rs::cursor_position_changed`. The host hears the change first, then the listeners of the model and of the active code editor run. An edit the host does not see breaks every language feature of the document.
 
-An editor that shares its model with another editor follows the other's edits from the model's edit log: `app/src/editor/edit.rs::sync_with_model` moves its cursors and folds to the new version.
+An editor that shares its model with another editor follows the other's edits from the model's edit log: `app/src/editor/edit.rs::sync_with_model` moves its cursors and folds to the new version. It runs at the top of the Workbench's `render` (`app/src/workbench/folding_providers.rs::sync_editors`), before any step reads a cursor: a cursor left past the end of a shortened line panics the first word lookup (rscode#909).
 
 ## Positions and units
 
@@ -35,7 +35,7 @@ Undo is one service for the window (`app/src/undo_redo.rs`). A model pushes its 
 ## Tokens and colors
 
 - Syntax tokens come from the `textmate` crate: `textmate/src/grammar.rs::Grammar` tokenizes a line from the state at the end of the line before.
-- `app/src/syntax.rs::Tokenization` keeps the tokens per line. Lines are tokenized as far as the view reads them, and the rest in the background, as upstream's `textModelTokens.ts`. After an edit, a line keeps its old tokens until it is tokenized again.
+- `app/src/syntax.rs::Tokenization` keeps the tokens per line. Lines are tokenized as far as the view reads them, and the rest in the background, as upstream's `textModelTokens.ts`. An edit clears the affected lines’ tokens because their old byte offsets may fall inside a UTF-8 character in the new text.
 - Semantic tokens from extensions are in `app/src/semantic_tokens.rs`.
 - Bracket pair colors and matching are in `app/src/brackets`.
 - A token's color comes from the theme: `textmate/src/theme.rs::Theme` resolves scopes to styles, and `app/src/theme.rs` loads the theme file with upstream's color defaults.
@@ -50,6 +50,8 @@ Undo is one service for the window (`app/src/undo_redo.rs`). A model pushes its 
 - Injected text (inlay hints, ghost text, color boxes) moves every later x of its line. Every column-to-x conversion goes through the line layout of `app/src/editor/injected_text.rs`.
 - Text input from the OS (IME, dead keys) arrives through GPUI's input handler in `app/src/workbench/text_input.rs`, after keybindings.
 - A scroll of the editor notifies only the editor part view ([workbench.md](workbench.md), "Layout").
+
+**Invariant:** a row's listeners carry the model line of the frame the row was drawn in, so they check it against the model before they use it (`app/src/workbench/editor_view.rs::row_line_active`). An input message that arrives after an edit and before the next frame reaches the old row, whose line the model may no longer have; laying that line out panics, and on Windows the listener runs inside the window procedure, where a panic cannot unwind and aborts the app.
 
 ## Language features
 

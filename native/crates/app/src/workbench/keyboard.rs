@@ -2,25 +2,35 @@
 //! down of the window resolves against the keybindings in the context of the focused part, before the
 //! focused element sees it. Multi-chord mode, its status messages and the context keys live here too.
 
-use std::collections::HashMap;
+use std::cell::{LazyCell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use files::watcher::{Change, Watcher};
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui::{Context, KeyDownEvent, Keystroke, Subscription, Task, Window};
+use gpui::{App, Context, Global, KeyDownEvent, Keystroke, Subscription, Task, Window};
 use serde_json::{Value, json};
 
 use super::Workbench;
 use super::search_view::SideBarView;
 use crate::command_palette::MenuItem;
 use crate::commands::Outcome;
-use crate::contextkey::KeyContext;
 use crate::editor::TextDocument;
 use crate::keybindings::{self, Chord, Item, Resolution, Resolver};
 use crate::system_wide_keybindings::{HotKeys, SystemWide};
 use crate::workbench::editor_options::{COLUMN_SELECTION, FOLDING, MULTI_CURSOR_MODIFIER};
+
+/// One dispatch, one snapshot, and only if a binding reads a `when` key. Most terminal input
+/// has no binding: cloning all settings and visiting every workbench part would delay the PTY write.
+struct DispatchContext<F>(LazyCell<crate::contextkey::KeyContext, F>);
+
+impl<F: FnOnce() -> crate::contextkey::KeyContext> crate::contextkey::Context for DispatchContext<F> {
+    fn value(&self, key: &str) -> Option<&Value> {
+        self.0.get(key)
+    }
+}
 
 /// The keybindings and the dispatch state of `AbstractKeybindingService`.
 pub struct Keybindings {
@@ -37,7 +47,9 @@ pub struct Keybindings {
     /// Chords pressed so far in multi-chord mode, with their labels.
     chords: Vec<(Chord, String)>,
     chord_checker: Option<Task<()>>,
-    system_wide: SystemWide,
+    repeat: Option<Repeat>,
+    /// The app's system-wide keybindings once this window started them (`AppSystemWide`), its own until then.
+    system_wide: Rc<RefCell<SystemWide>>,
     /// `_logging`, toggled by Toggle Keyboard Shortcuts Troubleshooting.
     pub(super) logging: bool,
     /// `_currentlyDispatchingCommandId`: the command a keybinding runs, while it runs.
@@ -48,6 +60,13 @@ pub struct Keybindings {
     single_modifier_clear: Option<Task<()>>,
 }
 
+/// abstractKeybindingService.ts `_repeat`. Check the deadline when resolving, even if a busy window runs timers late.
+struct Repeat {
+    prefix: Vec<Chord>,
+    modifiers: [bool; 4],
+    end: Instant,
+}
+
 /// keybindingService.ts `_keybindingHoldMode`: what to run when the held key goes up or the window loses focus.
 struct HoldMode {
     release: fn(&mut Workbench),
@@ -56,8 +75,14 @@ struct HoldMode {
 
 impl Default for Keybindings {
     fn default() -> Self {
-        Keybindings { defaults: Vec::new(), overrides: Vec::new(), user_file: None, watcher: None, reload: None, resolver: Resolver::new(Vec::new(), Vec::new()), generation: 0, chords: Vec::new(), chord_checker: None, system_wide: SystemWide::default(), logging: false, dispatching: None, hold_mode: None, single_modifier: None, single_modifier_clear: None }
+        Keybindings { defaults: Vec::new(), overrides: Vec::new(), user_file: None, watcher: None, reload: None, resolver: Resolver::new(Vec::new(), Vec::new()), generation: 0, chords: Vec::new(), chord_checker: None, repeat: None, system_wide: Rc::default(), logging: false, dispatching: None, hold_mode: None, single_modifier: None, single_modifier_clear: None }
     }
+}
+
+// The `key_context` builds of this thread, which a test counts per render.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static KEY_CONTEXT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Workbench {
@@ -150,7 +175,8 @@ impl Workbench {
 
     /// Rebuilds the resolver over the defaults and the user's keybindings, and syncs the system-wide ones.
     pub(super) fn set_user_keybindings(&mut self, overrides: Vec<Item>) {
-        for warning in self.keybindings.system_wide.set_keybindings(&overrides) {
+        let warnings = self.keybindings.system_wide.borrow_mut().set_keybindings(&overrides);
+        for warning in warnings {
             self.notify_warning(warning);
         }
         self.keybindings.overrides = overrides;
@@ -174,30 +200,66 @@ impl Workbench {
     }
 
     /// Registers the system-wide keybindings with the OS and runs the command of each press, as the
-    /// `vscode:runAction` request of globalKeybindingsMainService.ts.
-    pub fn start_system_wide_keybindings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (sender, mut presses) = futures::channel::mpsc::unbounded();
-        if let Some(warning) = self.keybindings.system_wide.start(HotKeys::new(sender)) {
+    /// `vscode:runAction` request of globalKeybindingsMainService.ts. The OS gives a hot key to one owner
+    /// system-wide, so the first window registers them for the app and every later window shares those
+    /// registrations, as the main process holds them for all of VS Code's windows.
+    pub fn start_system_wide_keybindings(&mut self, cx: &mut Context<Self>) {
+        if let Some(shared) = cx.try_global::<AppSystemWide>().map(|app| app.0.clone()) {
+            // One shared set: the last window to sync wins, where upstream registers the union of every window's
+            // (port/ledger/units/platform.md platform/globalKeybindings).
+            let warnings = shared.borrow_mut().set_keybindings(&self.keybindings.overrides);
+            self.keybindings.system_wide = shared;
+            for warning in warnings {
+                self.notify_warning(warning);
+            }
+            return;
+        }
+        let (sender, mut presses) = mpsc::unbounded();
+        let warning = self.keybindings.system_wide.borrow_mut().start(HotKeys::new(sender));
+        if let Some(warning) = warning {
             self.notify_warning(warning);
         }
-        cx.spawn_in(window, async move |workbench, cx| {
+        let shared = self.keybindings.system_wide.clone();
+        cx.set_global(AppSystemWide(shared.clone()));
+        // The app's task, not this window's: the registrations outlive the window that made them.
+        cx.spawn(async move |_, cx| {
             while let Some(id) = presses.next().await {
-                let ran = workbench.update_in(cx, |workbench, window, cx| {
-                    let Some(binding) = workbench.keybindings.system_wide.pressed(id) else { return };
-                    let (command, args) = (binding.command.clone(), binding.args.clone().into_iter().collect());
-                    let outcome = workbench.execute_command(&command, args, window, cx);
-                    report_failure(outcome, cx);
-                });
-                if ran.is_err() {
-                    return;
-                }
+                cx.update(|cx| run_system_wide_press(&shared, id, cx));
             }
         })
         .detach();
     }
 
+    /// keybindingService.ts `endKeybindingRepeatOnInput`: pointer down, window blur or input taken by a widget.
+    pub(super) fn cancel_keybinding_repeat(&mut self) {
+        self.keybindings.repeat = None;
+    }
+
+    /// GPUI reports a modifier press as a change and a lone tap as a keystroke on release. Releasing Ctrl/Cmd
+    /// after a focus chord does not end the repeat, pressing a different modifier does.
+    pub(super) fn repeat_modifiers_changed(&mut self, modifiers: gpui::Modifiers) {
+        if let Some(repeat) = &self.keybindings.repeat
+            && modifiers.modified() && repeat.modifiers != [modifiers.control, modifiers.shift, modifiers.alt, modifiers.platform]
+        {
+            self.cancel_keybinding_repeat();
+        }
+    }
+
+    /// `softDispatch` and `_doDispatch` share resolution. Only dispatch consumes or starts a repeat.
+    pub(super) fn resolve_key(&self, chord: Chord, window: &Window, cx: &App, log: &mut Vec<String>) -> (Resolution, Option<&Item>) {
+        let current: Vec<Chord> = self.keybindings.chords.iter().map(|(chord, _)| *chord).collect();
+        // GPUI input boxes include fields without a scoped inputFocus key.
+        let prefix = self.keybindings.repeat.as_ref()
+            .filter(|repeat| repeat.modifiers == chord.modifiers() && cx.background_executor().now() < repeat.end && self.focused_input(window).is_none())
+            .map(|repeat| repeat.prefix.as_slice());
+        self.keybindings.resolver.resolve_logged(&DispatchContext(LazyCell::new(|| self.keybinding_context(window))), &current, chord, prefix, log)
+    }
+
     /// `_doDispatch`: runs the command bound to the key and keeps the key from the focused element.
-    pub(super) fn dispatch_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn dispatch_key(&mut self, keystroke: &Keystroke, can_repeat: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !can_repeat {
+            self.cancel_keybinding_repeat();
+        }
         if self.keybindings.hold_mode.is_some() {
             // A lone modifier keystroke is that modifier's key up (see below), and every key up ends hold mode.
             if !is_lone_modifier_up(keystroke) {
@@ -222,19 +284,36 @@ impl Workbench {
         }
         // isKeyInComposition: the IME owns the keys while it composes.
         if self.marked_text.is_some() || self.input_composing() {
+            self.cancel_keybinding_repeat();
             self.log_keybinding("+ Ignoring keybinding dispatch because an IME composition is in progress.");
             return;
         }
         // The menu's own key handlers run before the window's keybindings.
-        if self.menubar_key(keystroke, window, cx) || self.context_menu_key(keystroke, window, cx) || self.custom_dialog_key(keystroke, window, cx) || self.accessible_view_key(keystroke, window, cx) || self.icon_select_box_key(keystroke, window, cx) || self.update_tooltip_key(keystroke, window, cx) || self.breadcrumbs_picker_key(keystroke, window, cx) {
+        if self.menubar_key(keystroke, window, cx) || self.context_menu_key(keystroke, window, cx) || self.custom_dialog_key(keystroke, window, cx) || self.accessible_view_key(keystroke, window, cx) || self.appearance_editor_key(keystroke, window, cx) || self.icon_select_box_key(keystroke, window, cx) || self.update_tooltip_key(keystroke, window, cx) || self.breadcrumbs_picker_key(keystroke, window, cx) {
+            self.cancel_keybinding_repeat();
             cx.stop_propagation();
             return;
         }
         self.find_input_key_down(keystroke, window, cx);
         if self.find_input_keeps_arrow(keystroke, window) {
+            self.cancel_keybinding_repeat();
             return;
         }
-        if chord.is_modifier_key() {
+        // `_doDispatch`: a key with no US key code (Ctrl+§ on an ISO Mac) still dispatches by its scan code.
+        if chord.is_modifier_key() && chord.dispatch().is_none() {
+            if !is_modifier_name(keystroke) {
+                self.cancel_keybinding_repeat();
+            }
+            // XKB names composed and non-US characters by keysym (aacute, numerosign).
+            // Only plain text and Shift belong to the terminal's unknown-key fallback.
+            if !is_modifier_name(keystroke)
+                && self.keybindings.chords.is_empty()
+                && (!cfg!(target_os = "linux") || keystroke.modifiers.is_subset_of(&gpui::Modifiers::shift()))
+                && self.terminal_key(keystroke, &Resolution::NoMatchingKb, window, cx)
+            {
+                cx.stop_propagation();
+                return;
+            }
             self.log_keybinding("\\ Keyboard event cannot be dispatched in keydown phase.");
             if is_lone_modifier_up(keystroke) {
                 if keystroke.key == "alt" {
@@ -244,10 +323,11 @@ impl Workbench {
             }
             return;
         }
-        let current: Vec<Chord> = self.keybindings.chords.iter().map(|(chord, _)| *chord).collect();
-        let in_chord_mode = !current.is_empty();
+        let in_chord_mode = !self.keybindings.chords.is_empty();
         let mut log = Vec::new();
-        let resolution = self.keybindings.resolver.resolve_logged(&self.keybinding_context(window), &current, chord, &mut log);
+        let (resolution, winner) = self.resolve_key(chord, window, cx, &mut log);
+        let repeats = can_repeat && winner.is_some_and(|item| item.repeat.is_some() && item.chords.len() > 1) && matches!(resolution, Resolution::KbFound { .. });
+        let previous = self.keybindings.repeat.take();
         for line in &log {
             self.log_keybinding(line);
         }
@@ -284,6 +364,14 @@ impl Workbench {
         if self.content_hover_stop_key_down(keystroke, window, cx) || self.workbench_hover_key_down(keystroke, window, cx) {
             cx.stop_propagation();
             return;
+        }
+        // Start before execute_command, which may await extension activation. A click meanwhile must end it.
+        if repeats {
+            let prefix = match previous {
+                Some(repeat) => repeat.prefix,
+                None => self.keybindings.chords.iter().map(|(chord, _)| *chord).collect(),
+            };
+            self.keybindings.repeat = Some(Repeat { prefix, modifiers: chord.modifiers(), end: cx.background_executor().now() + Duration::from_secs(1) });
         }
         // hoverService.ts `_keyDown` with hideOnKeyDown, which every workbench hover delegate sets; a sticky hover
         // registers no key listener; QuickInputHoverDelegate turns hideOnKeyDown off.
@@ -326,7 +414,7 @@ impl Workbench {
             _ if in_chord_mode => {
                 let mode = if resolution == Resolution::NoMatchingKb { "multi-chord mode" } else { "chord mode" };
                 self.log_keybinding(&format!("+ Leaving {mode}: Nothing bound to \"{}, {}\".", self.chord_labels(), chord.label()));
-                let message = format!("The key combination ({}, {}) is not a command.", self.chord_labels(), chord.label());
+                let message = crate::nls::localize_args("vs/platform/keybinding/common/abstractKeybindingService#missing.chord", "The key combination ({0}, {1}) is not a command.", &[&self.chord_labels(), &chord.label()]);
                 self.show_status(message, Duration::from_secs(10), window, cx);
                 self.leave_chord_mode(cx);
                 cx.stop_propagation();
@@ -358,6 +446,7 @@ impl Workbench {
             self.log_keybinding(&format!("+ Clearing single modifier due to modifier mismatch: {current} {modifier}"));
             return;
         }
+        self.cancel_keybinding_repeat();
         self.log_keybinding(&format!("/ Dispatching single modifier chord {modifier} {modifier}"));
         let in_chord_mode = !self.keybindings.chords.is_empty();
         let mut log = Vec::new();
@@ -447,8 +536,8 @@ impl Workbench {
     pub(super) fn chord_status(&self) -> Option<String> {
         match self.keybindings.chords.len() {
             0 => None,
-            1 => Some(format!("({}) was pressed. Waiting for second key of chord...", self.chord_labels())),
-            _ => Some(format!("({}) was pressed. Waiting for next key of chord...", self.chord_labels())),
+            1 => Some(crate::nls::localize_args("vs/platform/keybinding/common/abstractKeybindingService#first.chord", "({0}) was pressed. Waiting for second key of chord...", &[&self.chord_labels()])),
+            _ => Some(crate::nls::localize_args("vs/platform/keybinding/common/abstractKeybindingService#next.chord", "({0}) was pressed. Waiting for next key of chord...", &[&self.chord_labels()])),
         }
     }
 
@@ -497,16 +586,16 @@ impl Workbench {
     /// `key_context` with `listScrollAtBoundary`, which only keybindings read (listCommands.ts,
     /// widgetNavigationCommands.ts). A draw that read it would depend on the focused list's scroll offset, so every
     /// part that evaluates a menu's `when` drew again on each frame of an Explorer scroll.
-    pub fn keybinding_context(&self, window: &Window) -> KeyContext {
+    pub fn keybinding_context(&self, window: &Window) -> crate::contextkey::KeyContext {
         let mut context = self.key_context(window);
-        self.list_scroll_context(window, context.keys_mut());
+        self.list_scroll_context(window, &mut context);
         context
     }
 
     /// The context keys the keybindings' `when` clauses see: the keys extensions set, then the focused part's.
     /// A part's draw asks for them for each menu, toolbar and title it puts together: they are gathered once per
     /// part, active group and editor while a frame draws (`Window::frame_key`), and every time outside a draw.
-    pub fn key_context(&self, window: &Window) -> KeyContext {
+    pub fn key_context(&self, window: &Window) -> crate::contextkey::KeyContext {
         let Some(frame) = window.frame_key() else { return self.gather_key_context(window) };
         let key = (window.window_handle().window_id(), frame, self.editors.id, self.editors.drawn, self.editor_groups.part, self.editors.active().map(|editor| editor.model_id));
         if let Some((cached, context)) = self.key_context_memo.borrow().as_ref()
@@ -525,9 +614,10 @@ impl Workbench {
         self.key_context_memo.borrow_mut().take();
     }
 
-    fn gather_key_context(&self, window: &Window) -> KeyContext {
-        let config = self.settings.lock().unwrap().configuration.shared_context_keys();
-        let mut context = HashMap::new();
+    fn gather_key_context(&self, window: &Window) -> crate::contextkey::KeyContext {
+        #[cfg(test)]
+        KEY_CONTEXT_BUILDS.with(|builds| builds.set(builds.get() + 1));
+        let mut context = crate::contextkey::KeyContext::new(self.settings.lock().unwrap().configuration.context_keys());
         context.insert("isEditContextSupported".into(), json!(crate::webview::EDIT_CONTEXT_SUPPORTED));
         context.extend(self.context_keys.iter().map(|(key, value)| (key.clone(), value.clone())));
         // update.ts CONTEXT_UPDATE_STATE.
@@ -547,7 +637,7 @@ impl Workbench {
         context.insert("galleryFilterCapabilities".into(), json!("_Tag_ExtensionId_Category_ExtensionName_Target_Featured_SearchText_ExcludeWithFlags_"));
         // list.contribution.ts `ListContext`; listSupportsKeyboardNavigation is the deprecated name.
         for key in ["listSupportsTypeNavigation", "listSupportsKeyboardNavigation"] {
-            context.entry(key.into()).or_insert(json!(true));
+            context.insert_if_absent(key.into(), json!(true));
         }
         let editor_focused = self.editor_focus.is_focused(window);
         // The sticky lines, the hover, the find widget and the code action widget are part of the editor's DOM, so their focus is the editor's but not its text's.
@@ -577,6 +667,8 @@ impl Workbench {
         self.host_context(window, &mut context);
         self.layout_context(&mut context);
         self.named_layouts_context(&mut context);
+        // contextkeys.ts `TitleBarVisibleContext`: the main window's title bar is visible.
+        context.insert("titleBarVisible".into(), json!(self.shows_custom_title_bar(window)));
         if let Some(alignment) = self.quick_input_alignment(window) {
             context.insert("quickInputAlignment".into(), json!(alignment));
         }
@@ -651,7 +743,8 @@ impl Workbench {
             };
             context.insert("activeEditor".into(), json!(pane));
             // contextkeys.ts `applyAvailableEditorIds`; every use reads it as a boolean, so the showing editor's id stands in for the list.
-            if let Some((_, editor_id)) = self.active_editor_type() {
+            // `getAvailableEditorIds`: none while an untitled file's contents belong to its editor (`canSwitchUntitledEditor`).
+            if let Some((_, editor_id)) = self.active_editor_type().filter(|(resource, editor_id)| self.can_switch_untitled_editor(resource, editor_id)) {
                 context.insert("activeEditorAvailableEditorIds".into(), json!(editor_id));
             }
             self.webview_editor_context(&mut context);
@@ -774,7 +867,7 @@ impl Workbench {
         self.task_context(&mut context);
         self.timeline_context(window, &mut context);
         self.accessibility_context(&mut context);
-        KeyContext::new(context, config)
+        context
     }
 
     /// `openGlobalKeybindingSettings(textual: true)`: opens keybindings.json, created with upstream's header first;
@@ -838,7 +931,7 @@ impl Workbench {
             }
             Outcome::done()
         });
-        // contextKeyService.ts `getContextKeyInfo`: the reference's RawContextKey.all() (port/tools/ref-commands).
+        // contextKeyService.ts `getContextKeyInfo`: the reference's RawContextKey.all() (port/tools/reference/ref-commands).
         self.commands.register("getContextKeyInfo", |_, _, _, _| Outcome::Ready(Ok(serde_json::from_str(include_str!("../contextkey/reference-context-keys.json")).expect("valid JSON"))));
         // mainThreadLogService.ts: `loggerService.setLogLevel(parseLogLevel(level))` and `logService.getLevel()`.
         self.commands.register("_extensionTests.setLogLevel", |workbench, args, _, _| {
@@ -867,6 +960,22 @@ fn stringify_uris(value: Value) -> Value {
     }
 }
 
+/// The system-wide keybindings every workbench window shares (`start_system_wide_keybindings`).
+struct AppSystemWide(Rc<RefCell<SystemWide>>);
+
+impl Global for AppSystemWide {}
+
+/// globalKeybindingsMainService.ts `onTrigger`: the press runs its current binding in the top workbench of the window stack;
+/// GPUI has no stack on macOS, Windows and Wayland, so there it runs in the first open workbench.
+fn run_system_wide_press(system_wide: &RefCell<SystemWide>, id: u32, cx: &mut App) {
+    let Some(binding) = system_wide.borrow().pressed(id).cloned() else { return };
+    let Some(window) = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|handle| handle.downcast::<Workbench>()) else { return };
+    let _ = window.update(cx, |workbench, window, cx| {
+        let outcome = workbench.execute_command(&binding.command, binding.args.into_iter().collect(), window, cx);
+        report_failure(outcome, cx);
+    });
+}
+
 /// `notificationService.warn(err)` of a failed keybinding command; the caller holds the workbench, so the warning waits a tick.
 pub(super) fn report_failure(outcome: Outcome, cx: &mut Context<Workbench>) {
     cx.spawn(async move |workbench, cx| {
@@ -886,3 +995,8 @@ pub(super) fn report_failure(outcome: Outcome, cx: &mut Context<Workbench>) {
 
 #[cfg(test)]
 mod tests;
+
+/// A keystroke GPUI names after a modifier key, pressed or released.
+fn is_modifier_name(keystroke: &Keystroke) -> bool {
+    matches!(keystroke.key.as_str(), "shift" | "control" | "alt" | "platform" | "function")
+}

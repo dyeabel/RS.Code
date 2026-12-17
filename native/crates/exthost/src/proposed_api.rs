@@ -2,8 +2,10 @@
 //! the environment, product.json `extensionEnabledApiProposals` and the proposals that exist.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
+use config::json::{self, ParseOptions};
 use serde_json::{Value, json};
 
 use crate::scan::ScannedExtension;
@@ -50,6 +52,21 @@ pub fn enabled_proposed_api(args: &[String]) -> Option<Vec<String>> {
         }
     }
     present.then_some(ids)
+}
+
+/// mainImpl.ts `configureCommandlineSwitchesSync`: the `--enable-proposed-api <id>` arguments that argv.json
+/// `enable-proposed-api` adds to the command line, none when the file or the key is missing.
+pub fn argv_json_arguments(argv_file: &Path) -> Vec<String> {
+    let Ok(content) = std::fs::read_to_string(argv_file) else { return Vec::new() };
+    let argv = json::parse(&content, &mut Vec::new(), ParseOptions::default()).unwrap_or(Value::Null);
+    match argv.get("enable-proposed-api") {
+        Some(Value::Array(ids)) => ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).flat_map(|id| ["--enable-proposed-api".to_owned(), id.to_owned()]).collect(),
+        Some(_) => {
+            eprintln!("Unexpected value for `enable-proposed-api` in argv.json. Expected array of extension ids.");
+            Vec::new()
+        }
+        None => Vec::new(),
+    }
 }
 
 impl ProposedApi {

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use exthost::stores::{GalleryExtension, QueryOptions};
+use exthost::stores::{GalleryExtension, QueryOptions, Stores};
 use exthost::language_packs;
 use gpui::{Context, PromptLevel, Window};
 use serde_json::Value;
@@ -13,6 +13,7 @@ use super::Workbench;
 use crate::commands::Outcome;
 use crate::dialog;
 use crate::main_thread_quick_open::Owner;
+use crate::nls::localize_key;
 use crate::notifications::{Notification, Progress, Severity};
 use crate::quick_input::{Button, Entry, Event, Item, Kind, QuickInput};
 
@@ -61,26 +62,24 @@ impl Workbench {
     fn configure_display_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let installed = installed_languages(&language_packs::read_language_packs(&self.user_data()));
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some("Select Display Language".into());
+        input.placeholder = Some(localize_key(Some("vs/workbench/contrib/localization/common/localizationsActions#chooseLocale"), "Select Display Language").into_owned());
         input.match_on_description = true;
         input.busy = true;
-        input.set_items(language_entries(&installed, 0, "Installed"));
+        let installed_label = localize_key(Some("vs/workbench/contrib/localization/common/localizationsActions#installed"), "Installed");
+        input.set_items(language_entries(&installed, 0, &installed_label));
         let id = self.quick_inputs.add(input, Owner::DisplayLanguage(installed.clone()));
         self.show_quick_input(id, window, cx);
         self.flush_quick_input_events(window, cx);
         let stores = self.stores.clone();
-        let fetch = cx.background_executor().spawn(async move {
-            let options = QueryOptions { text: "category:\"language packs\"".into(), page_size: Some(20), page_number: 1, sort_by: None, sort_order: None, include_pre_release: false };
-            let pages = stores.search(&options);
-            pages.into_iter().filter_map(|page| page.result.ok()).flat_map(|(found, _)| found).collect::<Vec<GalleryExtension>>()
-        });
+        let fetch = cx.background_executor().spawn(async move { query_language_packs(&stores) });
         cx.spawn_in(window, async move |workbench, cx| {
             let available = available_languages(&fetch.await);
             let _ = workbench.update_in(cx, |workbench, window, cx| {
                 let Some(Owner::DisplayLanguage(items)) = workbench.quick_inputs.owner_mut(id) else { return };
                 let new: Vec<LanguageItem> = available.into_iter().filter(|language| !items.iter().any(|installed| installed.locale == language.locale)).collect();
-                let mut entries = language_entries(items, 0, "Installed");
-                entries.extend(language_entries(&new, items.len(), "Available"));
+                let available_label = localize_key(Some("vs/workbench/contrib/localization/common/localizationsActions#available"), "Available");
+                let mut entries = language_entries(items, 0, &installed_label);
+                entries.extend(language_entries(&new, items.len(), &available_label));
                 items.extend(new);
                 let Some(input) = workbench.quick_inputs.get_mut(id) else { return };
                 input.set_items(entries);
@@ -127,7 +126,8 @@ impl Workbench {
         if !gallery.publisher.eq_ignore_ascii_case("ms-ceintl") {
             return self.search_extensions(&format!("@id:{}", gallery.id), window, cx);
         }
-        let mut progress = Notification::new(Severity::Info, format!("Installing {} language support...", item.label));
+        let message = crate::nls::localize_args("vs/workbench/services/localization/electron-browser/localeService#installing", "Installing {0} language support...", &[&item.label]);
+        let mut progress = Notification::new(Severity::Info, message);
         progress.progress = Some(Progress { infinite: true, ..Progress::default() });
         let key = self.notify(progress);
         let installed = self.install_from_gallery(gallery.id.clone(), None, false, Some(gallery.store.clone()), cx);
@@ -175,9 +175,10 @@ impl Workbench {
 
     /// `showRestartDialog`.
     fn restart_dialog(&self, language: &str, window: &mut Window, cx: &mut Context<Self>) -> futures::channel::oneshot::Receiver<(usize, bool)> {
-        let message = format!("Restart RSCode to switch to {language}?");
-        let detail = format!("To change the display language to {language}, RSCode needs to restart.");
-        dialog::show_message_box(window, crate::dialog::InTests::Confirm, PromptLevel::Info, &message, Some(&detail), &["Restart", "Cancel"], None, cx)
+        let (message, detail) = restart_dialog_text(language);
+        let restart = localize_key(Some("vs/workbench/services/localization/electron-browser/localeService#restart"), "&&Restart");
+        let cancel = localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel");
+        dialog::show_message_box(window, crate::dialog::InTests::Confirm, PromptLevel::Info, &message, Some(&detail), &[&restart, &cancel], None, cx)
     }
 
     /// `writeLocaleValue` into argv.json.
@@ -187,6 +188,13 @@ impl Workbench {
         let configuration = self.settings.lock().unwrap().configuration.clone();
         crate::nls::write_argv_locale(&argv_file, locale, |content| config::service::formatting_options(content, &configuration, &argv_file))
     }
+}
+
+fn restart_dialog_text(language: &str) -> (String, String) {
+    let product = crate::product::name_long();
+    let message = crate::nls::localize_args("vs/workbench/services/localization/electron-browser/localeService#restartDisplayLanguageMessage1", "Restart {0} to switch to {1}?", &[product, language]);
+    let detail = crate::nls::localize_args("vs/workbench/services/localization/electron-browser/localeService#restartDisplayLanguageDetail1", "To change the display language to {0}, {1} needs to restart.", &[language, product]);
+    (message, detail)
 }
 
 /// `NativeLanguagePackService.getInstalledLanguages`: each pack and English, by label.
@@ -207,6 +215,49 @@ fn installed_languages(packs: &serde_json::Map<String, Value>) -> Vec<LanguageIt
 
 fn english() -> LanguageItem {
     LanguageItem { locale: "en".into(), label: "English".into(), extension_id: None, gallery: None }
+}
+
+/// The page the picker asks a store for at a time; the most packs any store lists run to a few pages of these.
+const LANGUAGE_PACKS_PAGE_SIZE: usize = 20;
+
+/// Every `category:"language packs"` result of every enabled store, page by page until each store's total is
+/// covered: a pack past the first page (the Arabic pack on Open VSX sits far down) would otherwise never be offered.
+fn query_language_packs(stores: &Stores) -> Vec<GalleryExtension> {
+    let options = QueryOptions { text: "category:\"language packs\"".into(), page_size: Some(LANGUAGE_PACKS_PAGE_SIZE), page_number: 1, sort_by: None, sort_order: None, include_pre_release: false };
+    let mut pages: Vec<(String, usize)> = stores.enabled().map(|store| (store.id.clone(), 1)).collect();
+    let mut found = Vec::new();
+    let mut loaded: Vec<(String, usize, usize)> = Vec::new();
+    while !pages.is_empty() {
+        for page in stores.search_pages(&pages, &options) {
+            match page.result {
+                Ok((extensions, total)) => {
+                    match loaded.iter().position(|(store, _, _)| *store == page.store) {
+                        Some(at) => {
+                            loaded[at].1 += extensions.len();
+                            loaded[at].2 = total;
+                        }
+                        None => loaded.push((page.store.clone(), extensions.len(), total)),
+                    }
+                    found.extend(extensions);
+                }
+                Err(error) => eprintln!("[localization] language packs query failed: {}: {error}", page.store),
+            }
+        }
+        pages = next_language_pages(&loaded, &pages);
+    }
+    found
+}
+
+/// The next page of each store whose loaded results do not yet cover its total, in store order; a store that
+/// answered no page, or whose total a later answer no longer reaches, stops.
+fn next_language_pages(loaded: &[(String, usize, usize)], asked: &[(String, usize)]) -> Vec<(String, usize)> {
+    loaded
+        .iter()
+        .filter_map(|(store, count, total)| {
+            let page = asked.iter().find(|(asked, _)| asked == store).map(|(_, page)| *page)?;
+            (count < total).then_some((store.clone(), page + 1))
+        })
+        .collect()
 }
 
 /// `getAvailableLanguages`: the gallery's packs with a localized language and an `lp-` tag, then English.
@@ -230,17 +281,19 @@ fn language_entries(items: &[LanguageItem], first_handle: usize, separator: &str
         return Vec::new();
     }
     let current = language_packs::nls().language.as_str();
+    let current_marker = localize_key(Some("vs/platform/languagePacks/common/languagePacks#currentDisplayLanguage"), " (Current)");
+    let more_info = localize_key(Some("vs/workbench/contrib/localization/common/localizationsActions#moreInfo"), "More Info");
     let mut entries = vec![Entry::Separator(Some(separator.into()))];
     for (index, item) in items.iter().enumerate() {
         let mut description = (item.label != item.locale).then(|| format!("({})", item.locale));
         if item.locale.eq_ignore_ascii_case(current) {
-            *description.get_or_insert_default() += " (Current)";
+            description.get_or_insert_default().push_str(&current_marker);
         }
         if let Some(count) = item.gallery.as_ref().map(|gallery| gallery.install_count).filter(|count| *count > 0.) {
             *description.get_or_insert_default() += &format!(" $(cloud-download) {}", install_count_label(count));
         }
         let buttons = match &item.extension_id {
-            Some(_) => vec![Button { handle: 0, codicon: Some("info".into()), tooltip: Some("More Info".into()), ..Button::default() }],
+            Some(_) => vec![Button { handle: 0, codicon: Some("info".into()), tooltip: Some(more_info.to_string()), ..Button::default() }],
             None => Vec::new(),
         };
         entries.push(Entry::Item(Item { handle: (first_handle + index) as i64, label: item.label.clone(), description, buttons, ..Item::default() }));

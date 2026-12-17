@@ -170,8 +170,9 @@ pub fn compute_unicode_highlights(lines: &[String], first_line: usize, options: 
     let mut result = UnicodeHighlights::default();
     for (index, line) in lines.iter().enumerate() {
         // `mightContainNonBasicASCII` per line: every candidate is outside basic ASCII.
-        // By bytes: a byte past ASCII is part of a character past it. Every keystroke scans the whole document.
-        if line.bytes().all(|byte| matches!(byte, b'\t' | b'\n' | b'\r' | 0x20..=0x7E)) {
+        // Every byte of a multibyte code point is above 0x7f. Keep ASCII controls
+        // in the candidate set without decoding each character of ordinary lines.
+        if line.bytes().all(|byte| is_basic_ascii(char::from(byte))) {
             continue;
         }
         for (column, (byte, c)) in line.char_indices().enumerate() {

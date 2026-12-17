@@ -431,3 +431,42 @@ fn a_window_focus_change_runs_the_always_code_actions_on_save(cx: &mut TestAppCo
     let contexts = answer(&receiver, json!([]), cx);
     assert!(contexts.contains(&json!({ "only": "source.organizeImports", "trigger": AUTO })), "an active editor change runs them too: {contexts:?}");
 }
+
+#[gpui::test]
+fn opening_a_file_adds_the_document_before_requesting_code_actions(cx: &mut TestAppContext) {
+    let (workbench, cx, receiver) = open("let x\n", cx);
+    let target = workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().document().uri());
+    let messages: Vec<HostMessage> = receiver.try_iter().collect();
+    let delta_index = messages
+        .iter()
+        .position(|message| {
+            message.method == "$acceptDocumentsAndEditorsDelta"
+                && message.args.first().and_then(|delta| delta["addedDocuments"].as_array()).is_some_and(|docs| {
+                    docs.iter().any(|doc| doc["uri"] == target)
+                })
+        })
+        .expect("opening a file sends addedDocuments in $acceptDocumentsAndEditorsDelta");
+    let code_actions_index = messages
+        .iter()
+        .position(|message| {
+            message.method == "$provideCodeActions" && message.args.get(1) == Some(&target)
+        })
+        .expect("opening a file with a '*' provider sends $provideCodeActions");
+    assert!(
+        delta_index < code_actions_index,
+        "expected $acceptDocumentsAndEditorsDelta ({delta_index}) before $provideCodeActions ({code_actions_index})"
+    );
+}
+
+#[test]
+fn editor_localization_code_actions_preserve_requested_kind() {
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/editor/contrib/codeAction/browser/codeActionCommands": {
+            "editor.action.refactor.noneMessage.kind": "Keine Refactorings für {0}",
+            "editor.action.codeAction.noneMessage.preferred": "Keine bevorzugten Codeaktionen"
+        }
+    }));
+    assert_eq!(none_message(Some(&json!({"kind":"refactor.{0}"})), false, "refactorings"), "Keine Refactorings für refactor.{0}");
+    assert_eq!(none_message(None, true, "code actions"), "Keine bevorzugten Codeaktionen");
+    assert_eq!(none_message(None, false, "source actions"), "No source actions available");
+}

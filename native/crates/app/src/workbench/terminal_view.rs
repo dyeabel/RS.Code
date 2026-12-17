@@ -2,6 +2,9 @@
 //! side by side when split, with the tabs list at their right once there are two terminals.
 
 pub(super) mod grid;
+#[cfg(target_os = "linux")]
+mod ime;
+mod pty_turn;
 #[cfg(test)]
 mod tests;
 
@@ -89,6 +92,8 @@ pub struct TerminalView {
     cursor_blinking: bool,
     cursor_blink_off: bool,
     cursor_blink_running: bool,
+    /// The view that drew the Terminal view last: the panel's part view, or the part's it moved to.
+    drawn_in: Option<gpui::EntityId>,
     /// The Cmd+trackpad zoom's fraction of a step not applied yet.
     pub(super) zoom_remainder: f32,
     /// Set once a terminal was created: `terminalHasBeenCreated`.
@@ -224,6 +229,7 @@ impl TerminalView {
             cursor_blinking: false,
             cursor_blink_off: false,
             cursor_blink_running: false,
+            drawn_in: None,
             zoom_remainder: 0.,
             find: super::terminal_find::TerminalFind::new(cx),
             has_been_created: false,
@@ -242,6 +248,10 @@ impl TerminalView {
             initial_hint_dismissed: Default::default(),
             more_actions_bounds: Default::default(),
         }
+    }
+
+    pub(super) fn drawn_in(&self) -> Option<gpui::EntityId> {
+        self.drawn_in
     }
 
     pub(super) fn active_instance_id(&self) -> Option<u32> {
@@ -421,10 +431,10 @@ impl Workbench {
             }
             Outcome::done()
         });
-        // terminalActions.ts `registerTerminalAppearanceActions`: with the appearance items, the panel on its own.
+        // terminalActions.ts `registerTerminalAppearanceActions`: with appearance customization on, opens Edit Terminal Tab.
         self.commands.register("workbench.action.terminal.changeColor", |workbench, _, window, cx| {
             match workbench.terminal_view.active_instance_id() {
-                Some(id) if workbench.appearance_customization_enabled() => workbench.show_terminal_appearance(id, super::appearance_customization::Row::Color, window, cx),
+                Some(id) if workbench.appearance_customization_enabled() => workbench.open_terminal_appearance_editor(vec![id], Some(super::appearance_customization::Row::Color), window, cx),
                 Some(id) => workbench.show_terminal_color_picker(id, window, cx),
                 None => {}
             }
@@ -432,7 +442,7 @@ impl Workbench {
         });
         self.commands.register("workbench.action.terminal.changeIcon", |workbench, _, window, cx| {
             match workbench.terminal_view.active_instance_id() {
-                Some(id) if workbench.appearance_customization_enabled() => workbench.show_terminal_appearance(id, super::appearance_customization::Row::Icon, window, cx),
+                Some(id) if workbench.appearance_customization_enabled() => workbench.open_terminal_appearance_editor(vec![id], Some(super::appearance_customization::Row::Icon), window, cx),
                 Some(id) => workbench.show_terminal_icon_picker(id, window, cx),
                 None => {}
             }
@@ -581,6 +591,7 @@ impl Workbench {
                 if workbench.terminal_view.groups.is_empty() {
                     workbench.create_terminal(None, false, window, cx);
                 }
+                workbench.terminal_view.drawn_in = Some(window.current_view());
                 workbench.terminal_body(window, cx).into_any_element()
             },
             actions: |workbench, _, cx| workbench.terminal_title_actions(cx).into_any_element(),
@@ -634,7 +645,7 @@ impl Workbench {
         let mut entries = Vec::new();
         for (index, pair) in pairs.iter().enumerate() {
             let description = match (pair.is_overridden, pair.is_absolute) {
-                (true, absolute) => format!("(Overridden) {}", crate::quick_input::path_label(&pair.cwd, Some(&workspace).filter(|_| !absolute))),
+                (true, absolute) => crate::nls::localize_args("vs/workbench/contrib/terminal/browser/terminalActions#workbench.action.terminal.overriddenCwdDescription", "(Overridden) {0}", &[&crate::quick_input::path_label(&pair.cwd, Some(&workspace).filter(|_| !absolute))]),
                 (false, _) => pair.cwd.parent().map(|parent| crate::quick_input::path_label(parent, Some(&workspace))).unwrap_or_default(),
             };
             let label = pair.folder.name.clone();
@@ -642,7 +653,7 @@ impl Workbench {
             entries.push(Entry::Item(Item { handle: index as i64, label, description, file_icon: Some(pair.cwd.clone()), root_folder_icon: true, ..Item::default() }));
         }
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some("Select current working directory for new terminal".into());
+        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#workbench.action.terminal.newWorkspacePlaceholder"), "Select current working directory for new terminal").into_owned());
         input.match_on_description = true;
         input.set_items(entries);
         let picked = self.choose(input, window, cx);
@@ -905,26 +916,42 @@ impl Workbench {
             return;
         }
         cx.spawn_in(window, async move |workbench, cx| {
-            while let Some(event) = receiver.next().await {
-                let mut events = vec![event];
-                while let Ok(event) = receiver.try_recv() {
-                    events.push(event);
-                }
+            let mut next = receiver.next().await;
+            while let Some(first) = next {
+                let mut pending = None;
+                let events = pty_turn::ready(first, || receiver.try_recv().ok(), &mut pending);
                 let handled = workbench.update_in(cx, |workbench, window, cx| workbench.terminal_events(id, events, window, cx));
                 if !matches!(handled, Ok(true)) {
                     break;
                 }
+                // Include output that arrived while finishing the update. Never delay a lone echo
+                // or poll an idle terminal; only a ready backlog needs a scheduler handoff.
+                next = match pending.or_else(|| receiver.try_recv().ok()) {
+                    Some(event) => {
+                        pty_turn::yield_once().await;
+                        Some(event)
+                    }
+                    None => receiver.next().await,
+                };
             }
         })
         .detach();
     }
 
     /// Returns false once the instance is gone.
-    fn terminal_events(&mut self, id: u32, events: Vec<PtyEvent>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn terminal_events(&mut self, id: u32, events: impl Iterator<Item = PtyEvent>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.terminal_view.instance(id).is_none() {
+            return false;
+        }
+        let colors = TerminalColors::new(&self.theme);
+        let auto_replies = self.setting("terminal.integrated.autoReplies");
+        let mut redraw_all = false;
         for event in events {
             match event {
                 PtyEvent::Data(bytes) => {
-                    if self.terminal_data(id, &bytes, window, cx) {
+                    let (changed, redraw) = self.apply_terminal_data(id, &bytes, &colors, &auto_replies, window, cx);
+                    redraw_all |= redraw;
+                    if changed {
                         self.sync_terminal_suggest(id, window, cx);
                     }
                 }
@@ -937,18 +964,28 @@ impl Workbench {
                 }
             }
         }
+        self.redraw_terminal_output(id, redraw_all, cx);
         self.terminal_view.instance(id).is_some()
     }
 
     /// Output of the process, a PTY's or an extension pty's: the screen, the clipboard and what the host listens to.
     /// Returns whether the prompt input changed.
     pub(super) fn terminal_data(&mut self, id: u32, bytes: &[u8], window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.terminal_view.instance(id).is_none() {
+            return false;
+        }
         let colors = TerminalColors::new(&self.theme);
         let auto_replies = self.setting("terminal.integrated.autoReplies");
-        let Some(instance) = self.terminal_view.instance_mut(id) else { return false };
-        let processed = instance.process(bytes, &colors);
+        let (changed, redraw_all) = self.apply_terminal_data(id, bytes, &colors, &auto_replies, window, cx);
+        self.redraw_terminal_output(id, redraw_all, cx);
+        changed
+    }
+
+    fn apply_terminal_data(&mut self, id: u32, bytes: &[u8], colors: &TerminalColors, auto_replies: &Value, window: &mut Window, cx: &mut Context<Self>) -> (bool, bool) {
+        let Some(instance) = self.terminal_view.instance_mut(id) else { return (false, false) };
+        let processed = instance.process(bytes, colors);
         let input_changed = processed.input_changed;
-        instance.answer_auto_replies(&auto_replies, &processed.text);
+        instance.answer_auto_replies(auto_replies, &processed.text);
         // xtermTerminal.ts loads ClipboardAddon: OSC 52 writes go to the clipboard and `?` reads it back.
         if let Some(text) = instance.clipboard_requests.drain(..).last() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -961,19 +998,31 @@ impl Workbench {
         self.task_output(id, &processed.text, cx);
         self.record_terminal_history(id, &processed.shell_events);
         let finished = processed.shell_events.iter().any(|event| matches!(event, crate::terminal::shell_integration::ShellEvent::CommandFinished(_)));
+        // A running command's output (`ExecutionData`) goes to the host alone; a command's start or end decorates.
+        let command_changed = processed.shell_events.iter().any(|event| !matches!(event, crate::terminal::shell_integration::ShellEvent::ExecutionData(_)));
         self.terminal_output_to_host(id, processed);
         if finished {
             self.terminal_command_finished_quick_fixes(id, cx);
         }
+        let notifications = self.terminal_view.instance(id).is_some_and(|instance| !instance.osc99_sequences.is_empty());
         self.terminal_osc99(id, window, cx);
-        cx.notify();
-        input_changed
+        (input_changed, notifications || command_changed)
+    }
+
+    fn redraw_terminal_output(&mut self, id: u32, redraw_all: bool, cx: &mut Context<Self>) {
+        // xterm.js draws its own canvas: plain output changes the terminal alone. A task's output feeds its problem
+        // matchers (Problems, the status bar), a command's start or end its decorations and the host, a
+        // notification sequence a toast.
+        match redraw_all || self.runs_task(id) {
+            true => cx.notify(),
+            false => self.notify_terminal_parts(id, cx),
+        }
     }
 
     /// terminalInstance.ts `_onProcessExit`: a non-zero exit shows its message, then the instance goes.
     pub(super) fn terminal_process_exited(&mut self, id: u32, code: Option<i32>, window: &mut Window, cx: &mut Context<Self>) {
         let task_wait = self.task_process_exited(id, code, window, cx);
-        if let Some(wait @ (WaitOnExit::Message(_) | WaitOnExit::Wait)) = task_wait {
+        if let Some(wait @ (WaitOnExit::Message { .. } | WaitOnExit::Wait)) = task_wait {
             let colors = TerminalColors::new(&self.theme);
             let Some(instance) = self.terminal_view.instance_mut(id) else { return };
             // node-pty reports exit code 0 for a process a signal ended.
@@ -981,7 +1030,8 @@ impl Workbench {
                 instance.process(format!("\r\n{}", crate::terminal::format_message_for_terminal(&message)).as_bytes(), &colors);
             }
             // `taskShellIntegrationWaitOnExitSequence`: D with the exit code ends the command before the message.
-            if let WaitOnExit::Message(message) = wait {
+            if let WaitOnExit::Message { key, english } = wait {
+                let message = crate::nls::localize_key(Some(key), english);
                 let message = format!("\x1b]633;D;{}\x07{message}", code.unwrap_or(0));
                 instance.process(crate::terminal::format_message_for_terminal(&message).as_bytes(), &colors);
             }
@@ -1060,11 +1110,16 @@ impl Workbench {
                 let running = workbench.update(cx, |workbench, cx| {
                     let view = &mut workbench.terminal_view;
                     view.cursor_blink_off = view.cursor_blinking && !view.cursor_blink_off;
-                    if view.cursor_blinking {
-                        cx.notify();
-                    }
                     view.cursor_blink_running = !view.instances.is_empty();
-                    view.cursor_blink_running
+                    let running = view.cursor_blink_running;
+                    // The focused terminal's cursor: the view that draws it.
+                    if view.cursor_blinking {
+                        match view.active_instance_id() {
+                            Some(id) => workbench.notify_terminal_parts(id, cx),
+                            None => cx.notify(),
+                        }
+                    }
+                    running
                 });
                 if !matches!(running, Ok(true)) {
                     break;
@@ -1118,8 +1173,12 @@ impl Workbench {
         let contributed = sort(self.contributed_terminal_profiles().into_iter().map(ProfilePick::Contributed).collect());
         let mut entries = Vec::new();
         let mut picks = Vec::new();
-        for (separator, section) in [("profiles", shell(configured)), ("contributed", contributed), ("detected", shell(detected))] {
-            if section.is_empty() && separator != "contributed" {
+        for (separator, section, show_empty) in [
+            (crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#terminalProfiles"), "profiles"), shell(configured), false),
+            (crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#ICreateContributedTerminalProfileOptions"), "contributed"), contributed, true),
+            (crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#terminalProfiles.detected"), "detected"), shell(detected), false),
+        ] {
+            if section.is_empty() && !show_empty {
                 continue;
             }
             entries.push(Entry::Separator(Some(separator.into())));
@@ -1130,7 +1189,7 @@ impl Workbench {
                         handle,
                         label: format!("$({}) {}", profile.icon.as_deref().unwrap_or("terminal"), profile.name),
                         description: Some(profile_description(profile)),
-                        buttons: vec![Button { handle: 0, codicon: Some("gear".into()), tooltip: Some("Configure Terminal Profile".into()), ..Button::default() }],
+                        buttons: vec![Button { handle: 0, codicon: Some("gear".into()), tooltip: Some(crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#createQuickLaunchProfile"), "Configure Terminal Profile").into_owned()), ..Button::default() }],
                         ..Item::default()
                     },
                     // `ThemeIcon.fromString` for `$(id)`, else `fromId`; an id with no icon falls back to `terminal`.
@@ -1144,7 +1203,7 @@ impl Workbench {
             }
         }
         let mut input = QuickInput::new(0, Kind::QuickPick);
-        input.placeholder = Some(if set_default { "Select your default terminal profile" } else { "Select the terminal profile to create" }.into());
+        input.placeholder = Some(if set_default { crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#terminal.integrated.chooseDefaultProfile"), "Select your default terminal profile") } else { crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#terminal.integrated.selectProfileToCreate"), "Select the terminal profile to create") }.into());
         input.set_items(entries);
         let id = self.quick_inputs.add(input, Owner::Terminal(TerminalInput::Profiles { profiles: picks, set_default, in_editor }));
         self.show_quick_input(id, window, cx);
@@ -1154,7 +1213,7 @@ impl Workbench {
     fn show_terminal_rename(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(instance) = self.terminal_view.instance(id) else { return };
         let mut input = QuickInput::new(0, Kind::InputBox);
-        input.prompt = Some("Enter terminal name".into());
+        input.prompt = Some(crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#workbench.action.terminal.rename.prompt"), "Enter terminal name").into_owned());
         input.set_value(instance.title());
         let id = self.quick_inputs.add(input, Owner::Terminal(TerminalInput::Rename(id)));
         self.show_quick_input(id, window, cx);
@@ -1173,7 +1232,7 @@ impl Workbench {
         entries.push(Entry::Item(Item { handle: colors.len() as i64, label: "Reset to default".into(), ..Item::default() }));
         let mut input = QuickInput::new(0, Kind::QuickPick);
         input.match_on_description = true;
-        input.placeholder = Some("Select a color for the terminal".into());
+        input.placeholder = Some(crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalInstance#changeColor"), "Select a color for the terminal").into_owned());
         input.set_items(entries);
         let quick_input = self.quick_inputs.add(input, Owner::Terminal(TerminalInput::Color { instance: id, colors }));
         self.show_quick_input(quick_input, window, cx);
@@ -1183,7 +1242,7 @@ impl Workbench {
     /// terminalInstance.ts `changeIcon`: iconPicker.ts `IconPicker.pickIcons` in a quick widget titled "Change icon".
     fn show_terminal_icon_picker(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         let mut input = QuickInput::new(0, Kind::Widget);
-        input.title = Some("Change icon".into());
+        input.title = Some(crate::nls::localize_key(Some("vs/workbench/services/userDataProfile/browser/iconPicker#changeIcon"), "Change icon").into_owned());
         let quick_input = self.quick_inputs.add(input, Owner::Terminal(TerminalInput::Icon));
         self.show_quick_input(quick_input, window, cx);
         self.show_icon_select_box(super::icon_select_box::IconTarget::Terminal(id), window, cx);
@@ -1230,7 +1289,7 @@ impl Workbench {
                 }
             }
             (Event::ChangeValue(value), TerminalInput::ProfileName { existing, .. }) => {
-                let message = existing.contains(&value).then(|| "A terminal profile already exists with that name".to_owned());
+                let message = existing.contains(&value).then(|| crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#terminalProfileAlreadyExists"), "A terminal profile already exists with that name").into_owned());
                 let Some(input) = self.quick_inputs.get_mut(id) else { return };
                 input.severity = if message.is_some() { Severity::Error } else { Severity::Ignore };
                 input.validation_message = message;
@@ -1289,7 +1348,7 @@ impl Workbench {
         let configured = self.setting(&profiles::setting("profiles"));
         let existing: Vec<String> = configured.as_object().map(|profiles| profiles.keys().cloned().collect()).unwrap_or_default();
         let mut input = QuickInput::new(0, Kind::InputBox);
-        input.prompt = Some("Enter terminal profile name".into());
+        input.prompt = Some(crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalProfileQuickpick#enterTerminalProfileName"), "Enter terminal profile name").into_owned());
         input.set_value(profile.name.clone());
         let id = self.quick_inputs.add(input, Owner::Terminal(TerminalInput::ProfileName { profile, existing }));
         self.show_quick_input(id, window, cx);
@@ -1297,7 +1356,7 @@ impl Workbench {
     }
 
     /// terminalContextKey.ts keys.
-    pub(super) fn terminal_context(&self, window: &Window, context: &mut HashMap<String, Value>) {
+    pub(super) fn terminal_context(&self, window: &Window, context: &mut crate::contextkey::KeyContext) {
         let view = &self.terminal_view;
         let focused = view.focus.is_focused(window);
         let find_focused = view.find.focus.is_focused(window);
@@ -1348,6 +1407,7 @@ impl Workbench {
         let mac_option_is_meta = self.setting("terminal.integrated.macOptionIsMeta") == true;
         let Some(instance) = self.terminal_view.active_instance_mut() else { return false };
         let application_cursor = instance.term.mode().contains(TermMode::APP_CURSOR);
+        let shown = instance.id;
         match keys::evaluate(keystroke, application_cursor, mac_option_is_meta) {
             // A task terminal whose process ended closes on any key (`waitOnExit`).
             KeyResult::Send(_) if instance.waiting_on_exit => {
@@ -1357,9 +1417,7 @@ impl Workbench {
             KeyResult::Send(data) => {
                 instance.input(&data);
                 let id = instance.id;
-                self.terminal_view.initial_hint_dismissed.insert(id);
-                self.terminal_view.suggest.user_data(&data);
-                self.terminal_view.command_guide = None;
+                self.terminal_did_type(id, &data);
             }
             KeyResult::PageUp => instance.scroll(Scroll::PageUp),
             KeyResult::PageDown => instance.scroll(Scroll::PageDown),
@@ -1367,7 +1425,7 @@ impl Workbench {
             KeyResult::None => return false,
         }
         self.sync_terminals_to_host();
-        cx.notify();
+        self.notify_terminal_parts(shown, cx);
         true
     }
 
@@ -1385,11 +1443,15 @@ impl Workbench {
             return;
         }
         instance.input(text);
-        self.terminal_view.initial_hint_dismissed.insert(id);
-        self.terminal_view.suggest.user_data(text);
-        self.terminal_view.command_guide = None;
+        self.terminal_did_type(id, text);
         self.sync_terminals_to_host();
-        cx.notify();
+        self.notify_terminal_parts(id, cx);
+    }
+
+    fn terminal_did_type(&mut self, id: u32, data: &str) {
+        self.terminal_view.initial_hint_dismissed.insert(id);
+        self.terminal_view.suggest.user_data(data);
+        self.terminal_view.command_guide = None;
     }
 
     /// `_skipTerminalCommands`: the defaults without the `-` entries of `terminal.integrated.commandsToSkipShell`,
@@ -1566,20 +1628,20 @@ impl Workbench {
                     workbench.show_terminal_more_actions(window, cx);
                 }
             }))
-            .child(self.hover_target("terminal-more-actions-hover", super::hover::HoverContent::Text("Views and More Actions...".into()), super::hover::HoverOptions::action_item()))
+            .child(self.hover_target("terminal-more-actions-hover", super::hover::HoverContent::Text(crate::nls::localize_key(Some("vs/workbench/browser/parts/compositePart#viewsAndMoreActions"), "Views and More Actions...").into_owned()), super::hover::HoverOptions::action_item()))
     }
 
     fn show_terminal_more_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let command = |id: &str, title: &str| MenuAction::Command { id: format!("workbench.action.terminal.{id}"), title: title.into(), enabled: true, checked: false, alt: None };
         let actions = vec![
-            command("scrollToPreviousCommand", "Scroll to Previous Command"),
-            command("scrollToNextCommand", "Scroll to Next Command"),
-            command("clear", "Clear Terminal"),
-            command("runActiveFile", "Run Active File"),
-            command("runSelectedText", "Run Selected Text"),
+            command("scrollToPreviousCommand", &crate::nls::localize_key(Some("vs/workbench/contrib/terminal/common/terminalStrings#workbench.action.terminal.scrollToPreviousCommand"), "Scroll to Previous Command")),
+            command("scrollToNextCommand", &crate::nls::localize_key(Some("vs/workbench/contrib/terminal/common/terminalStrings#workbench.action.terminal.scrollToNextCommand"), "Scroll to Next Command")),
+            command("clear", &crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalMenus#workbench.action.terminal.clearLong"), "Clear Terminal")),
+            command("runActiveFile", &crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalMenus#workbench.action.terminal.runActiveFile"), "Run Active File")),
+            command("runSelectedText", &crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalMenus#workbench.action.terminal.runSelectedText"), "Run Selected Text")),
             MenuAction::Separator,
-            command("goToRecentDirectory", "Go to Recent Directory..."),
-            command("runRecentCommand", "Run Recent Command..."),
+            command("goToRecentDirectory", &crate::nls::localize_key(Some("vs/workbench/contrib/terminalContrib/history/browser/terminal.history.contribution#workbench.action.terminal.goToRecentDirectory"), "Go to Recent Directory...")),
+            command("runRecentCommand", &crate::nls::localize_key(Some("vs/workbench/contrib/terminalContrib/history/browser/terminal.history.contribution#workbench.action.terminal.runRecentCommand"), "Run Recent Command...")),
         ];
         let anchor = self.terminal_view.more_actions_bounds.get();
         self.show_context_menu_right_aligned(actions, anchor, window, cx);
@@ -1652,7 +1714,7 @@ impl Workbench {
             crate::terminal::PasteCheck::Ask { count, preview } => (count, preview),
         };
         let (message, detail) = crate::terminal::paste_prompt(count, &preview);
-        let answer = crate::dialog::show_message_box(window, crate::dialog::InTests::Refuse, gpui::PromptLevel::Warning, &message, Some(&detail), &crate::terminal::PASTE_BUTTONS, Some("Do not ask me again"), cx);
+        let answer = crate::dialog::show_message_box(window, crate::dialog::InTests::Refuse, gpui::PromptLevel::Warning, &message, Some(&detail), &crate::terminal::paste_buttons().each_ref().map(|label| label.as_ref()), Some(&crate::nls::localize_key(Some("vs/workbench/contrib/terminalContrib/clipboard/browser/terminalClipboard#doNotAskAgain"), "Do not ask me again")), cx);
         let (done, pending) = oneshot::channel();
         cx.spawn_in(window, async move |workbench, cx| {
             let text = match answer.await {
@@ -1683,7 +1745,7 @@ impl Workbench {
             return;
         };
         if !on_disk {
-            return self.notify_warning("Only files on disk can be run in the terminal");
+            return self.notify_warning(crate::nls::localize_key(Some("vs/workbench/contrib/terminal/browser/terminalActions#workbench.action.terminal.runActiveFile.noFile"), "Only files on disk can be run in the terminal"));
         }
         let id = self.active_or_create_terminal(window, cx);
         let instance = self.terminal_view.instance_mut(id).expect("just made active");
@@ -1844,6 +1906,11 @@ impl Workbench {
         self.terminal_view.pane_bounds.insert(id, xterm_bounds);
         let sticky = self.terminal_sticky_scroll(id);
         let instance = self.terminal_view.instance(id).expect("resized above");
+        #[cfg(target_os = "linux")]
+        if focused && !detached {
+            let handler = ime::TerminalIme::new(cx.weak_entity(), instance, xterm_bounds);
+            window.handle_input(&self.terminal_view.focus, handler, cx);
+        }
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             grid::paint(xterm_bounds, instance, &look, window);
             if let Some(sticky) = &sticky {
@@ -2086,7 +2153,7 @@ impl Workbench {
         }
         let units = match event.delta {
             ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.,
-            ScrollDelta::Lines(delta) => delta.y,
+            ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => delta.y,
         };
         let key = if event.modifiers.alt { "terminal.integrated.fastScrollSensitivity" } else { "terminal.integrated.mouseWheelScrollSensitivity" };
         let sensitivity = self.setting(key).as_f64().unwrap_or(1.) as f32;

@@ -9,18 +9,111 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId, EntityId, FocusHandle, HitboxBehavior, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point, Size, Task,
-    Rgba, SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgba,
+    Rgba, ScrollHandle, SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgba,
 };
 use serde_json::Value;
 
 use super::Workbench;
 use super::context_menu::{LayoutAnchorPosition, layout2d};
+use super::list_scroll::SCROLLBAR_SIZE;
 use super::markdown_view::MarkdownStyle;
 use crate::markdown::{Block, MarkdownString, Span, parse};
 use crate::notifications::{Node, parse_linked_text};
 
 #[cfg(test)]
 mod tests;
+
+/// menuEntryActionViewItem.ts `getTooltip` appends the shortcut to the localized action title.
+/// Resolve only built-in pairs when the hover opens. A command may have several titles, and a
+/// contributed view can share a title with a built-in action.
+fn action_title<'a>(command: &str, title: &'a str) -> std::borrow::Cow<'a, str> {
+    let key = match (command, title) {
+        ("workbench.action.navigateBack", "Go Back") => "vs/workbench/browser/parts/editor/editorActions#navigateBack",
+        ("workbench.action.navigateForward", "Go Forward") => "vs/workbench/browser/parts/editor/editorActions#navigateForward",
+        ("workbench.action.customizeLayout", "Customize Layout...") => "vs/workbench/browser/actions/layoutActions#customizeLayout",
+        ("workbench.action.toggleSidebarVisibility", "Toggle Primary Side Bar") => "vs/workbench/browser/actions/layoutActions#toggleSideBar",
+        ("workbench.action.togglePanel", "Toggle Panel") => "vs/workbench/browser/parts/panel/panelActions#togglePanel",
+        ("workbench.action.toggleAuxiliaryBar", "Toggle Secondary Side Bar") => "vs/workbench/browser/parts/auxiliarybar/auxiliaryBarActions#toggleSecondarySideBar",
+        ("editor.closeTestPeek", "Close") => "vs/workbench/contrib/testing/browser/testingOutputPeek#close",
+        ("workbench.action.openSettingsJson", "Open Settings (JSON)") => "vs/workbench/contrib/preferences/browser/preferences.contribution#openSettingsJson",
+        ("workbench.action.openGlobalKeybindingsFile", "Open Keyboard Shortcuts (JSON)") => "vs/workbench/contrib/preferences/browser/preferences.contribution#openGlobalKeybindingsFile",
+        ("workbench.files.action.createFileFromExplorer", "New File...") => "vs/workbench/contrib/files/browser/views/explorerView#createNewFile",
+        ("workbench.files.action.createFolderFromExplorer", "New Folder...") => "vs/workbench/contrib/files/browser/views/explorerView#createNewFolder",
+        ("workbench.files.action.refreshFilesExplorer", "Refresh Explorer") => "vs/workbench/contrib/files/browser/views/explorerView#refreshExplorer",
+        ("workbench.files.action.collapseExplorerFolders", "Collapse Folders in Explorer") => "vs/workbench/contrib/files/browser/views/explorerView#collapseExplorerFolders",
+        ("workbench.action.files.newUntitledFile", "New Untitled Text File") => "vs/workbench/contrib/files/browser/views/openEditorsView#newUntitledFile",
+        ("workbench.action.toggleEditorGroupLayout", "Toggle Vertical/Horizontal Editor Layout") => "vs/workbench/contrib/files/browser/views/openEditorsView#flipLayout",
+        ("workbench.action.files.saveAll", "Save All") => "vs/workbench/contrib/files/browser/fileConstants#saveAll",
+        ("workbench.action.closeAllEditors", "Close All Editors") => "vs/workbench/browser/parts/editor/editorActions#closeAllEditors",
+        ("workbench.action.disableCompactAuxiliaryWindow", "Turn Off Compact Mode") => "vs/workbench/browser/parts/editor/auxiliaryEditorPart#disableCompactAuxiliaryWindow",
+        ("workbench.action.enableCompactAuxiliaryWindow", "Turn On Compact Mode") => "vs/workbench/browser/parts/editor/auxiliaryEditorPart#enableCompactAuxiliaryWindow",
+        ("workbench.action.disableWindowAlwaysOnTop", "Turn Off Always on Top") => "vs/workbench/electron-browser/actions/windowActions#disableWindowAlwaysOnTop",
+        ("workbench.action.enableWindowAlwaysOnTop", "Turn On Always on Top") => "vs/workbench/electron-browser/actions/windowActions#enableWindowAlwaysOnTop",
+        ("workbench.action.unlockEditorGroup", "Unlock Group") => "vs/workbench/browser/parts/editor/editor.contribution#unlockGroupAction",
+        ("workbench.action.lockEditorGroup", "Lock Group") => "vs/workbench/browser/parts/editor/editor.contribution#lockGroupAction",
+        ("workbench.action.closeGroup", "Close Group") => "vs/workbench/browser/parts/editor/editor.contribution#closeGroupAction",
+        ("workbench.action.compareEditor.previousChange", "Previous Change") => "vs/workbench/browser/parts/editor/editor.contribution#navigate.prev.label",
+        ("workbench.action.compareEditor.nextChange", "Next Change") => "vs/workbench/browser/parts/editor/editor.contribution#navigate.next.label",
+        ("toggle.diff.ignoreTrimWhitespace", "Show Leading/Trailing Whitespace Differences") => "vs/workbench/browser/parts/editor/editor.contribution#ignoreTrimWhitespace.label",
+        ("diffEditor.toggleCollapseUnchangedRegions", "Toggle Collapse Unchanged Regions") => "vs/editor/browser/widget/diffEditor/commands#toggleCollapseUnchangedRegions",
+        ("editor.action.increaseHoverVerbosityLevel", "Increase Hover Verbosity") => "vs/editor/contrib/hover/browser/markdownHoverParticipant#increaseVerbosity",
+        ("editor.action.decreaseHoverVerbosityLevel", "Decrease Hover Verbosity") => "vs/editor/contrib/hover/browser/markdownHoverParticipant#decreaseVerbosity",
+        ("editor.action.marker.next", "Go to Next Problem (Error, Warning, Info)") => "vs/editor/contrib/gotoError/browser/gotoError#markerAction.next.label",
+        ("editor.action.marker.prev", "Go to Previous Problem (Error, Warning, Info)") => "vs/editor/contrib/gotoError/browser/gotoError#markerAction.previous.label",
+        ("editor.showOutgoingCalls", "Show Outgoing Calls") => "vs/workbench/contrib/callHierarchy/browser/callHierarchy.contribution#title.outgoing",
+        ("editor.showIncomingCalls", "Show Incoming Calls") => "vs/workbench/contrib/callHierarchy/browser/callHierarchy.contribution#title.incoming",
+        ("editor.showSubtypes", "Show Subtypes") => "vs/workbench/contrib/typeHierarchy/browser/typeHierarchy.contribution#title.subtypes",
+        ("editor.showSupertypes", "Show Supertypes") => "vs/workbench/contrib/typeHierarchy/browser/typeHierarchy.contribution#title.supertypes",
+        ("closeReferenceSearch", "Close") => "vs/editor/contrib/peekView/browser/peekView#label.close",
+        ("editor.closeCallHierarchy", "Close") => "vs/editor/contrib/peekView/browser/peekView#label.close",
+        ("editor.closeTypeHierarchy", "Close") => "vs/editor/contrib/peekView/browser/peekView#label.close",
+        ("merge.acceptAllInput1", "Accept All Incoming Changes from Left") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#merge.acceptAllInput1",
+        ("merge.acceptAllInput2", "Accept All Current Changes from Right") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#merge.acceptAllInput2",
+        ("mergeEditor.compareInput1WithBase", "Compare With Base") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#mergeEditor.compareWithBase",
+        ("mergeEditor.compareInput2WithBase", "Compare With Base") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#mergeEditor.compareWithBase",
+        ("mergeEditor.resetResultToBaseAndAutoMerge", "Reset Result") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#mergeEditor.resetResultToBaseAndAutoMerge",
+        ("closeMarkersNavigation", "Close") => "vs/editor/contrib/peekView/browser/peekView#label.close",
+        ("notification.clear", "Clear Notification") => "vs/workbench/browser/parts/notifications/notificationsActions#clearNotification",
+        ("notification.collapse", "Collapse Notification") => "vs/workbench/browser/parts/notifications/notificationsActions#collapseNotification",
+        ("notification.expand", "Expand Notification") => "vs/workbench/browser/parts/notifications/notificationsActions#expandNotification",
+        ("notifications.clearAll", "Clear All Notifications") => "vs/workbench/browser/parts/notifications/notificationsActions#clearNotifications",
+        ("notifications.hideList", "Hide Notifications") => "vs/workbench/browser/parts/notifications/notificationsActions#hideNotificationsCenter",
+        ("notifications.toggleList", "Toggle Notifications") => "vs/workbench/browser/parts/notifications/notificationsCommands#toggleNotifications",
+        ("settings.action.clearSearchResults", "Clear Settings Search Input") => "vs/workbench/contrib/preferences/browser/settingsEditor2#clearInput",
+        ("settings.action.suggestFilters", "Filter Settings") => "vs/workbench/contrib/preferences/browser/settingsEditor2#filterInput",
+        ("settings.action.showContextMenu", "More Actions...") => "vs/workbench/contrib/preferences/browser/settingsTree#settingsContextMenuTitle",
+        ("keybindings.editor.clearSearchResults", "Clear Keybindings Search Input") => "vs/workbench/contrib/preferences/browser/keybindingsEditor#clearInput",
+        ("keybindings.editor.recordSearchKeys", "Record Keys") => "vs/workbench/contrib/preferences/browser/keybindingsEditor#recordKeysLabel",
+        ("keybindings.editor.toggleSortByPrecedence", "Sort by Precedence (Highest first)") => "vs/workbench/contrib/preferences/browser/keybindingsEditor#sortByPrecedeneLabel",
+        ("keybindings.editor.defineKeybinding", "Change Keybinding") => "vs/workbench/contrib/preferences/browser/keybindingsEditor#editKeybindingLabel",
+        ("keybindings.editor.defineKeybinding", "Add Keybinding") => "vs/workbench/contrib/preferences/browser/keybindingsEditor#addKeybindingLabel",
+        ("workbench.action.moveModalEditorToMain", "Open Modal Editor in Main Window") => "vs/workbench/browser/parts/editor/editorCommands#moveToMainWindow",
+        ("workbench.action.toggleModalEditorMaximized", "Restore Modal Editor") => "vs/workbench/browser/parts/editor/editorCommands#restoreModalEditorSize",
+        ("workbench.action.toggleModalEditorMaximized", "Maximize Modal Editor") => "vs/workbench/browser/parts/editor/editorCommands#toggleModalEditorMaximized",
+        ("workbench.action.closeModalEditor", "Close Modal Editor") => "vs/workbench/browser/parts/editor/editorCommands#closeModalEditor",
+        ("workbench.action.toggleMaximizedPanel", "Maximize Panel Size") => "vs/workbench/browser/parts/panel/panelActions#maximizePanel",
+        ("workbench.action.toggleMaximizedPanel", "Restore Panel Size") => "vs/workbench/browser/parts/panel/panelActions#minimizePanel",
+        ("workbench.action.closePanel", "Hide Panel") => "vs/workbench/browser/parts/panel/panelActions#closePanel",
+        ("workbench.action.toggleMaximizedAuxiliaryBar", "Restore Secondary Side Bar") => "vs/workbench/browser/parts/auxiliarybar/auxiliaryBarActions#restoreAuxiliaryBar",
+        ("workbench.action.toggleMaximizedAuxiliaryBar", "Maximize Secondary Side Bar") => "vs/workbench/browser/parts/auxiliarybar/auxiliaryBarActions#maximizeAuxiliaryBarTooltip",
+        ("workbench.action.closeAuxiliaryBar", "Hide Secondary Side Bar") => "vs/workbench/browser/parts/auxiliarybar/auxiliaryBarActions#closeSecondarySideBar",
+        ("additionalComposites.action", "Additional Views") => "vs/workbench/browser/parts/compositeBarActions#additionalViews",
+        ("merge.openResult", "Open File") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#openfile",
+        ("merge.goToPreviousUnhandledConflict", "Go to Previous Unhandled Conflict") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#merge.goToPreviousUnhandledConflict",
+        ("merge.goToNextUnhandledConflict", "Go to Next Unhandled Conflict") => "vs/workbench/contrib/mergeEditor/browser/commands/commands#merge.goToNextUnhandledConflict",
+        ("multiDiffEditor.goToFile", "Open File") => "vs/workbench/contrib/multiDiffEditor/browser/actions#goToFile",
+        ("multiDiffEditor.goToPreviousChange", "Go to Previous Change") => "vs/workbench/contrib/multiDiffEditor/browser/actions#goToPreviousChange",
+        ("multiDiffEditor.goToNextChange", "Go to Next Change") => "vs/workbench/contrib/multiDiffEditor/browser/actions#goToNextChange",
+        ("multiDiffEditor.collapseAll", "Collapse All Diffs") => "vs/workbench/contrib/multiDiffEditor/browser/actions#collapseAllDiffs",
+        ("multiDiffEditor.expandAll", "Expand All Diffs") => "vs/workbench/contrib/multiDiffEditor/browser/actions#ExpandAllDiffs",
+        ("workbench.actions.view.problems", _) => return crate::nls::localize_in("workbench.panel.markers", title),
+        ("workbench.action.output.toggleOutput", _) => return crate::nls::localize_in("workbench.panel.output", title),
+        ("workbench.debug.action.toggleRepl", _) => return crate::nls::localize_in("workbench.panel.repl", title),
+        ("workbench.action.terminal.toggleTerminal", _) => return crate::nls::localize_in("terminal", title),
+        _ => return std::borrow::Cow::Borrowed(title),
+    };
+    crate::nls::localize_key(Some(key), title)
+}
 
 /// hoverWidget.ts `Constants`.
 const POINTER_SIZE: f32 = 3.;
@@ -34,12 +127,13 @@ const PADDING_Y: f32 = 2.;
 const MAX_WIDTH: f32 = 700.;
 const TEXT_MAX_WIDTH: f32 = 500.;
 const STATUS_BAR_HEIGHT: f32 = 22.;
-const POLICY_ACTION: &str = "View policy settings";
 /// CompositeMouseTracker's `_eventDebounceDelay` and WorkbenchHoverDelegate's `timeLimit`.
 const MOUSE_OUT_DELAY: Duration = Duration::from_millis(200);
 /// `.with-pointer` has 3px corners; roundedCorners.css gives other hovers cornerRadius.large.
 const POINTER_RADIUS: f32 = 3.;
 const RADIUS: f32 = 8.;
+/// The `ScrollableElement` of a hover cut to its maximum height.
+pub(super) const HOVER_CONTENTS: &str = "workbench-hover-contents";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HoverPosition {
@@ -83,6 +177,8 @@ pub struct HoverOptions {
     /// `setupDelayedHover`'s `groupId`: moving to a target of the showing hover's group shows at once.
     group: Option<&'static str>,
     max_height_ratio: f32,
+    /// scm.css `.history-item-hover`'s margin of a markdown paragraph, in place of hoverWidget.css's blocks 8px apart.
+    paragraph_margin: Option<f32>,
     /// `persistence.sticky`: the hover stays until a click outside it or a key.
     sticky: bool,
     /// `AnchorAlignment.RIGHT`: above or below, the hover's right edge meets the target's.
@@ -96,13 +192,14 @@ pub struct HoverOptions {
 impl HoverOptions {
     /// getDefaultHoverDelegate('mouse'): tabs and Explorer rows.
     pub fn mouse() -> Self {
-        HoverOptions { position: HoverPosition::Below, follows_mouse: true, instant: false, group: None, max_height_ratio: 0.5, sticky: false, anchor_right: false, hide_on_key_down: true, extra_padding_x: 0. }
+        HoverOptions { position: HoverPosition::Below, follows_mouse: true, instant: false, group: None, max_height_ratio: 0.5, paragraph_margin: None, sticky: false, anchor_right: false, hide_on_key_down: true, extra_padding_x: 0. }
     }
 
     /// scmHistoryViewPane.ts `_getHoverOptions` in the side bar: a delayed hover right of the row, the graph's rows one
     /// group so that moving to the next row shows its hover at once.
     pub fn history_item() -> Self {
-        HoverOptions { position: HoverPosition::Right, group: Some("scm-history-item"), follows_mouse: false, ..Self::mouse() }
+        // scm.css `.history-item-hover`: its paragraphs are 4px apart.
+        HoverOptions { position: HoverPosition::Right, group: Some("scm-history-item"), follows_mouse: false, paragraph_margin: Some(4.), ..Self::mouse() }
     }
 
     /// quickInput.ts `QuickInputHoverDelegate`: WorkbenchHoverDelegate('mouse') whose hover a key down leaves shown.
@@ -118,7 +215,7 @@ impl HoverOptions {
 
     /// createInstantHoverDelegate: the title bar's actions and command center.
     pub fn instant() -> Self {
-        HoverOptions { position: HoverPosition::Above, follows_mouse: false, instant: true, group: None, max_height_ratio: 0.5, sticky: false, anchor_right: false, hide_on_key_down: true, extra_padding_x: 0. }
+        HoverOptions { position: HoverPosition::Above, follows_mouse: false, instant: true, group: None, max_height_ratio: 0.5, paragraph_margin: None, sticky: false, anchor_right: false, hide_on_key_down: true, extra_padding_x: 0. }
     }
 
     /// statusbarPart.ts's WorkbenchHoverDelegate, with `maxHeightRatio: 0.9`.
@@ -154,7 +251,7 @@ impl HoverOptions {
 
     /// compositeBarActions.ts: `HoverStyle.Pointer` on the side away from the side bar.
     pub fn composite_bar(position: HoverPosition) -> Self {
-        HoverOptions { position, follows_mouse: false, instant: false, group: Some("composite-bar-actions"), max_height_ratio: 0.5, sticky: false, anchor_right: false, hide_on_key_down: true, extra_padding_x: 0. }
+        HoverOptions { position, follows_mouse: false, instant: false, group: Some("composite-bar-actions"), max_height_ratio: 0.5, paragraph_margin: None, sticky: false, anchor_right: false, hide_on_key_down: true, extra_padding_x: 0. }
     }
 
     pub fn sticky(self) -> Self {
@@ -189,6 +286,8 @@ struct ShownHover {
     focused_link: Option<usize>,
     /// The markdown contents' size, measured by the first frame, which draws the hover hidden.
     measured: Rc<Cell<Option<Size<f32>>>>,
+    /// The contents' scroll position while the hover is cut to its maximum height.
+    scroll: ScrollHandle,
 }
 
 #[derive(Default)]
@@ -432,7 +531,7 @@ impl Workbench {
         if let HoverContent::TreeItem { view, handle } = &target.content {
             self.resolve_tree_item_hover(view, handle.clone(), target.id.clone(), window, cx);
         }
-        self.hovers.shown = Some(ShownHover { target, text, fade_in, serial: self.hovers.shown_count, trap_focus: false, return_focus: None, focused_link: None, measured: Rc::default() });
+        self.hovers.shown = Some(ShownHover { target, text, fade_in, serial: self.hovers.shown_count, trap_focus: false, return_focus: None, focused_link: None, measured: Rc::default(), scroll: ScrollHandle::new() });
         cx.notify();
     }
 
@@ -447,6 +546,10 @@ impl Workbench {
         };
         let text = self.hover_text(&content, window);
         let shown = self.hovers.shown.as_mut().expect("checked above");
+        // The replacement owns new link spans and a new size. Return focus to the
+        // container so the next Tab uses the current content (hoverWidget.ts addFocusTrap).
+        shown.focused_link = None;
+        shown.measured = Rc::default();
         shown.text = text;
         shown.target.content = content.clone();
         self.hovers.last = Some(shown.target.clone());
@@ -605,11 +708,11 @@ impl Workbench {
         match content {
             HoverContent::Text(text) | HoverContent::Preview(text) | HoverContent::Policy(text) => text.clone(),
             HoverContent::Markdown(markdown) => markdown_value(markdown),
-            HoverContent::Action { title, command } => self.keybindings.resolver.append_keybinding(title, command, &self.key_context(window)),
+            HoverContent::Action { title, command } => self.keybindings.resolver.append_keybinding(&action_title(command, title), command, &self.key_context(window)),
             HoverContent::Composite { title, container } => self.composite_title(title, container, window),
             HoverContent::LanguageStatus => self.language_status_hover_text(),
-            HoverContent::Update => "Update".into(),
-            HoverContent::TreeItem { .. } => "Loading...".into(),
+            HoverContent::Update => crate::nls::localize_key(Some("vs/workbench/contrib/update/browser/updateTitleBarEntry#updateIndicator.update"), "Update").into_owned(),
+            HoverContent::TreeItem { .. } => crate::nls::localize_key(Some("vs/platform/hover/browser/updatableHoverWidget#iconLabel.loading"), "Loading...").into_owned(),
         }
     }
 
@@ -626,8 +729,10 @@ impl Workbench {
             HoverContent::Update => Some(self.update_tooltip(window, cx)),
             _ => None,
         };
-        let policy = matches!(hover.target.content, HoverContent::Policy(_));
-        let interactive_rows = language_status.is_some() || policy;
+        let policy = matches!(hover.target.content, HoverContent::Policy(_)).then(|| {
+            crate::nls::localize_key(Some("vs/workbench/contrib/preferences/browser/settingsEditorSettingIndicators#policyFilterLink"), "View policy settings")
+        });
+        let interactive_rows = language_status.is_some() || policy.is_some();
         let is_markdown = markdown.is_some();
         // Markdown is measured as it draws.
         let mut content_width = if is_markdown { 0. } else { text_width(&hover.text, false, window) };
@@ -644,8 +749,8 @@ impl Workbench {
             content_height = wrapped_lines(&hover.text, window) as f32 * LINE_HEIGHT;
         }
         // hoverWidget.css `.hover-row.status-bar`: a 1px top border over 22px lines, the action 8px in and 16px before the end.
-        if policy {
-            content_width = content_width.max(text_width(POLICY_ACTION, false, window) + 2. * PADDING_X);
+        if let Some(action) = &policy {
+            content_width = content_width.max(text_width(action, false, window) + 2. * PADDING_X);
             content_height += 1. + STATUS_BAR_HEIGHT;
         }
         if let Some((content_size, _)) = &language_status {
@@ -653,11 +758,19 @@ impl Workbench {
         }
         let measuring = is_markdown && hover.measured.get().is_none();
         if let Some(measured) = hover.measured.get() {
-            (content_width, content_height) = (measured.width, measured.height);
+            // shortcut: a spare pixel for a commit hover's last word seen wrapping at its measured width, not reproduced in a
+            // test at scale 2 (the box snaps to device pixels); drop it once a test catches the wrap.
+            (content_width, content_height) = ((measured.width + 1.).min(measured.width.max(TEXT_MAX_WIDTH)), measured.height);
         }
         let padding_x = PADDING_X + hover.target.options.extra_padding_x;
-        let size = Size { width: (content_width + 2. * padding_x).min(MAX_WIDTH - HOVER_BORDER_WIDTH) + HOVER_BORDER_WIDTH, height: content_height + 2. * PADDING_Y + HOVER_BORDER_WIDTH };
         let viewport = window.viewport_size();
+        // adjustHoverMaxHeight: a markdown hover is at most `maxHeightRatio` of the window, its contents scrolling in that
+        // height with the scrollbar's width of padding on their right.
+        let max_height = f32::from(viewport.height) * hover.target.options.max_height_ratio;
+        let height = content_height + 2. * PADDING_Y + HOVER_BORDER_WIDTH;
+        let scrolls = is_markdown && !measuring && height > max_height;
+        let scrollbar = if scrolls { SCROLLBAR_SIZE } else { 0. };
+        let size = Size { width: (content_width + 2. * padding_x + scrollbar).min(MAX_WIDTH - HOVER_BORDER_WIDTH) + HOVER_BORDER_WIDTH, height: if scrolls { max_height } else { height } };
         // A tooltip shown by itself has no hovered target: it points at where the entry was laid out.
         let target = if update { self.update_entry_bounds()? } else { hover.target.bounds };
         let target = Bounds { origin: point(f32::from(target.origin.x), f32::from(target.origin.y)), size: Size { width: f32::from(target.size.width), height: f32::from(target.size.height) } };
@@ -680,6 +793,8 @@ impl Workbench {
             .when(measuring, |panel| panel.invisible())
             .when(!measuring, |panel| panel.w(px(size.width)))
             .when(!update && !measuring, |panel| panel.h(px(size.height)))
+            // The wheel over a scrolling hover moves its contents, not what is under it.
+            .when(scrolls, |panel| panel.occlude())
             .px(px(padding_x))
             .py(px(PADDING_Y))
             .border_1()
@@ -701,9 +816,21 @@ impl Workbench {
                 }])
             })
             .when_some(language_status.map(|(_, rows)| rows), |panel, rows| panel.child(rows))
-            .when_some(markdown, |panel, markdown| panel.child(self.hover_markdown(markdown, hover, cx)))
+            .when_some(markdown, |panel, markdown| {
+                let contents = self.hover_markdown(markdown, hover, cx);
+                match scrolls {
+                    false => panel.child(contents),
+                    // `.monaco-hover-content` in its DomScrollableElement: over the panel's padding, which scrolls with it.
+                    true => panel.child(
+                        self.scrollable(HOVER_CONTENTS, Some(&hover.scroll), div().id(HOVER_CONTENTS).pl(px(padding_x)).pr(px(padding_x + scrollbar)).py(px(PADDING_Y)).child(contents), cx)
+                            .mx(px(-padding_x))
+                            .my(px(-PADDING_Y))
+                            .h(px(size.height - HOVER_BORDER_WIDTH)),
+                    ),
+                }
+            })
             .when(wraps, |panel| panel.child(div().debug_selector(|| "workbench-hover-text".into()).when(overflows, |text| text.whitespace_normal()).child(hover.text.clone())))
-            .when(policy, |panel| panel.child(self.policy_status_bar(cx)))
+            .when_some(policy, |panel, label| panel.child(self.policy_status_bar(label, cx)))
             .when(preview, |panel| panel.child(
                 div()
                     .relative()
@@ -769,12 +896,16 @@ impl Workbench {
         )
         .absolute()
         .inset_0();
-        div().relative().max_w(px(TEXT_MAX_WIDTH)).whitespace_normal().child(self.markdown_blocks("workbench-hover", &blocks, style, "", cx)).child(measure)
+        let column = match hover.target.options.paragraph_margin {
+            None => self.markdown_blocks("workbench-hover", &blocks, style, "", cx),
+            Some(margin) => self.markdown_blocks_with_margin("workbench-hover", &blocks, style, margin, cx),
+        };
+        div().relative().max_w(px(TEXT_MAX_WIDTH)).whitespace_normal().child(column).child(measure)
     }
 
     /// hoverWidget.ts `HoverAction` in `.hover-row.status-bar`, over the panel's padding; hoverService.ts gives the row a top
     /// border of the hover border at half alpha.
-    fn policy_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn policy_status_bar(&self, label: std::borrow::Cow<'static, str>, cx: &mut Context<Self>) -> impl IntoElement {
         let mut separator = self.color("editorHoverWidget.border");
         separator.a *= 0.5;
         let action = div()
@@ -783,7 +914,7 @@ impl Workbench {
             .mr(px(16.))
             .cursor_pointer()
             .text_color(self.hover_link_color("textLink.foreground"))
-            .child(POLICY_ACTION)
+            .child(SharedString::from(label))
             .on_click(cx.listener(|workbench, _, window, cx| {
                 workbench.dismiss_hover(cx);
                 workbench.apply_settings_filter("@hasPolicy", window, cx);

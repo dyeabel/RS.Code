@@ -43,6 +43,7 @@ pub(super) enum Detection {
 }
 
 struct Worker {
+    _job: exthost::BackgroundJob,
     stdin: ChildStdin,
     pending: Pending,
     next_id: u64,
@@ -238,8 +239,7 @@ fn start_worker(app_root: &Path) -> std::io::Result<Worker> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    exthost::hide_console(&mut command);
-    let mut child = command.spawn()?;
+    let (mut child, _job) = exthost::BackgroundJob::spawn_leaf(&mut command)?;
     let stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let pending: Pending = Arc::default();
@@ -253,7 +253,7 @@ fn start_worker(app_root: &Path) -> std::io::Result<Worker> {
         }
         let _ = child.wait();
     });
-    Ok(Worker { stdin, pending, next_id: 0 })
+    Ok(Worker { _job, stdin, pending, next_id: 0 })
 }
 
 #[cfg(test)]

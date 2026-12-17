@@ -210,7 +210,7 @@ impl Workbench {
     }
 
     /// The list's context keys while it has focus (`handleContextKeys`, WorkbenchList's `listFocus`).
-    pub(super) fn open_editors_context(&self, window: &Window, context: &mut std::collections::HashMap<String, Value>) {
+    pub(super) fn open_editors_context(&self, window: &Window, context: &mut crate::contextkey::KeyContext) {
         if !self.open_editors_focus.is_focused(window) {
             return;
         }
@@ -247,8 +247,8 @@ impl Workbench {
             .cursor_pointer()
             .bg(self.color("badge.background"))
             .text_color(self.color("badge.foreground"))
-            .child(format!("{count} unsaved"))
-            .child(self.hover_target("open-editors-dirty-count-hover", HoverContent::Text("Open Unsaved Editor".into()), HoverOptions::element()))
+            .child(crate::nls::localize_args("vs/workbench/contrib/files/browser/views/openEditorsView#dirtyCounter", "{0} unsaved", &[&count.to_string()]))
+            .child(self.hover_target("open-editors-dirty-count-hover", HoverContent::Text(crate::nls::localize_key(Some("vs/workbench/contrib/files/browser/views/openEditorsView#openUnsavedEditor"), "Open Unsaved Editor").into_owned()), HoverOptions::element()))
             .on_click(cx.listener(|workbench, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
                 workbench.open_first_dirty_editor(window, cx);
@@ -321,7 +321,7 @@ impl Workbench {
         }
         self.open_editors_row(position, &name)
             .children(self.open_editors_focus_outline(focused))
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_size(px(11.)).font_weight(gpui::FontWeight::BOLD).child(format!("GROUP {ordinal}")))
+            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_size(px(11.)).font_weight(gpui::FontWeight::BOLD).child(crate::nls::localize_args("vs/workbench/browser/parts/editor/editorGroupView#groupLabel", "Group {0}", &[&ordinal.to_string()]).to_uppercase()))
             .child(actions)
             .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_open_editors_context_menu(position, Row::Group(group, ordinal), event.position, window, cx)))
             .on_drop(cx.listener(move |workbench, dragged: &DraggedTab, window, cx| workbench.move_dragged_tab(dragged, group, None, window, cx)))

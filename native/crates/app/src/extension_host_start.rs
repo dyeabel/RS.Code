@@ -136,6 +136,7 @@ impl Workbench {
             development,
             host_debug: self.extension_host_debug.clone(),
             watch_errors: self.watch_errors.clone(),
+            file_changes: self.file_changes.clone(),
         };
         let window_closed = Arc::new(AtomicBool::new(false));
         let (session_ended, ended) = oneshot::channel::<()>();
@@ -156,7 +157,7 @@ impl Workbench {
                 let _ = session_ended.send(());
             })
             .expect("spawn exthost session thread");
-        serve_host_requests(requests, reply_sender, window, cx);
+        serve_host_requests(start, requests, reply_sender, window, cx);
         serve_main_thread_requests(main_thread_requests, window, cx);
         let (activated_sender, activated) = oneshot::channel();
         let mut activated_sender = Some(activated_sender);
@@ -175,9 +176,11 @@ impl Workbench {
                 }
                 if line.starts_with(HANDSHAKE_PREFIX) {
                     handshake_done = true;
-                    let _ = workbench.update(cx, |workbench, _| {
+                    let _ = workbench.update(cx, |workbench, cx| {
                         workbench.host.installed_extensions_registered = true;
                         workbench.store_custom_editors_memento();
+                        // Restored webviews whose extension is unavailable fail on the next render (webview_panels.rs).
+                        cx.notify();
                     });
                     if start == 1 {
                         perf::mark("code/didLoadExtensions");
@@ -211,9 +214,11 @@ struct WindowState {
     host_debug: ExtensionHostDebug,
     /// fileService.ts `onDidWatchError`: the session's watchers report to the workbench's.
     watch_errors: files::watcher::OnError,
+    /// fileService.ts `onDidFilesChange`: the workspace watcher's changes, which the session forwards to the host.
+    file_changes: files::watcher::FileChanges,
 }
 
-/// The extension host bundle: in the app files of RSCode.app, else port/tools/build-exthost's output in the checkout.
+/// The extension host bundle: in the app files of RSCode.app, else port/tools/build/build-exthost's output in the checkout.
 fn exthost_entry(app_root: &Path) -> PathBuf {
     let bundled = app_root.join("out-exthost/bootstrap-exthost.js");
     if bundled.is_file() {
@@ -233,7 +238,7 @@ fn run_extension_host(
     status: &UnboundedSender<String>,
     window_closed: &AtomicBool,
 ) -> anyhow::Result<()> {
-    let WindowState { launch, app_root, extensions, settings, mut storage, workspace_trusted, workspace, development, host_debug, watch_errors } = window_state;
+    let WindowState { launch, app_root, extensions, settings, mut storage, workspace_trusted, workspace, development, host_debug, watch_errors, file_changes } = window_state;
     let user_data = launch.user_data;
     let paths = SessionPaths { app_root: &app_root, user_data: &user_data, workspace: workspace.as_ref() };
     let extension_tests = development.as_ref().is_some_and(|development| development.tests_path.is_some());
@@ -270,8 +275,7 @@ fn run_extension_host(
     RUNNING_HOSTS.lock().unwrap().push(host.terminator());
     let mut session = Session::new(host);
     let folders: Vec<WorkspaceFolder> = workspace.iter().flat_map(|workspace| workspace.folders.clone()).collect();
-    let watched = workspace_watches(&folders, &settings.lock().unwrap());
-    session.files = Some(MainThreadFiles::new(&watched, &extensions, settings.clone(), waker.clone(), watch_errors));
+    session.files = Some(MainThreadFiles::new(&file_changes, &extensions, settings.clone(), waker.clone(), watch_errors));
     session.workspace = Some(MainThreadWorkspace::new(folders, settings.clone(), &app_root, waker));
     session.configuration = Some(MainThreadConfiguration::new(settings, development.is_some()));
     session.storage = Some(storage);

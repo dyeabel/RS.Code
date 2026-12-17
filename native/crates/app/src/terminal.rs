@@ -145,7 +145,7 @@ pub struct TerminalStatus {
     pub id: &'static str,
     pub severity: u8,
     pub icon: Option<&'static str>,
-    pub tooltip: Option<&'static str>,
+    pub tooltip: Option<std::borrow::Cow<'static, str>>,
 }
 
 /// `ITerminalCommand`: lines are absolute buffer lines, as `BufferPoint` counts them.
@@ -254,7 +254,7 @@ impl TerminalInstance {
             }
             Err(error) => {
                 // terminalProcess.ts `_validateCwd` and `_validateExecutable` messages before the spawn fails.
-                let message = format!("The terminal process failed to launch: A native exception occurred during launch ({error}).");
+                let message = crate::nls::localize_args("vs/workbench/contrib/terminal/browser/terminalInstance#launchFailed.errorMessage", "The terminal process failed to launch: {0}.", &[&format!("A native exception occurred during launch ({error})")]);
                 self.spawn_error = Some(message);
                 None
             }
@@ -317,7 +317,9 @@ impl TerminalInstance {
     /// handled where they occur in the stream, so the command output between them is known.
     pub fn process(&mut self, bytes: &[u8], colors: &colors::TerminalColors) -> Processed {
         let text = self.decode(bytes);
-        self.record(json!({ "type": "output", "data": text }));
+        if self.recording.is_some() {
+            self.record(json!({ "type": "output", "data": text }));
+        }
         let mut shell_events = Vec::new();
         let mut fed = 0;
         let mut input_changed = false;
@@ -356,7 +358,7 @@ impl TerminalInstance {
         }
         self.feed(&text[fed..], colors);
         input_changed |= self.prompt_input.sync(&self.term);
-        if input_changed {
+        if input_changed && self.recording.is_some() {
             self.record(json!({ "type": "promptInputChange", "data": self.prompt_input.get_combined_string(false) }));
         }
         Processed { text, shell_events, input_changed }
@@ -468,6 +470,9 @@ impl TerminalInstance {
 
     /// The chunk as text; a character cut at its end waits for the next chunk (the PTY reads in 64 KiB pieces).
     fn decode(&mut self, bytes: &[u8]) -> String {
+        if self.utf8_tail.is_empty() && let Ok(text) = std::str::from_utf8(bytes) {
+            return text.to_owned();
+        }
         let mut data = std::mem::take(&mut self.utf8_tail);
         data.extend_from_slice(bytes);
         let complete = match std::str::from_utf8(&data) {
@@ -540,7 +545,9 @@ impl TerminalInstance {
     pub fn input(&mut self, data: &str) {
         self.cursor_initialized = true;
         self.current_mark = marks::CurrentMark::Bottom;
-        self.record(json!({ "type": "input", "data": data }));
+        if self.recording.is_some() {
+            self.record(json!({ "type": "input", "data": data }));
+        }
         self.last_input_event = Some(data.to_owned());
         self.write_input(data);
     }
@@ -632,16 +639,16 @@ impl TerminalInstance {
         // An extension pty has no executable: the message names no command line.
         if self.launch.extension_pty {
             return Some(match self.failed_during_launch() {
-                true => format!("The terminal process failed to launch (exit code: {code})."),
-                false => format!("The terminal process terminated with exit code: {code}."),
+                true => crate::nls::localize_args("vs/workbench/contrib/terminal/browser/terminalInstance#launchFailed.exitCodeOnly", "The terminal process failed to launch (exit code: {0}).", &[&code.to_string()]),
+                false => crate::nls::localize_args("vs/workbench/contrib/terminal/browser/terminalInstance#terminated.exitCodeOnly", "The terminal process terminated with exit code: {0}.", &[&code.to_string()]),
             });
         }
         let mut command_line = self.launch.executable.to_string_lossy().into_owned();
         // `args.map(a => ` '${a}'`).join()`: Array.join's default separator is a comma.
         command_line += &self.launch.args.iter().map(|arg| format!(" '{arg}'")).collect::<Vec<_>>().join(",");
         Some(match self.failed_during_launch() {
-            true => format!("The terminal process \"{command_line}\" failed to launch (exit code: {code})."),
-            false => format!("The terminal process \"{command_line}\" terminated with exit code: {code}."),
+            true => crate::nls::localize_args("vs/workbench/contrib/terminal/browser/terminalInstance#launchFailed.exitCodeAndCommandLine", "The terminal process \"{0}\" failed to launch (exit code: {1}).", &[&command_line, &code.to_string()]),
+            false => crate::nls::localize_args("vs/workbench/contrib/terminal/browser/terminalInstance#terminated.exitCodeAndCommandLine", "The terminal process \"{0}\" terminated with exit code: {1}.", &[&command_line, &code.to_string()]),
         })
     }
 
@@ -868,7 +875,13 @@ pub fn one_line(text: &str) -> String {
 
 /// terminalClipboard.ts `shouldPasteTerminalText`'s buttons, with their `&&` mnemonics: Paste, Paste as one line,
 /// Cancel.
-pub const PASTE_BUTTONS: [&str; 3] = ["&&Paste", "Paste as &&one line", "Cancel"];
+pub fn paste_buttons() -> [std::borrow::Cow<'static, str>; 3] {
+    [
+        crate::nls::localize_key(Some("vs/workbench/contrib/terminalContrib/clipboard/browser/terminalClipboard#multiLinePasteButton"), "&&Paste"),
+        crate::nls::localize_key(Some("vs/workbench/contrib/terminalContrib/clipboard/browser/terminalClipboard#multiLinePasteButton.oneLine"), "Paste as &&one line"),
+        crate::nls::localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel"),
+    ]
+}
 
 /// terminalClipboard.ts `displayItemsCount`.
 const PASTE_PREVIEW_LINES: usize = 3;
@@ -878,7 +891,7 @@ const PASTE_PREVIEW_LINE_LENGTH: usize = 30;
 /// terminalClipboard.ts `shouldPasteTerminalText`'s prompt: its message for `count` lines and the preview of the
 /// first `PASTE_PREVIEW_LINES`, each cut at `PASTE_PREVIEW_LINE_LENGTH`.
 pub fn paste_prompt(count: usize, preview: &[String]) -> (String, String) {
-    let mut detail = "Preview:".to_owned();
+    let mut detail = crate::nls::localize_key(Some("vs/workbench/contrib/terminalContrib/clipboard/browser/terminalClipboard#preview"), "Preview:").into_owned();
     for line in preview.iter().take(PASTE_PREVIEW_LINES) {
         detail.push('\n');
         if line.encode_utf16().count() <= PASTE_PREVIEW_LINE_LENGTH {
@@ -902,7 +915,7 @@ pub fn paste_prompt(count: usize, preview: &[String]) -> (String, String) {
     if count > PASTE_PREVIEW_LINES {
         detail.push_str("\n…");
     }
-    (format!("Are you sure you want to paste {count} lines of text into the terminal?"), detail)
+    (crate::nls::localize_args("vs/workbench/contrib/terminalContrib/clipboard/browser/terminalClipboard#confirmMoveTrashMessageFilesAndDirectories", "Are you sure you want to paste {0} lines of text into the terminal?", &[&count.to_string()]), detail)
 }
 
 fn paste_data(text: &str, bracketed: bool) -> String {

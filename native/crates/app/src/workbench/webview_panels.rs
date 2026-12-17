@@ -9,7 +9,7 @@ use std::rc::Rc;
 use exthost::session::{URL_PROTOCOL, VSBUFFER_KEY};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{Bounds, Context, Div, Keystroke, Modifiers, Pixels, Window, canvas, div, prelude::*};
+use gpui::{App, Bounds, Context, Div, Keystroke, Modifiers, Pixels, Window, canvas, div, prelude::*};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -41,6 +41,8 @@ pub struct WebviewPanels {
     events: Option<UnboundedSender<WebviewEvent>>,
     /// `$registerSerializer` view types.
     serializers: HashSet<String>,
+    /// Generated keyboard profile of the focused Markdown Editor. Loaded only on its first key.
+    markdown_keys: Option<HashSet<crate::keybindings::Chord>>,
     pub(super) insets: Vec<super::editor_insets::EditorInset>,
     /// The view states the host heard last.
     view_states: Value,
@@ -107,6 +109,13 @@ pub(super) struct WebviewPanel {
     /// Restored from the editor state (`LazilyResolvedWebviewEditorInput`): `$deserializeWebviewPanel` waits for
     /// the editor to show and a serializer of its view type.
     revive: bool,
+    /// A restored panel whose extension is not installed or enabled: its editor shows the error instead of a webview.
+    unavailable: bool,
+}
+
+/// mainThreadWebviewPanels.ts `webviewPanel.extensionUnavailable`.
+fn unavailable_webview_message(extension: &str) -> String {
+    crate::nls::localize_args("vs/workbench/api/browser/mainThreadWebviewPanels#webviewPanel.extensionUnavailable", "This view can't be restored because the extension that created it ('{0}') is not installed or enabled.", &[extension])
 }
 
 impl Workbench {
@@ -184,7 +193,10 @@ impl Workbench {
     /// `$createWebviewPanel`: the panel opens pinned in the group of its view column and, unless `preserveFocus`,
     /// takes the focus.
     fn create_webview_panel(&mut self, args: &[Value], window: &mut Window, cx: &mut Context<Self>) {
-        let (extension, handle, view_type, init, show) = (&args[0], args[1].as_str().unwrap_or_default(), args[2].as_str().unwrap_or_default(), &args[3], &args[4]);
+        // A short call from an extension reaches upstream as undefined per field, not a crash, so read tolerantly (#816).
+        const NULL: Value = Value::Null;
+        let at = |index: usize| args.get(index).unwrap_or(&NULL);
+        let (extension, handle, view_type, init, show) = (at(0), at(1).as_str().unwrap_or_default(), at(2).as_str().unwrap_or_default(), at(3), at(4));
         // mainThreadWebviewPanels.ts opens the panel with `providedViewType: viewType`, the `providerId` of its resource:
         // an `editor/title` command gets that resource, and Claude Code opens another chat tab only when its path names
         // the view type (`claudeVSCodePanel`), refocusing the open one otherwise.
@@ -315,7 +327,8 @@ impl Workbench {
                 )
                 .size_full(),
             )
-            .children(element.map(|element| div().absolute().top_0().left_0().size_full().child(element)))
+            // WebKit can hand an unhandled key directly to GPUI instead of forwarding did-keydown.
+            .children(element.map(|element| div().key_context("Webview").absolute().top_0().left_0().size_full().child(element)))
     }
 
     /// Native views draw over GPUI's layer: a quick input, menu or dialog on top of a webview would be hidden.
@@ -323,8 +336,10 @@ impl Workbench {
     /// the quick input or a dialog cuts a hole into the webview instead (`apply_webview_holes`); the dialog's dimming
     /// does not reach over the webview.
     pub(super) fn webview_covered(&self) -> bool {
+        // Where GPUI draws the views (`webview::DRAWN_BY_GPUI`) the overlays draw over them instead (`over_webviews`).
         let holes = cfg!(target_os = "windows");
-        (!holes && (self.quick_inputs.current().is_some() || self.context_menu.is_some() || !self.dialogs.is_empty())) || self.keybindings_editor.open
+        let overlay = self.quick_inputs.current().is_some() || self.context_menu.is_some() || !self.dialogs.is_empty();
+        self.keybindings_editor.open || (overlay && !holes && !webview::DRAWN_BY_GPUI)
     }
 
     /// An element filling its parent that reports the parent's bounds as an overlay over the webviews.
@@ -352,7 +367,7 @@ impl Workbench {
     /// Runs each render: the active panel's webview exists, the others hide or are released, and a webview
     /// gives the keyboard back once GPUI focused one of its own elements.
     pub(super) fn update_webview_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_webview_views();
+        self.update_webview_views(cx);
         self.sync_media_fullscreen();
         let visible_views = self.visible_webview_views();
         let visible_editors = self.visible_editor_documents();
@@ -381,7 +396,7 @@ impl Workbench {
                 true => visible_views.contains(&panel.path),
                 false => visible_editors.iter().any(|visible| panel.covers(visible)),
             };
-            if shown && panel.webview.is_none() && webview::supported() {
+            if shown && panel.webview.is_none() && !panel.unavailable && webview::supported() {
                 created.push(panel.handle.clone());
             }
             if shown && panel.revive {
@@ -401,18 +416,30 @@ impl Workbench {
             self.create_webview(&handle, window, cx);
         }
         for handle in revived {
-            self.revive_webview_panel(&handle);
+            self.revive_webview_panel(&handle, cx);
         }
         self.update_editor_insets(window, cx);
     }
 
     /// mainThreadWebviewPanels.ts revivers of a restored panel that shows: without a serializer of its view type the
     /// extension activates (`onWebviewPanel:<viewType>`); with one, the host fills the panel in `$deserializeWebviewPanel`.
-    fn revive_webview_panel(&mut self, handle: &str) {
+    fn revive_webview_panel(&mut self, handle: &str, cx: &mut Context<Self>) {
         let Some((group, _)) = self.webview_editor_group(handle) else { return };
         let position = self.groups_in_grid_order().iter().position(|id| *id == group);
         let index = self.webview_panels.panels.iter().position(|panel| panel.handle == handle).expect("a shown panel");
         let active = self.editors.active().is_some_and(|editor| self.webview_panels.panels[index].shows(editor));
+        // mainThreadWebviewPanels.ts (1.151.0, #352573): once the installed extensions are registered, a restored
+        // panel whose view type has no reviver and whose extension does not run fails instead of waiting forever.
+        if let Some(extension) = self.unavailable_webview_extension(&self.webview_panels.panels[index]) {
+            let message = unavailable_webview_message(&extension);
+            let panel = &mut self.webview_panels.panels[index];
+            panel.revive = false;
+            panel.unavailable = true;
+            panel.webview = None;
+            let (group, tab) = self.webview_editor_group(handle).expect("a shown panel");
+            self.with_group(group, |workbench| workbench.editors.editors[tab].document_mut().open_error = Some(crate::editor::OpenError::Info(message)));
+            return;
+        }
         let panel = &mut self.webview_panels.panels[index];
         if !self.webview_panels.serializers.contains(&panel.view_type) {
             let event = format!("onWebviewPanel:{}", panel.view_type);
@@ -429,14 +456,56 @@ impl Workbench {
             "active": active,
         });
         let args = vec![json!(handle), json!(panel.view_type), init, json!(position)];
-        self.host.send("ExtHostWebviewPanels", "$deserializeWebviewPanel", args);
+        let answer = self.host.call("ExtHostWebviewPanels", "$deserializeWebviewPanel", args);
+        Self::watch_webview_resolution(handle.to_owned(), panel.view_type.clone(), answer, cx);
+    }
+
+    /// mainThreadWebviewPanels.ts and mainThreadWebviewViews.ts both replace a failed view with the error page.
+    pub(super) fn watch_webview_resolution(handle: String, view_type: String, answer: futures::channel::oneshot::Receiver<Result<Value, Value>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |workbench, cx| {
+            if let Ok(Err(_)) = answer.await {
+                let _ = workbench.update(cx, |workbench, _| workbench.show_resolve_failure(&handle, &view_type));
+            }
+        }).detach();
+    }
+
+    /// mainThreadWebviews.ts `getWebviewResolvedFailedContent`.
+    pub(super) fn show_resolve_failure(&mut self, handle: &str, view_type: &str) {
+        let Some(panel) = self.webview_panel_mut(handle) else { return };
+        let message = crate::nls::localize_args("vs/workbench/api/browser/mainThreadWebviews#errorMessage", "An error occurred while loading view: {0}", &[view_type]);
+        let escaped = message.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;");
+        panel.html = format!(
+            "<!DOCTYPE html>\n\t\t<html>\n\t\t\t<head>\n\t\t\t\t<meta http-equiv=\"Content-type\" content=\"text/html;charset=UTF-8\">\n\t\t\t\t<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';\">\n\t\t\t</head>\n\t\t\t<body>{escaped}</body>\n\t\t</html>"
+        );
+        panel.update_content();
+    }
+
+    /// mainThreadWebviewPanels.ts `getUnavailableExtension`: the extension of a restored panel without a reviver of
+    /// its view type, once the installed extensions are registered and it is not one of them.
+    fn unavailable_webview_extension(&self, panel: &WebviewPanel) -> Option<String> {
+        if !panel.revive || panel.extension_id.is_empty() || self.webview_panels.serializers.contains(&panel.view_type) || !self.host.installed_extensions_registered {
+            return None;
+        }
+        (!self.extensions.iter().any(|extension| extension.id.eq_ignore_ascii_case(&panel.extension_id))).then(|| panel.extension_id.clone())
+    }
+
+    /// The error's Try Again (`group.openEditor(input)`): the restored panel resolves again, its error gone.
+    pub(super) fn retry_webview_restore(&mut self, scheme: &str, path: &std::path::Path, cx: &mut Context<Self>) {
+        let Some(panel) = self.webview_panels.panels.iter_mut().find(|panel| panel.unavailable && panel.scheme == scheme && panel.path == path) else { return };
+        panel.unavailable = false;
+        panel.revive = true;
+        if let Some(editor) = self.editors.active_mut() {
+            editor.document_mut().open_error = None;
+        }
+        cx.notify();
     }
 
     /// webviewEditorInputSerializer.ts `toJson` of a panel `shouldPersist` keeps: one restored, or one whose view type
     /// has a serializer.
     pub(super) fn serialized_webview_editor(&self, editor: &OpenEditor) -> Option<Value> {
         let panel = self.webview_panels.panels.iter().find(|panel| panel.scheme == WEBVIEW_PANEL_SCHEME && panel.is_extensions() && panel.custom.is_none() && panel.shows(editor))?;
-        if !panel.revive && !self.webview_panels.serializers.contains(&panel.view_type) {
+        // A panel whose extension is unavailable stays: the resolver that fails it claims it (`canResolve`).
+        if !panel.revive && !panel.unavailable && !self.webview_panels.serializers.contains(&panel.view_type) {
             return None;
         }
         let mut options = panel.content_options.clone();
@@ -477,9 +546,7 @@ impl Workbench {
 
     /// The scheme, path and model id of each group's active editor, the modal group's included while it is open.
     fn visible_editor_documents(&self) -> Vec<(String, PathBuf, u32)> {
-        let modal = self.modal_group_open().then_some(crate::editor::MODAL_GROUP);
-        let groups = self.groups_in_grid_order().into_iter().chain(modal);
-        let active = groups.filter_map(|group| {
+        let active = self.groups_including_modal().filter_map(|group| {
             let (editors, active) = self.editors.group_tabs(group);
             active.map(|index| (editors[index].document().scheme.clone(), editors[index].document().path.clone(), editors[index].model_id))
         });
@@ -546,7 +613,7 @@ impl Workbench {
     }
 
     /// webviewElement.ts `on(...)` handlers, with mainThreadWebviews.ts forwarding to the extension host.
-    fn handle_webview_event(&mut self, event: WebviewEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn handle_webview_event(&mut self, event: WebviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(read) = event.read {
             let bytes = self.host.read_file(read.resource);
             return cx.spawn(async move |_, _| (read.respond)(bytes.await.ok().and_then(Result::ok))).detach();
@@ -561,6 +628,10 @@ impl Workbench {
                 self.webview_panels.gpui_focus = None;
             }
             return;
+        }
+        // A panel's view may be an element (macOS), which GPUI already gave its keys; the other webviews never are.
+        if event.channel == "did-keydown" && self.webview_panel_mut(&event.id).is_none() {
+            return page_keydown(&event.data, false, window, cx);
         }
         if event.id.starts_with("extension-editor-") {
             return self.handle_extension_editor_event(&event.id, &event.channel, &event.data, window, cx);
@@ -631,15 +702,20 @@ impl Workbench {
                 window.blur(cx);
             }
             "did-keydown" => {
-                // An element's view leaves GPUI each key its page did not prevent, and GPUI dispatches that from the
-                // element: dispatching it here too would run its binding twice (Cmd+W would close two editors).
                 let element = panel.has_element();
-                // Deferred: the keystroke interceptors update the workbench, which this handler is updating.
-                if let Some(keystroke) = keystroke(&data).filter(|_| !element || prevented_by_host_page(&data)) {
-                    window.defer(cx, move |window, cx| {
-                        webview::dispatch_page_keystroke(window, keystroke, cx);
+                if element && panel.view_type == "vscode.markdown.editor" && self.context_keys.get("markdownEditorFocus") == Some(&Value::Bool(true))
+                    && let Some(key) = keystroke(&data)
+                {
+                    let keys = self.webview_panels.markdown_keys.get_or_insert_with(|| {
+                        let extension = self.extensions.iter().find(|extension| extension.id.eq_ignore_ascii_case("vscode.markdown-language-features"));
+                        extension.map(|extension| markdown_forwarded_keys(&extension.description)).unwrap_or_default()
                     });
+                    if keys.contains(&crate::keybindings::Chord::from_keystroke(&key)) {
+                        window.defer(cx, move |window, cx| webview::dispatch_page_keystroke(window, key, cx));
+                        return;
+                    }
                 }
+                page_keydown(&data, element, window, cx);
             }
             "find-focus" => {
                 panel.find_focused = data["focused"] == true;
@@ -771,7 +847,7 @@ impl Workbench {
     fn webview_panel_view_states(&self) -> serde_json::Map<String, Value> {
         let active_group = self.editors.id;
         let mut states = serde_json::Map::new();
-        for (column, group) in self.groups_in_grid_order().into_iter().enumerate() {
+        for (column, group) in self.groups_including_modal().enumerate() {
             let (editors, active_index) = self.editors.group_tabs(group);
             for (index, editor) in editors.iter().enumerate() {
                 let visible = active_index == Some(index);
@@ -833,7 +909,7 @@ impl Workbench {
     }
 
     /// The context keys of the active webview editor: its editor id and its find widget's state.
-    pub(super) fn webview_editor_context(&self, context: &mut std::collections::HashMap<String, Value>) {
+    pub(super) fn webview_editor_context(&self, context: &mut crate::contextkey::KeyContext) {
         let Some(active) = self.editors.active() else { return };
         let Some(panel) = self.webview_panels.panels.iter().find(|panel| panel.is_extensions() && panel.shows(active)) else { return };
         context.insert("activeEditor".into(), json!("WebviewEditor"));
@@ -891,11 +967,11 @@ impl Workbench {
         let resource = &self.webview_panel(path)?.custom.as_ref()?.resource;
         let scheme = resource["scheme"].as_str()?;
         let has_provider = self.has_file_system_provider(scheme) || scheme == exthost::main_thread_files::DEBUG_MEMORY_SCHEME;
-        let path = match scheme {
-            "file" => crate::uri::json_fs_path(resource),
-            _ => resource["path"].as_str().unwrap_or_default().to_owned(),
-        };
-        has_provider.then(|| (scheme.to_owned(), PathBuf::from(path)))
+        has_provider.then(|| {
+            // uri.ts uriToFsPath turns file URI drive letters and UNC authorities into disk paths.
+            let path = if scheme == "file" { PathBuf::from(crate::uri::json_fs_path(resource)) } else { PathBuf::from(resource["path"].as_str().unwrap_or_default()) };
+            (scheme.to_owned(), path)
+        })
     }
 
     pub(super) fn webview_panel(&self, path: &Path) -> Option<&WebviewPanel> {
@@ -936,10 +1012,10 @@ impl Workbench {
         self.webview_panels.panels.iter_mut().find(|panel| panel.handle == handle)
     }
 
-    /// The group and index of the editor that shows the panel, in any group of the grid.
+    /// The group and index of the editor that shows the panel, including the modal group.
     pub(super) fn webview_editor_group(&self, handle: &str) -> Option<(u32, usize)> {
         let panel = self.webview_panels.panels.iter().find(|panel| panel.handle == handle)?;
-        self.groups_in_grid_order().into_iter().find_map(|group| self.editors.group_tabs(group).0.iter().position(|editor| panel.shows(editor)).map(|index| (group, index)))
+        self.groups_including_modal().find_map(|group| self.editors.group_tabs(group).0.iter().position(|editor| panel.shows(editor)).map(|index| (group, index)))
     }
 }
 
@@ -978,6 +1054,7 @@ impl WebviewPanel {
             bounds: Rc::default(),
             covered: false,
             revive: false,
+            unavailable: false,
         }
     }
 
@@ -1032,6 +1109,28 @@ fn webview_origin(view_type: &str, extension_id: &str) -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
 }
 
+/// markdown-editor-src/editor.ts gives EditorController vscodeHostKeyboardProfile.
+/// The controller prevents these keys in the frame but leaves dispatch to the
+/// workbench. WebKit consumes each prevented key, so only did-keydown can run it.
+/// Use the extension's generated defaults even if a user rebound the command.
+fn markdown_forwarded_keys(manifest: &Value) -> HashSet<crate::keybindings::Chord> {
+    let context = std::collections::HashMap::from([
+        ("activeCustomEditorId".to_string(), json!("vscode.markdown.editor")),
+        ("markdownEditorFocus".to_string(), json!(true)),
+    ]);
+    let mut keys = HashSet::new();
+    for rule in manifest["contributes"]["keybindings"].as_array().into_iter().flatten() {
+        if rule["$generated"] == true
+            && let Some(key) = rule["key"].as_str()
+            && let Some(when) = rule["when"].as_str().and_then(crate::contextkey::Expr::deserialize)
+            && when.evaluate(&context)
+        {
+            keys.extend(crate::keybindings::parse_keybinding(key));
+        }
+    }
+    keys
+}
+
 /// index.html `handleInnerKeydown` with `onElectron` (`host_page_url` asks for it): the keys whose default it prevents,
 /// undo and redo, print, find, save, copy, cut and paste. WebKit keeps a key whose default was prevented, so an element's
 /// view leaves GPUI only the others.
@@ -1040,6 +1139,18 @@ fn prevented_by_host_page(data: &Value) -> bool {
     let key_code = data["keyCode"].as_u64().unwrap_or_default();
     // keyCode of Z, Y, P, F, S, C, V, X; 45 is Insert, Shift+Insert pastes.
     (meta && [90, 89, 80, 70, 83, 67, 86, 88].contains(&key_code)) || (data["shiftKey"] == true && key_code == 45)
+}
+
+/// webview.ts `handleKeyEvent`: every webview hands a key its host page sent back (`did-keydown`) to the keybindings.
+/// The extension editor's README, the welcome page's media, an editor inset and a notebook's outputs included: on Linux
+/// their view takes its keys from GPUI (`webview::page_takes_keystroke`), so this is the only way a key typed into them
+/// reaches a keybinding. An `element`'s view leaves GPUI each key its page did not prevent, and GPUI dispatches that
+/// from the element: dispatching it here too would run its binding twice (Cmd+W would close two editors).
+pub(super) fn page_keydown(data: &Value, element: bool, window: &mut Window, cx: &mut App) {
+    // Deferred: the keystroke interceptors update the workbench, which the webview's event handler is updating.
+    if let Some(keystroke) = keystroke(data).filter(|_| !element || prevented_by_host_page(data)) {
+        window.defer(cx, move |window, cx| webview::dispatch_page_keystroke(window, keystroke, cx));
+    }
 }
 
 /// A `did-keydown` from the host page as the keystroke GPUI would have seen: index.html forwards the keys its
@@ -1069,6 +1180,17 @@ pub(super) fn keystroke(data: &Value) -> Option<Keystroke> {
     Some(Keystroke { modifiers, key, key_char: None })
 }
 
+/// An overlay (quick input, notifications, accessible view, menu, dialog, action widget, an auxiliary window's hover)
+/// over the webviews: where GPUI draws them, deferred above their
+/// priority-1 draws (`webview::DRAWN_BY_GPUI`), as the hover is; elsewhere as it is, the native views hiding under it
+/// (`Workbench::webview_covered`).
+pub(super) fn over_webviews(overlay: impl IntoElement) -> gpui::AnyElement {
+    match webview::DRAWN_BY_GPUI {
+        true => gpui::deferred(overlay).with_priority(2).into_any_element(),
+        false => overlay.into_any_element(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1086,6 +1208,25 @@ mod tests {
         assert_eq!(parsed(event("ArrowUp", "ArrowUp", false, false)), Some("up".into()));
         assert_eq!(parsed(event("Escape", "Escape", false, false)), Some("escape".into()));
         assert_eq!(parsed(event("Shift", "ShiftLeft", false, true)), None);
+    }
+
+    #[test]
+    fn markdown_editor_prevents_the_generated_host_keys_and_leaves_other_shortcuts_alone() {
+        let path = Path::new(env!("VSCODE_SRC")).join("extensions/markdown-language-features/package.json");
+        let manifest = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let keys = markdown_forwarded_keys(&manifest);
+        let mac = cfg!(target_os = "macos");
+        let contains = |key: &str, code: &str, modifier: bool| {
+            let press = keystroke(&json!({"key": key, "code": code, "ctrlKey": modifier && !mac, "metaKey": modifier && mac})).unwrap();
+            keys.contains(&crate::keybindings::Chord::from_keystroke(&press))
+        };
+        assert!(contains("b", "KeyB", true));
+        assert!(contains("i", "KeyI", true));
+        assert!(contains("Enter", "Enter", false));
+        assert!(contains("ArrowLeft", "ArrowLeft", false));
+        assert!(!contains("b", "KeyB", false));
+        assert!(!contains("w", "KeyW", true));
+        assert!(!contains("F2", "F2", false));
     }
 
     #[test]
@@ -1128,7 +1269,7 @@ mod tests {
         // A reveal in column One moves the panel there; its emptied group closes.
         request("$reveal", vec![json!("h1"), json!({ "viewColumn": 0, "preserveFocus": true })], cx);
         assert_eq!(states(cx), (1, json!({ "h1": { "visible": true, "active": true, "position": 0 } })));
-        let mut context = std::collections::HashMap::new();
+        let mut context = crate::contextkey::KeyContext::default();
         workbench.read_with(cx, |workbench, _| workbench.webview_editor_context(&mut context));
         assert_eq!(context.get("activeWebviewPanelId"), Some(&json!("preview")));
         // editorPart.ts `EditorAreaFocusContext`: the page of a webview editor holds the focus (the PDF preview's find keys).
@@ -1142,7 +1283,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A custom dialog covers the webviews: their native views would draw over its modal block (rscode#135).
+    /// A custom dialog covers the webviews: their native views would draw over its modal block (rscode#135). Where GPUI
+    /// draws the views, the dialog draws over them instead and they stay (`over_webviews`).
     #[gpui::test]
     fn a_custom_dialog_covers_the_webviews(cx: &mut gpui::TestAppContext) {
         use super::super::dialog_view::{CustomDialog, DialogButton};
@@ -1163,7 +1305,7 @@ mod tests {
         let dialog = CustomDialog { icon: "warning", message: "Trust?".into(), detail: None, details: Vec::new(), inputs: Vec::new(), checkbox: None, checkbox_checked: false, buttons: vec![DialogButton { label: "OK".into(), detail: None }], cancel: Some(0) };
         let _answer = workbench.update(cx, |workbench, cx| workbench.show_custom_dialog(dialog, cx));
         // Windows cuts a hole into the webview for the dialog instead (`apply_webview_holes`).
-        assert_eq!(covered(cx), !cfg!(target_os = "windows"));
+        assert_eq!(covered(cx), !webview::DRAWN_BY_GPUI && !cfg!(target_os = "windows"));
 
         workbench.update(cx, |workbench, cx| workbench.close_custom_dialog(0, cx));
         assert!(!covered(cx));
@@ -1320,10 +1462,78 @@ mod tests {
         assert!(sent("$activateByEvent").iter().any(|args| args[0] == "onWebviewPanel:preview"));
         request("$registerSerializer", vec![json!("preview")], cx);
         workbench.update_in(cx, |workbench, window, cx| workbench.update_webview_panels(window, cx));
-        let deserialize = sent("$deserializeWebviewPanel");
-        assert_eq!(deserialize.len(), 1);
+        let mut requests = host.try_iter().filter(|message| message.method == "$deserializeWebviewPanel");
+        let request = requests.next().unwrap();
+        assert!(requests.next().is_none());
         let handle = workbench.read_with(cx, |workbench, _| workbench.webview_panels.panels[0].handle.clone());
-        assert_eq!(deserialize[0], vec![json!(handle), json!("preview"), json!({ "title": "Preview", "state": { "page": 2 }, "panelOptions": { "enableFindWidget": true, "retainContextWhenHidden": false }, "webviewOptions": { "enableScripts": true, "enableFindWidget": true, "retainContextWhenHidden": false }, "active": true }), json!(0)]);
+        assert_eq!(request.args, vec![json!(handle), json!("preview"), json!({ "title": "Preview", "state": { "page": 2 }, "panelOptions": { "enableFindWidget": true, "retainContextWhenHidden": false }, "webviewOptions": { "enableScripts": true, "enableFindWidget": true, "retainContextWhenHidden": false }, "active": true }), json!(0)]);
+        let _pack = crate::nls::test_pack::set(json!({ "vs/workbench/api/browser/mainThreadWebviews": { "errorMessage": "Fehler beim Laden von {0}" } }));
+        request.reply.unwrap().send(Err(json!({ "message": "failed" }))).unwrap();
+        cx.run_until_parked();
+        assert!(workbench.read_with(cx, |workbench, _| workbench.webview_panels.panels[0].html.contains("<body>Fehler beim Laden von preview</body>")));
+    }
+
+    /// mainThreadWebviewPanels.test.ts "fails restoring a webview whose extension is not available instead of waiting
+    /// forever (#352554)": once the installed extensions are registered a restored panel of an extension that does not
+    /// run shows the error with the info icon; a live panel is not claimed, and Try Again once the extension runs
+    /// revives it.
+    #[gpui::test]
+    fn a_restored_panel_whose_extension_is_unavailable_shows_an_error(cx: &mut gpui::TestAppContext) {
+        const EDITOR_PART_KEY: &str = "memento/workbench.parts.editor";
+        let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+        let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+        let theme = crate::theme::load_theme(&[themes], "Dark Modern").unwrap();
+        let (sender, host) = std::sync::mpsc::channel();
+        let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, crate::languages::Languages::new(&[]), crate::default_settings(), crate::host_sync::HostSync::new(sender), cx));
+        let request = |method: &str, args: Vec<Value>, cx: &mut gpui::VisualTestContext| workbench.update_in(cx, |workbench, window, cx| drop(workbench.handle_webview_request(method, &args, window, cx)));
+        let activations = || host.try_iter().filter(|message| message.method == "$activateByEvent" && message.args[0] == "onWebviewPanel:preview").count();
+        let init = json!({ "title": "Preview", "panelOptions": {}, "webviewOptions": { "enableScripts": true } });
+        request("$registerSerializer", vec![json!("preview")], cx);
+        request("$createWebviewPanel", vec![json!({ "id": "pub.gone" }), json!("h1"), json!("preview"), init.clone(), json!({})], cx);
+        let saved = workbench.update(cx, |workbench, _| {
+            workbench.save_editor_part_state();
+            workbench.workspace_storage.lock().unwrap().get(EDITOR_PART_KEY).unwrap().to_owned()
+        });
+        request("$disposeWebview", vec![json!("h1")], cx);
+        request("$unregisterSerializer", vec![json!("preview")], cx);
+        let error = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().document().open_error.clone());
+        let restore = |registered: bool, cx: &mut gpui::VisualTestContext| {
+            workbench.update_in(cx, |workbench, window, cx| {
+                workbench.host.installed_extensions_registered = registered;
+                workbench.workspace_storage.lock().unwrap().set(EDITOR_PART_KEY, saved.clone());
+                workbench.restore_editor_part_state();
+                workbench.update_webview_panels(window, cx);
+            })
+        };
+
+        // Before the installed extensions are registered the panel waits for its extension.
+        activations();
+        restore(false, cx);
+        assert_eq!((error(cx), activations()), (None, 1));
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.host.installed_extensions_registered = true;
+            workbench.update_webview_panels(window, cx);
+        });
+        let message = "This view can't be restored because the extension that created it ('pub.gone') is not installed or enabled.";
+        assert_eq!((error(cx), activations()), (Some(crate::editor::OpenError::Info(message.into())), 0));
+        assert!(workbench.read_with(cx, |workbench, _| workbench.webview_panels.panels[0].webview.is_none()));
+        let kept = workbench.update(cx, |workbench, _| workbench.serialized_webview_editor(workbench.editors.active().unwrap()).is_some());
+        assert!(kept, "the failed panel stays in the editor state");
+
+        // A live panel of an extension that does not run is not claimed.
+        request("$createWebviewPanel", vec![json!({ "id": "pub.other" }), json!("h2"), json!("live"), init, json!({})], cx);
+        workbench.update_in(cx, |workbench, window, cx| workbench.update_webview_panels(window, cx));
+        assert_eq!(error(cx), None);
+        request("$disposeWebview", vec![json!("h2")], cx);
+
+        // Once the extension runs, Try Again revives the panel.
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.extensions = vec![exthost::scan::ScannedExtension { id: "Pub.Gone".into(), location: "/ext".into(), description: json!({}).into() }];
+            workbench.run_placeholder_action("Try Again", window, cx);
+            workbench.update_webview_panels(window, cx);
+        });
+        let waiting = workbench.read_with(cx, |workbench, _| workbench.webview_panels.panels.iter().any(|panel| panel.revive && !panel.unavailable));
+        assert_eq!((error(cx), waiting), (None, true), "Try Again resolves the panel again: it waits for its serializer");
     }
 
     #[test]
@@ -1359,5 +1569,19 @@ mod tests {
         workbench.update(cx, |workbench, cx| workbench.close_custom_dialog(2, cx));
         cx.run_until_parked();
         assert!(!workbench.read_with(cx, |workbench, _| workbench.workspace_trust.is_trusted()));
+    }
+
+    /// mainThreadWebviewPanels.ts `webviewPanel.extensionUnavailable`.
+    #[test]
+    fn unavailable_webview_message_follows_the_display_language_pack() {
+        let _pack = crate::nls::test_pack::set(json!({
+            "vs/workbench/api/browser/mainThreadWebviewPanels": {
+                "webviewPanel.extensionUnavailable": "Diese Ansicht kann nicht wiederhergestellt werden, weil die Erweiterung, die sie erstellt hat ('{0}'), nicht installiert oder aktiviert ist.",
+            },
+        }));
+        assert_eq!(
+            unavailable_webview_message("pub.ext"),
+            "Diese Ansicht kann nicht wiederhergestellt werden, weil die Erweiterung, die sie erstellt hat ('pub.ext'), nicht installiert oder aktiviert ist."
+        );
     }
 }

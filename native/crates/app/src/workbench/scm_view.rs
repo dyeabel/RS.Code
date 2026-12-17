@@ -240,7 +240,14 @@ impl Workbench {
         {
             self.load_expanded_scm_artifacts(handle, cx);
         }
-        if !method.starts_with("$setInput") && !method.starts_with("$showValidation") {
+        let quick_diff_provider_changed = matches!(method, "$registerSourceControl" | "$unregisterSourceControl")
+            || (method == "$updateSourceControl"
+                && args.get(1).and_then(Value::as_object).is_some_and(|features| {
+                    ["hasQuickDiffProvider", "hasSecondaryQuickDiffProvider", "quickDiffLabel", "secondaryQuickDiffLabel"]
+                        .iter()
+                        .any(|key| features.contains_key(*key))
+                }));
+        if quick_diff_provider_changed {
             self.quick_diffs.generation += 1;
         }
         match change {

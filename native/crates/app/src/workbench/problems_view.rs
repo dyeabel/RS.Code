@@ -313,9 +313,10 @@ impl Workbench {
                     .into_any_element()
             },
             visible: |_| true,
-            // markersView.ts: the tab counts every marker the view shows.
+            // markers.contribution.ts `ActivityUpdater`: hints, such as an unused variable, do not count.
             badge: |workbench| {
-                let total = workbench.diagnostics.service.read(ReadOptions::default()).len();
+                let stats = workbench.diagnostics.service.statistics();
+                let total = stats.errors + stats.warnings + stats.infos;
                 Some(super::panel::NumberBadge { number: total, description: crate::nls::localize_args("vs/workbench/contrib/markers/browser/markers.contribution#totalProblems", "Total {0} Problems", &[&total.to_string()]) })
             },
         });
@@ -1198,6 +1199,22 @@ mod tests {
         assert!(text("!.ts").is_empty());
         assert_eq!(text("@source:ts"), ["missing semicolon", "hint"]);
         assert_eq!(shown(FilterOptions::new("", FilesExclude::ByRoot(Vec::new()), false, true, false)), ["missing semicolon"]);
+    }
+
+    /// markers.contribution.ts `ActivityUpdater`: a file with one error and an unused variable has one problem.
+    #[gpui::test]
+    fn the_tab_badge_counts_no_hints(cx: &mut gpui::TestAppContext) {
+        let (workbench, cx, _, _) = crate::workbench::goto_symbol::tests::open(cx, "problems-badge", "one\ntwo\n");
+        workbench.update(cx, |workbench, _| {
+            let resource = workbench.editors.active().unwrap().document().uri_string();
+            let marker = |severity: u8| json!({ "severity": severity, "message": "m", "startLineNumber": 1, "startColumn": 1, "endLineNumber": 1, "endColumn": 2 });
+            let badge = workbench.panel.views.iter().find(|view| view.id == MARKERS_CONTAINER_ID).unwrap().badge;
+            let mut count = |severities: &[u8]| {
+                workbench.diagnostics.service.change_one("test", &resource, &severities.iter().map(|severity| marker(*severity)).collect::<Vec<_>>(), false);
+                badge(workbench).unwrap().number
+            };
+            assert_eq!([count(&[ERROR, crate::markers::HINT]), count(&[ERROR, WARNING, INFO, crate::markers::HINT]), count(&[crate::markers::HINT])], [1, 3, 0]);
+        });
     }
 
     /// markersView.ts `focus`: opening the view selects the first marker; Up, Down and Enter move through the rows.

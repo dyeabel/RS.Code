@@ -13,7 +13,7 @@ use super::Workbench;
 use super::content_hover::{code_point_to_hex, format_code_point_markdown};
 use super::editor_status::{StatusPick, label_item};
 use crate::editor::OpenEditor;
-use crate::editor::unicode_highlighter::{CodePointHighlighter, HighlightReason, UnicodeHighlighterOptions, UnicodeHighlights, compute_unicode_highlights, is_invisible_character};
+use crate::editor::unicode_highlighter::{CodePointHighlighter, HighlightReason, UnicodeHighlighterOptions, UnicodeHighlights, is_invisible_character};
 use crate::quick_input::{Entry, Kind, QuickInput};
 use crate::workbench::editor_options::UNICODE_HIGHLIGHT_ALLOWED_CHARACTERS;
 
@@ -62,6 +62,7 @@ impl Workbench {
 
     /// `DocumentUnicodeHighlighter`: the highlights over the whole model, with the options they were found with. Found
     /// again for each model version, on the UI thread rather than in the worker: port/notes.md "Scheduling differences".
+    /// Fork: from the chunks of lines the edits since the last version touched (`OpenEditor::unicode_highlights`).
     pub(super) fn unicode_highlights(&self, editor: &OpenEditor) -> Option<(UnicodeHighlighterOptions, Rc<UnicodeHighlights>)> {
         let options = self.unicode_highlighter_options(editor)?;
         let version = editor.text_model().version_id;
@@ -72,7 +73,7 @@ impl Workbench {
         {
             return Some((options, highlights.clone()));
         }
-        let highlights = Rc::new(compute_unicode_highlights(&editor.document().lines, 0, &options));
+        let highlights = Rc::new(editor.unicode_highlights(&options));
         if cached.len() >= 256 {
             cached.clear();
         }

@@ -65,3 +65,43 @@ fn matches_supplementary_ambiguous_characters_once() {
     let result = compute_unicode_highlights(&["a𝑈𝐀b".into()], 0, &allowed);
     assert_eq!((ranges(&result), result.ambiguous_character_count), (vec!["[1,3 -> 1,4]".to_string()], 1));
 }
+
+/// Fork (A3): highlights kept per chunk across random edits match the ones of the whole text, the cap included.
+#[test]
+fn highlights_kept_per_chunk_match_the_ones_of_the_whole_text() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    let shapes = ["plain text", "a\u{0430}b", "x\u{200B}y", "caf\u{e9}", "\u{3053}\u{3093}", "", "\u{2018}q\u{2019}", "tab\there"];
+    for options in [options(), UnicodeHighlighterOptions { non_basic_ascii: true, ..options() }] {
+        let mut lines: Vec<String> = (0..1800).map(|_| shapes[next(shapes.len())].repeat(1 + next(3))).collect();
+        let mut chunks: crate::editor::line_chunks::LineChunks<ChunkMarks> = Default::default();
+        let highlighter = CodePointHighlighter::new(&options);
+        for _ in 0..60 {
+            let start = next(lines.len());
+            let end = (start + next(3)).min(lines.len() - 1);
+            let new_lines = 1 + next(3);
+            lines.splice(start..=end, (0..new_lines).map(|_| shapes[next(shapes.len())].to_string()));
+            chunks.accept_edit(start, end, new_lines);
+            let kept = chunks.fill(lines.len(), 1, |range| chunk_marks(&lines[range], &highlighter));
+            assert_eq!(merge_chunk_marks(&kept), compute_unicode_highlights(&lines, 0, &options), "after replacing {start}..={end} by {new_lines} lines");
+        }
+    }
+}
+
+/// Fork (A3): the model's highlights follow typing as a computation of the whole text does.
+#[test]
+fn the_models_highlights_follow_its_edits() {
+    let mut editor = crate::editor::edit::tests::editor(&"a\u{0430}b\nplain\n".repeat(700), "\n");
+    let options = options();
+    assert_eq!(editor.unicode_highlights(&options), compute_unicode_highlights(&editor.document().lines, 0, &options));
+    editor.move_to(Position::new(900, 0), false);
+    editor.type_text("\u{0435}x\n\u{200B}").expect("typed");
+    let highlights = editor.unicode_highlights(&options);
+    assert_eq!(highlights, compute_unicode_highlights(&editor.document().lines, 0, &options));
+    assert!(highlights.ranges.contains(&(Position::new(901, 0), Position::new(901, 1))));
+}

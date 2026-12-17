@@ -2,7 +2,8 @@
 //! `editor.unicodeHighlight` marks, with the ambiguous and invisible character tables of base/common/strings.ts.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, LazyLock};
 
 use super::smart_select::pattern_word_at_byte;
 use super::in_place_replace::DEFAULT_WORD_REGEXP;
@@ -12,7 +13,7 @@ use super::Position;
 mod tests;
 
 /// `UnicodeHighlighterOptions` with `allowedLocales` already resolved (`_os`, `_vscode`).
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct UnicodeHighlighterOptions {
     pub non_basic_ascii: bool,
     pub ambiguous_characters: bool,
@@ -42,6 +43,28 @@ pub struct UnicodeHighlights {
 
 /// The highlight cap of `computeUnicodeHighlights`; past it the banner offers to turn the highlight off.
 const MAX_RESULT_LENGTH: usize = 1000;
+
+impl UnicodeHighlights {
+    /// One highlighted char as `computeUnicodeHighlights` adds it: counted, then marked unless the cap is reached,
+    /// which ends the search (false).
+    fn push(&mut self, at: Position, reason: HighlightReason) -> bool {
+        match reason {
+            HighlightReason::Ambiguous => self.ambiguous_character_count += 1,
+            HighlightReason::Invisible => self.invisible_character_count += 1,
+            HighlightReason::NonBasicAscii => self.non_basic_ascii_character_count += 1,
+        }
+        if self.ranges.len() >= MAX_RESULT_LENGTH {
+            self.has_more = true;
+            return false;
+        }
+        self.ranges.push((at, Position::new(at.line, at.column + 1)));
+        true
+    }
+}
+
+/// Fork (A3): the highlighted chars of a chunk of lines as (line in the chunk, column, reason), the first
+/// `MAX_RESULT_LENGTH + 1` alone: no merge of the chunks needs more of one to reach the cap.
+pub type ChunkMarks = Arc<[(usize, usize, HighlightReason)]>;
 
 struct UnicodeData {
     /// Locale (`_common`, `_default`, `de`, ...) to confusable code point and the ASCII it looks like.
@@ -165,9 +188,56 @@ impl<'a> CodePointHighlighter<'a> {
 
 /// `UnicodeTextModelHighlighter.computeUnicodeHighlights` over `lines` (the document, or a viewport's lines
 /// starting at `first_line`).
+/// Fork: the editor reads the highlights by chunk (`OpenEditor::unicode_highlights`); this scan of the whole text
+/// is what the tests check that against.
+#[cfg(test)]
 pub fn compute_unicode_highlights(lines: &[String], first_line: usize, options: &UnicodeHighlighterOptions) -> UnicodeHighlights {
     let highlighter = CodePointHighlighter::new(options);
     let mut result = UnicodeHighlights::default();
+    highlighted_chars(lines, &highlighter, |line, column, reason| result.push(Position::new(first_line + line, column), reason));
+    result
+}
+
+/// Fork (A3): `compute_unicode_highlights` of a chunk, as `ChunkMarks`.
+pub fn chunk_marks(lines: &[String], highlighter: &CodePointHighlighter) -> ChunkMarks {
+    let mut marks = Vec::new();
+    highlighted_chars(lines, highlighter, |line, column, reason| {
+        marks.push((line, column, reason));
+        marks.len() <= MAX_RESULT_LENGTH
+    });
+    marks.into()
+}
+
+/// The highlights of chunks in line order, each with its first line, as `compute_unicode_highlights` of the whole text.
+pub fn merge_chunk_marks(chunks: &[(usize, ChunkMarks)]) -> UnicodeHighlights {
+    let mut result = UnicodeHighlights::default();
+    for (first_line, marks) in chunks {
+        for &(line, column, reason) in marks.iter() {
+            if !result.push(Position::new(first_line + line, column), reason) {
+                return result;
+            }
+        }
+    }
+    result
+}
+
+impl super::OpenEditor {
+    /// Fork (A3): `compute_unicode_highlights` of the whole model, from the chunks of `TextModel::unicode_chunks` the
+    /// edits since the last call left, the others' kept.
+    pub fn unicode_highlights(&self, options: &UnicodeHighlighterOptions) -> UnicodeHighlights {
+        let model = self.model.borrow();
+        let lines = &model.document.lines;
+        let mut hasher = std::hash::DefaultHasher::new();
+        options.hash(&mut hasher);
+        let mut highlighter = None;
+        let chunks = model.unicode_chunks.borrow_mut().fill(lines.len(), hasher.finish(), |range| chunk_marks(&lines[range], highlighter.get_or_insert_with(|| CodePointHighlighter::new(options))));
+        merge_chunk_marks(&chunks)
+    }
+}
+
+/// `computeUnicodeHighlights`' scan: `each` gets the line index in `lines`, the column and the reason of each
+/// highlighted char in order, and ends the scan by returning false.
+fn highlighted_chars(lines: &[String], highlighter: &CodePointHighlighter, mut each: impl FnMut(usize, usize, HighlightReason) -> bool) {
     for (index, line) in lines.iter().enumerate() {
         // `mightContainNonBasicASCII` per line: every candidate is outside basic ASCII.
         // Every byte of a multibyte code point is above 0x7f. Keep ASCII controls
@@ -188,18 +258,9 @@ pub fn compute_unicode_highlights(lines: &[String], first_line: usize, options: 
                 line[start..].chars().take(word.len()).collect()
             });
             let Some(reason) = highlighter.reason(c, word.as_deref()) else { continue };
-            match reason {
-                HighlightReason::Ambiguous => result.ambiguous_character_count += 1,
-                HighlightReason::Invisible => result.invisible_character_count += 1,
-                HighlightReason::NonBasicAscii => result.non_basic_ascii_character_count += 1,
+            if !each(index, column, reason) {
+                return;
             }
-            if result.ranges.len() >= MAX_RESULT_LENGTH {
-                result.has_more = true;
-                return result;
-            }
-            let line = first_line + index;
-            result.ranges.push((Position::new(line, column), Position::new(line, column + 1)));
         }
     }
-    result
 }

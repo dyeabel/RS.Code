@@ -9,27 +9,15 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-/// Lines per chunk when the index is built; an edit across chunks merges them.
-const CHUNK_LINES: usize = 512;
+use super::line_chunks::LineChunks;
 
 /// The distinct words of a chunk that are not numbers, in the order they first appear.
 pub type ChunkWords = Arc<[Box<str>]>;
 
+/// The words of each chunk of the model's lines, keyed by the word pattern they were split with (`Arc::as_ptr`, 0 for
+/// the default).
 #[derive(Default)]
-pub struct WordIndex {
-    /// The chunks in line order, covering every line; empty until the first request.
-    chunks: Vec<Chunk>,
-    /// The word pattern the words were split with (`Arc::as_ptr`, 0 for the default).
-    pattern: usize,
-    next_generation: u64,
-}
-
-struct Chunk {
-    lines: usize,
-    words: Option<ChunkWords>,
-    /// Changes whenever the chunk does, so words computed from an older copy of its lines are not stored.
-    generation: u64,
-}
+pub struct WordIndex(LineChunks<ChunkWords>);
 
 /// A chunk as a request reads it: its words, or a copy of its lines to split.
 pub enum WordPart {
@@ -38,86 +26,26 @@ pub enum WordPart {
 }
 
 impl WordIndex {
-    fn chunk(&mut self, lines: usize) -> Chunk {
-        self.next_generation += 1;
-        Chunk { lines, words: None, generation: self.next_generation }
-    }
-
-    fn rebuild(&mut self, line_count: usize, pattern: usize) {
-        self.pattern = pattern;
-        self.chunks.clear();
-        let mut left = line_count;
-        while left > 0 {
-            let lines = left.min(CHUNK_LINES);
-            let chunk = self.chunk(lines);
-            self.chunks.push(chunk);
-            left -= lines;
-        }
-    }
-
-    /// Lines `start..=end` were replaced by `new_lines` lines: the chunks holding them become one chunk without words.
+    /// Lines `start..=end` were replaced by `new_lines` lines: the chunks holding them lose their words.
     pub fn accept_edit(&mut self, start: usize, end: usize, new_lines: usize) {
-        if self.chunks.is_empty() {
-            return;
-        }
-        let Some(first) = self.chunk_at(start) else { return self.chunks.clear() };
-        let Some(last) = self.chunk_at(end) else { return self.chunks.clear() };
-        let covered: usize = self.chunks[first..=last].iter().map(|chunk| chunk.lines).sum();
-        let Some(lines) = (covered + new_lines).checked_sub(end - start + 1) else { return self.chunks.clear() };
-        let merged = self.chunk(lines);
-        self.chunks.splice(first..=last, [merged]);
+        self.0.accept_edit(start, end, new_lines);
     }
 
-    /// The index of the chunk holding `line`.
-    fn chunk_at(&self, line: usize) -> Option<usize> {
-        let mut first_line = 0;
-        for (index, chunk) in self.chunks.iter().enumerate() {
-            if line < first_line + chunk.lines {
-                return Some(index);
-            }
-            first_line += chunk.lines;
-        }
-        None
-    }
-
-    /// The chunks of `lines` for a request, the index built (again) when it covers other lines or another pattern.
-    /// A chunk grown past twice `CHUNK_LINES` by edits is split again, as its words are read anew anyway.
+    /// The chunks of `lines` for a request: the words kept, and a copy of the lines of the others.
     pub fn parts(&mut self, lines: &[String], pattern: usize) -> Vec<WordPart> {
-        if self.pattern != pattern || self.chunks.iter().map(|chunk| chunk.lines).sum::<usize>() != lines.len() {
-            self.rebuild(lines.len(), pattern);
-        }
-        let mut chunks = Vec::with_capacity(self.chunks.len());
-        for chunk in std::mem::take(&mut self.chunks) {
-            if chunk.words.is_none() && chunk.lines > 2 * CHUNK_LINES {
-                let mut left = chunk.lines;
-                while left > 0 {
-                    let lines = left.min(CHUNK_LINES);
-                    chunks.push(self.chunk(lines));
-                    left -= lines;
-                }
-            } else {
-                chunks.push(chunk);
-            }
-        }
-        self.chunks = chunks;
-        let mut first_line = 0;
-        let mut parts = Vec::with_capacity(self.chunks.len());
-        for chunk in &self.chunks {
-            let range = first_line..first_line + chunk.lines;
-            first_line = range.end;
-            parts.push(match &chunk.words {
-                Some(words) => WordPart::Words(words.clone()),
-                None => WordPart::Lines { generation: chunk.generation, lines: lines[range].to_vec() },
-            });
-        }
-        parts
+        self.0
+            .chunks(lines.len(), pattern as u64)
+            .into_iter()
+            .map(|view| match view.value {
+                Ok(words) => WordPart::Words(words),
+                Err(generation) => WordPart::Lines { generation, lines: lines[view.lines].to_vec() },
+            })
+            .collect()
     }
 
     /// Words a request split for the chunk of `generation`, kept unless the chunk changed since.
     pub fn store(&mut self, generation: u64, words: ChunkWords) {
-        if let Some(chunk) = self.chunks.iter_mut().find(|chunk| chunk.generation == generation) {
-            chunk.words = Some(words);
-        }
+        self.0.store(generation, words);
     }
 }
 

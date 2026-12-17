@@ -1288,6 +1288,8 @@ impl OpenEditor {
         document.tokens.accept_edit(&document.lines, start.line, start_byte, &removed, text);
         model.semantic_tokens.accept_edit(&change);
         model.word_index.get_mut().accept_edit(start.line, end.line, text.split('\n').count());
+        model.unicode_chunks.get_mut().accept_edit(start.line, end.line, text.split('\n').count());
+        model.might_contain_unusual_line_terminators |= super::unusual_line_terminators::contains_unusual_line_terminators(text);
         {
             let model = &mut *model;
             let indentation = model.document.indentation;

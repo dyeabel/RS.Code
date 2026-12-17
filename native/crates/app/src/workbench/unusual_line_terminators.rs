@@ -10,7 +10,6 @@ use gpui::{Context, PromptLevel, Window};
 
 use super::Workbench;
 use crate::editor::OpenEditor;
-use crate::editor::unusual_line_terminators::has_unusual_line_terminators;
 
 #[cfg(test)]
 mod tests;
@@ -61,7 +60,7 @@ impl Workbench {
         let Some(editor) = self.editors.active() else { return };
         let setting = self.unusual_line_terminators_setting(editor);
         let resource = (editor.document().scheme.clone(), editor.document().path.clone());
-        if setting == "off" || !has_unusual_line_terminators(&editor.document().lines) || self.unusual_line_terminators.ignored.contains(&resource) {
+        if setting == "off" || !editor.has_unusual_line_terminators() || self.unusual_line_terminators.ignored.contains(&resource) {
             return;
         }
         if self.readonly(&resource.0, &resource.1).is_some() {

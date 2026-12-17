@@ -41,6 +41,7 @@ pub mod find;
 pub mod folding;
 pub mod injected_text;
 pub(crate) mod in_place_replace;
+pub mod line_chunks;
 mod folding_controller;
 pub(crate) mod graphemes;
 mod indentation;
@@ -829,6 +830,11 @@ pub struct TextModel {
     /// Fork: the words of the text for word-based suggestions, by chunk of lines. In a cell of its own: a request
     /// reads it while the model is borrowed to read.
     pub word_index: RefCell<word_index::WordIndex>,
+    /// `_mightContainUnusualLineTerminators`: set when the text is read or an edit inserts LS or PS, cleared when they
+    /// are removed or a check finds none, so a change is not checked by reading every line.
+    pub might_contain_unusual_line_terminators: bool,
+    /// Fork: the unicode highlights of the text by chunk of lines, keyed by the options they were found with.
+    pub unicode_chunks: RefCell<line_chunks::LineChunks<unicode_highlighter::ChunkMarks>>,
 }
 
 /// One model shared by the editors of its resource in every group.
@@ -951,7 +957,8 @@ impl OpenEditor {
     fn new(document: TextDocument, preview: bool, model_id: u32, undo_redo: edit_stack::UndoService) -> Self {
         let indentation = document.indentation;
         let guides = indent_guides(&document.lines, indentation.tab_size, indentation.indent_size(), document.off_side);
-        let model = TextModel { document, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default(), word_index: Default::default() };
+        let might_contain_unusual_line_terminators = unusual_line_terminators::has_unusual_line_terminators(&document.lines);
+        let model = TextModel { document, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default(), word_index: Default::default(), might_contain_unusual_line_terminators, unicode_chunks: Default::default() };
         Self::of_model(Rc::new(RefCell::new(model)), preview, model_id)
     }
 

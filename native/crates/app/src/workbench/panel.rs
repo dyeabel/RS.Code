@@ -218,7 +218,7 @@ impl Workbench {
     /// containers keep an entry (`saveViewCustomizations` skips the default location).
     pub(super) fn move_view_container(&mut self, id: &'static str, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         let at_default = part == self.default_container_location(id) && !is_generated_container(id);
-        let mut customizations = self.view_customizations();
+        let mut customizations = self.view_customizations_mut();
         let locations = customizations["viewContainerLocations"].as_object_mut().expect("normalized");
         match at_default {
             true => drop(locations.remove(id)),
@@ -325,7 +325,7 @@ impl Workbench {
         }
         let active = self.is_part_visible(source).then(|| self.active_container_in(source)).flatten();
         let destination_was_empty = self.part_containers(destination).is_empty();
-        let mut customizations = self.view_customizations();
+        let mut customizations = self.view_customizations_mut();
         let locations = customizations["viewContainerLocations"].as_object_mut().expect("normalized");
         for tab in moving {
             // Only moved containers keep an entry (`saveViewCustomizations` skips the default location).

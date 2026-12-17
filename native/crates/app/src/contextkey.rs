@@ -21,6 +21,87 @@ impl Context for HashMap<String, Value> {
     }
 }
 
+/// The workbench's context keys: its own over the configuration's `config.*` keys, which are shared, not copied.
+/// The workbench gathers them several times a frame, and the configuration's keys are a few thousand values.
+#[derive(Clone, Debug, Default)]
+pub struct KeyContext {
+    keys: HashMap<String, Value>,
+    config: Arc<HashMap<String, Value>>,
+}
+
+impl KeyContext {
+    /// `keys` over `config`.
+    pub fn new(keys: HashMap<String, Value>, config: Arc<HashMap<String, Value>>) -> KeyContext {
+        KeyContext { keys, config }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.keys.get(key).or_else(|| self.config.get(key))
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// Sets a key over the configuration's value of it; the value it replaces.
+    pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
+        let previous = self.config.get(&key).cloned();
+        self.keys.insert(key, value).or(previous)
+    }
+
+    /// Unsets a key; one of the configuration's is dropped from a copy of them, which only a rare caller needs.
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        let removed = self.keys.remove(key);
+        match self.config.contains_key(key) {
+            true => Arc::make_mut(&mut self.config).remove(key).or(removed),
+            false => removed,
+        }
+    }
+
+    /// The keys set over the configuration's, for a part that adds its own.
+    pub fn keys_mut(&mut self) -> &mut HashMap<String, Value> {
+        &mut self.keys
+    }
+
+    /// Every key with its value, the configuration's unless set over.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.keys.iter().chain(self.config.iter().filter(|(key, _)| !self.keys.contains_key(*key)))
+    }
+}
+
+impl Context for KeyContext {
+    fn value(&self, key: &str) -> Option<&Value> {
+        self.get(key)
+    }
+}
+
+/// Equal when every key has the same value, wherever each side keeps it.
+impl PartialEq for KeyContext {
+    fn eq(&self, other: &KeyContext) -> bool {
+        self.iter().count() == other.iter().count() && self.iter().all(|(key, value)| other.get(key) == Some(value))
+    }
+}
+
+impl std::ops::Index<&str> for KeyContext {
+    type Output = Value;
+
+    fn index(&self, key: &str) -> &Value {
+        self.get(key).unwrap_or_else(|| panic!("no context key {key}"))
+    }
+}
+
+impl Extend<(String, Value)> for KeyContext {
+    fn extend<T: IntoIterator<Item = (String, Value)>>(&mut self, keys: T) {
+        self.keys.extend(keys);
+    }
+}
+
+impl From<HashMap<String, Value>> for KeyContext {
+    fn from(keys: HashMap<String, Value>) -> KeyContext {
+        KeyContext { keys, config: Arc::default() }
+    }
+}
+
 fn constant(key: &str) -> Option<bool> {
     constant_in(crate::keybindings::OS, key)
 }

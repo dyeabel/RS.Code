@@ -239,7 +239,7 @@ impl Workbench {
     pub(super) fn scm_repositories_pane(&self, window: &Window, cx: &mut Context<Self>) -> ViewPane {
         let foreground = self.foreground_or("sideBarSectionHeader.foreground");
         let mut context = self.key_context(window);
-        self.scm_view_context(&mut context);
+        self.scm_view_context(context.keys_mut());
         context.insert("view".into(), json!(SCM_REPOSITORIES_VIEW));
         let inline = self.inline_actions(MenuId::ScmSourceControlTitle, Some(SCM_REPOSITORIES_VIEW), &context, Vec::new(), foreground, cx).gap(px(2.));
         let more = self.more_actions_button("scm-repositories-title-more", SCM_REPOSITORIES_VIEW, MenuId::ScmSourceControlTitle, context, Vec::new(), foreground, cx);

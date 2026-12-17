@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::{Workbench, appearance_customization};
 use crate::keybindings;
 use crate::menus::{MenuAction, MenuId, menu_actions, mnemonic_menu_label};
+use crate::contextkey::KeyContext;
 
 #[cfg(test)]
 mod tests;
@@ -96,31 +97,31 @@ pub struct ContextMenu {
 impl Workbench {
     /// `showContextMenu`: the menu's items whose `when` holds in the current context, anchored below `anchor`.
     /// Focus returns to the element focused before, when the menu hides.
-    pub(super) fn show_context_menu(&mut self, menu: MenuId, context: &HashMap<String, Value>, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_context_menu(&mut self, menu: MenuId, context: &KeyContext, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
         let actions = menu_actions(&self.menus, menu, context);
         self.show_context_menu_actions(actions, context, anchor, args, window, cx);
     }
 
-    pub(super) fn show_context_menu_actions(&mut self, actions: Vec<MenuAction>, context: &HashMap<String, Value>, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_context_menu_actions(&mut self, actions: Vec<MenuAction>, context: &KeyContext, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_context_menu_aligned(actions, &HashMap::new(), context, anchor, args, LayoutAnchorPosition::Before, window, cx);
     }
 
     /// `keybinding_commands` maps an item's command to the command whose keybinding it shows, as compositeBar.ts's
     /// pin toggles carry their view container's id.
     #[allow(clippy::too_many_arguments, reason = "the menu, its keybindings, context, anchor and arguments")]
-    pub(super) fn show_context_menu_with_keybindings(&mut self, actions: Vec<MenuAction>, keybinding_commands: &HashMap<String, String>, context: &HashMap<String, Value>, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_context_menu_with_keybindings(&mut self, actions: Vec<MenuAction>, keybinding_commands: &HashMap<String, String>, context: &KeyContext, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_context_menu_aligned(actions, keybinding_commands, context, anchor, args, LayoutAnchorPosition::Before, window, cx);
     }
 
     /// A toolbar's dropdown with `AnchorAlignment.RIGHT`: the menu's right edge at the button's.
-    pub(super) fn show_dropdown_menu_actions(&mut self, actions: Vec<MenuAction>, context: &HashMap<String, Value>, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_dropdown_menu_actions(&mut self, actions: Vec<MenuAction>, context: &KeyContext, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_context_menu_aligned(actions, &HashMap::new(), context, anchor, args, LayoutAnchorPosition::After, window, cx);
     }
 
     /// `horizontal` is contextview.ts's horizontal anchor position: `Before` aligns the menu's left edge with the
     /// anchor's (`AnchorAlignment.LEFT`), `After` its right edge.
     #[allow(clippy::too_many_arguments, reason = "the menu, its keybindings, context and anchor, and the alignment")]
-    fn show_context_menu_aligned(&mut self, actions: Vec<MenuAction>, keybinding_commands: &HashMap<String, String>, context: &HashMap<String, Value>, anchor: Bounds<Pixels>, args: Vec<Value>, horizontal: LayoutAnchorPosition, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_context_menu_aligned(&mut self, actions: Vec<MenuAction>, keybinding_commands: &HashMap<String, String>, context: &KeyContext, anchor: Bounds<Pixels>, args: Vec<Value>, horizontal: LayoutAnchorPosition, window: &mut Window, cx: &mut Context<Self>) {
         if actions.is_empty() {
             return;
         }
@@ -182,7 +183,7 @@ impl Workbench {
     /// focused while the pointer is on it (`highlightDefault`), `description` after its label.
     #[allow(clippy::too_many_arguments, reason = "the entries, the description, the button, the anchor, the arguments")]
     pub(super) fn show_add_tab_context_menu(&mut self, actions: Vec<MenuAction>, description: Option<&'static str>, button: Bounds<Pixels>, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_context_menu_actions(actions, &HashMap::new(), anchor, args, window, cx);
+        self.show_context_menu_actions(actions, &KeyContext::default(), anchor, args, window, cx);
         let Some(menu) = self.context_menu.as_mut() else { return };
         menu.add_tab_button = Some(button);
         menu.first_description = description;
@@ -195,7 +196,7 @@ impl Workbench {
 
     /// review.css `.comment-reaction-picker-menu`: the emoji neither need a general menu's 160px nor room for checks
     /// and keybindings, so each label has 8px each side, centered.
-    pub(super) fn show_reaction_picker_menu(&mut self, actions: Vec<MenuAction>, context: &HashMap<String, Value>, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_reaction_picker_menu(&mut self, actions: Vec<MenuAction>, context: &KeyContext, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_context_menu_actions(actions, context, anchor, Vec::new(), window, cx);
         let Some(menu) = self.context_menu.as_mut() else { return };
         menu.reaction_picker = true;
@@ -220,7 +221,7 @@ impl Workbench {
         }
     }
 
-    fn collect_menu_keybindings(&self, actions: &[MenuAction], keybinding_commands: &HashMap<String, String>, context: &HashMap<String, Value>, keybindings: &mut HashMap<String, String>) {
+    fn collect_menu_keybindings(&self, actions: &[MenuAction], keybinding_commands: &HashMap<String, String>, context: &KeyContext, keybindings: &mut HashMap<String, String>) {
         for action in actions {
             match action {
                 MenuAction::Command { id, alt, .. } => {
@@ -318,7 +319,7 @@ impl Workbench {
 
     /// A menu beside `anchor` (`AnchorAxisAlignment.HORIZONTAL`, `AnchorAlignment.RIGHT`): right of it, top aligned
     /// with it, or bottom aligned where it does not fit below, as the activity bar's global activity menus open.
-    pub(super) fn show_context_menu_beside(&mut self, actions: Vec<MenuAction>, context: &HashMap<String, Value>, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_context_menu_beside(&mut self, actions: Vec<MenuAction>, context: &KeyContext, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_context_menu_actions(actions, context, anchor, Vec::new(), window, cx);
         let Some(menu) = self.context_menu.as_mut() else { return };
         let root = &mut menu.levels[0];
@@ -330,7 +331,7 @@ impl Workbench {
     /// appearanceCustomization.ts `showPanel`: the appearance panel on its own in a context view at `anchor`, a menu
     /// whose only level is the panel.
     pub(super) fn show_appearance_context_view(&mut self, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_context_menu_actions(vec![appearance_customization::item()], &HashMap::new(), anchor, Vec::new(), window, cx);
+        self.show_context_menu_actions(vec![appearance_customization::item()], &KeyContext::default(), anchor, Vec::new(), window, cx);
         let Some(menu) = self.context_menu.as_mut() else { return };
         let viewport = window.viewport_size();
         let viewport = Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };

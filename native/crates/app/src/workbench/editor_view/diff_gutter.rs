@@ -13,6 +13,7 @@ use crate::editor::{EditReason, OpenEditor, Position};
 use crate::menus::{MenuAction, MenuId, menu_actions};
 use crate::workbench::host_requests::uri_parts;
 use crate::workbench::hover::{HoverContent, HoverOptions};
+use crate::contextkey::KeyContext;
 
 /// gutterFeature.ts `width`.
 pub(super) const GUTTER_WIDTH: f32 = 35.;
@@ -69,14 +70,14 @@ impl Workbench {
     fn diff_hunk_actions(&self, input: &DiffInput, menu: MenuId) -> Vec<HunkAction> {
         let mut context = HashMap::new();
         self.insert_diff_editor_context(&mut context);
-        self.hunk_actions(menu, Some(&input.modified), input.inline_now, &context)
+        self.hunk_actions(menu, Some(&input.modified), input.inline_now, &context.into())
     }
 
     /// `menu` (`MenuId.DiffEditorHunkToolbar` or `DiffEditorSelectionToolbar`) in a diff editor's `context`: Revert
     /// Block or Revert Selection where the modified side is writable (diffEditor.contribution.ts, an arrow side by side
     /// and a discard icon inline), then the extensions' `primary` items. A missing modified side is an empty read-only
     /// model (multiDiffEditorInput.ts `getReadonlyConfiguration`).
-    pub(super) fn hunk_actions(&self, menu: MenuId, modified: Option<&Side>, inline: bool, context: &HashMap<String, Value>) -> Vec<HunkAction> {
+    pub(super) fn hunk_actions(&self, menu: MenuId, modified: Option<&Side>, inline: bool, context: &KeyContext) -> Vec<HunkAction> {
         let mut actions = Vec::new();
         if modified.is_some_and(|modified| self.readonly(&modified.scheme, &modified.path).is_none()) {
             let icon = if inline { "discard" } else { "arrow-right" };

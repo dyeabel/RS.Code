@@ -398,12 +398,24 @@ impl Workbench {
     pub(super) fn registered_editor_contributions(&self) -> Vec<Contribution> {
         let mut contributions = match &self.memento_custom_editors {
             Some(memento) => memento.clone(),
-            None => custom_editor_contributions(&self.extensions),
+            None => self.scanned_editor_contributions(),
         };
         contributions.extend(media_preview_contributions());
         contributions
     }
 
+    /// `custom_editor_contributions` of the running extensions, read again only when the list changes: the Explorer's
+    /// context keys ask for them on every frame.
+    fn scanned_editor_contributions(&self) -> Vec<Contribution> {
+        let mut cache = self.scanned_custom_editors.borrow_mut();
+        let current = |(id, description): &(String, std::sync::Arc<Value>), extension: &exthost::scan::ScannedExtension| *id == extension.id && std::sync::Arc::ptr_eq(description, &extension.description);
+        // The key holds the descriptions, so a dropped one's address cannot come back as another's.
+        if !cache.as_ref().is_some_and(|(key, _)| key.len() == self.extensions.len() && key.iter().zip(&self.extensions).all(|(known, extension)| current(known, extension))) {
+            let key = self.extensions.iter().map(|extension| (extension.id.clone(), extension.description.clone())).collect();
+            *cache = Some((key, custom_editor_contributions(&self.extensions)));
+        }
+        cache.as_ref().map(|(_, contributions)| contributions.clone()).unwrap_or_default()
+    }
 
     /// `isUnavailableEditor`: the editor is registered, but its `when` does not hold.
     fn is_unavailable_editor(&self, view_type: &str) -> bool {

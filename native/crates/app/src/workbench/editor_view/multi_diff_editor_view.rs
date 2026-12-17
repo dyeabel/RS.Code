@@ -32,6 +32,7 @@ use crate::workbench::scm_tree::{TreeRow, tree_rows};
 use crate::workbench::scm_view::{INDENT, TWISTIE};
 use crate::file_icons::FolderIcon;
 use crate::search_model::compare_paths;
+use crate::contextkey::KeyContext;
 
 /// multiDiffEditor.ts `MultiDiffEditor.ID`.
 const MULTI_DIFF_EDITOR_ID: &str = "multiDiffEditor";
@@ -956,7 +957,7 @@ impl Workbench {
     }
 
     /// The editor title's `navigation` actions whose `when` holds in `context`.
-    pub(super) fn multi_diff_title_actions(&self, context: &HashMap<String, Value>, cx: &mut Context<Self>) -> Vec<(f64, gpui::Stateful<Div>)> {
+    pub(super) fn multi_diff_title_actions(&self, context: &KeyContext, cx: &mut Context<Self>) -> Vec<(f64, gpui::Stateful<Div>)> {
         let mut actions = Vec::new();
         for (command, icon, title, order, when) in TITLE_ACTIONS {
             if Expr::deserialize(when).is_some_and(|when| when.evaluate(context)) {
@@ -1459,7 +1460,7 @@ impl Workbench {
     fn multi_diff_hunk_actions(&self, file: &FileDiff, side_by_side: bool) -> Vec<HunkAction> {
         let uri = |side: &Option<Side>| side.as_ref().map_or(Value::Null, |side| json!(crate::editor::uri_string(&side.scheme, &side.path)));
         let context = HashMap::from([("isInDiffEditor".to_string(), json!(true)), ("diffEditorOriginalUri".to_string(), uri(&file.original)), ("diffEditorModifiedUri".to_string(), uri(&file.modified))]);
-        self.hunk_actions(MenuId::DiffEditorHunkToolbar, file.modified.as_ref(), !side_by_side, &context)
+        self.hunk_actions(MenuId::DiffEditorHunkToolbar, file.modified.as_ref(), !side_by_side, &context.into())
     }
 
     /// A file's `DiffEditorGutter` over its `rows`, which start `view_top` below the list's top: each change from the
@@ -1498,7 +1499,7 @@ impl Workbench {
     /// editor). A click on the header outside the chevron and the toolbar collapses the file (`headerClickToCollapse`).
     /// `shadow`: the file scrolls under its header.
     #[allow(clippy::too_many_arguments, reason = "the file, its state and the variant it draws in")]
-    fn multi_diff_header(&self, index: usize, file: &FileDiff, active: bool, shadow: bool, variant: Variant, context: &HashMap<String, Value>, cx: &mut Context<Self>) -> Div {
+    fn multi_diff_header(&self, index: usize, file: &FileDiff, active: bool, shadow: bool, variant: Variant, context: &KeyContext, cx: &mut Context<Self>) -> Div {
         let foreground = self.color("foreground");
         let description = self.color("descriptionForeground");
         let chevron = if file.collapsed { "chevron-right" } else { "chevron-down" };
@@ -1609,7 +1610,7 @@ impl Workbench {
 
     /// The `MultiDiffEditorFileToolbar` primary group by order: the `navigation*` items whose `when` holds, with
     /// actions.ts Open File at order 22.
-    fn multi_diff_toolbar(&self, resource: Value, context: &HashMap<String, Value>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn multi_diff_toolbar(&self, resource: Value, context: &KeyContext, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut items: Vec<(f64, AnyElement)> = vec![(22., self.multi_diff_action("multiDiffEditor.goToFile", "go-to-file", "Open File", vec![resource.clone()], cx).into_any_element())];
         let foreground = self.color("icon.foreground");
         for item in self.menus.iter().filter(|item| item.menu == MenuId::MultiDiffEditorFileToolbar && item.group.starts_with("navigation") && item.when.as_ref().is_none_or(|when| when.evaluate(context))) {

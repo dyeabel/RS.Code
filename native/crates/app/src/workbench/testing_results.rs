@@ -1215,7 +1215,7 @@ impl Workbench {
         let element = ResultsElement::Message { result: result.clone(), task: *task, test: test.clone(), message: *message };
         let item = &self.result_by_id(result)?.items[test];
         let value = &item.tasks[*task].messages[*message];
-        let mut context: HashMap<String, Value> = self.key_context(window);
+        let mut context = self.key_context(window);
         context.insert("testMessage".into(), json!(value["contextValue"].as_str().unwrap_or_default()));
         context.insert("testResultOutdated".into(), json!(item.retired));
         let first = menu_actions(&self.menus, MenuId::TestMessageContent, &context).into_iter().find_map(|action| match action {

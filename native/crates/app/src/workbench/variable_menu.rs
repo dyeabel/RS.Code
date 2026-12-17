@@ -62,9 +62,9 @@ impl Workbench {
     fn open_variable_menu(&mut self, row: &VariableMenuRow, data_breakpoint_info: Option<&Value>, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let mut context = self.key_context(window);
         if let Some(info) = data_breakpoint_info {
-            insert_data_breakpoint_keys(info, &mut context);
+            insert_data_breakpoint_keys(info, context.keys_mut());
         }
-        let (menu, args) = self.variable_menu_context(row, &mut context);
+        let (menu, args) = self.variable_menu_context(row, context.keys_mut());
         let actions = menu_group_actions(&self.menus, menu, &context, |group| group != "inline");
         self.show_context_menu_actions(actions, &context, anchor, args, window, cx);
     }
@@ -135,7 +135,7 @@ impl Workbench {
     /// `VariablesRenderer` takes them from DebugVariablesContext too.
     pub(super) fn variable_inline_actions(&self, row: &VariableMenuRow, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let mut context = self.key_context(window);
-        let (menu, args) = self.variable_menu_context(row, &mut context);
+        let (menu, args) = self.variable_menu_context(row, context.keys_mut());
         let menu = if menu == MenuId::DebugHoverContext { MenuId::DebugVariablesContext } else { menu };
         self.inline_actions(menu, None, &context, args, self.foreground_or("icon.foreground"), cx)
     }

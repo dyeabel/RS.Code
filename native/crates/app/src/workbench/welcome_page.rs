@@ -3,7 +3,6 @@
 //! in a webview, the walkthrough commands, and the progress events gettingStartedService.ts listens to.
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,6 +27,7 @@ use crate::recently_opened;
 use crate::theme::ThemeKind;
 use crate::walkthroughs::{self, Icon, LinkedText, Media, Node, StartupEditor, ThemePaths, Walkthrough, Walkthroughs};
 use crate::webview::{self, Webview, WebviewEvent};
+use crate::contextkey::KeyContext;
 
 /// `Schemas.walkThrough`, the scheme of `GettingStartedInput.RESOURCE` and of the Editor Playground.
 pub const WALKTHROUGH_SCHEME: &str = "walkThrough";
@@ -218,7 +218,7 @@ impl Workbench {
                 self.welcome.settings[index].1 = value;
             }
         }
-        let context = if self.welcome.contexts.is_empty() { HashMap::new() } else { self.key_context(window) };
+        let context = if self.welcome.contexts.is_empty() { KeyContext::default() } else { self.key_context(window) };
         for (expression, held) in &mut self.welcome.contexts {
             let holds = walkthroughs::when_holds(Some(expression), &context);
             if holds && !*held {
@@ -435,9 +435,9 @@ impl Workbench {
     }
 
     /// The window's context keys with the desktop values of keys only the web or remote workbench sets.
-    fn welcome_context(&self, window: &Window) -> HashMap<String, Value> {
+    fn welcome_context(&self, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
-        walkthroughs::platform_context(&mut context);
+        walkthroughs::platform_context(context.keys_mut());
         context
     }
 
@@ -805,7 +805,7 @@ impl Workbench {
         div().id(id).cursor_pointer().text_color(self.color("textLink.foreground")).hover(move |link| link.text_color(active))
     }
 
-    fn welcome_start_list(&self, context: &HashMap<String, Value>, cx: &mut Context<Self>) -> Div {
+    fn welcome_start_list(&self, context: &KeyContext, cx: &mut Context<Self>) -> Div {
         let icon_color = self.color("textLink.foreground");
         let mut items = Vec::new();
         for entry in walkthroughs::START_ENTRIES.iter().filter(|entry| walkthroughs::when_holds(entry.when, context)) {
@@ -925,7 +925,7 @@ impl Workbench {
         self.welcome_index_list("recent", "Recent", items).mb(px(8.))
     }
 
-    fn welcome_walkthrough_list(&self, shown: &[&Walkthrough], some_hidden: bool, context: &HashMap<String, Value>, cx: &mut Context<Self>) -> Div {
+    fn welcome_walkthrough_list(&self, shown: &[&Walkthrough], some_hidden: bool, context: &KeyContext, cx: &mut Context<Self>) -> Div {
         let mut items: Vec<AnyElement> = shown.iter().map(|walkthrough| self.walkthrough_tile(walkthrough, context, cx).into_any_element()).collect();
         if some_hidden {
             items.push(div().child(self.welcome_link("welcome-walkthroughs-more".into()).role(Role::Button).aria_label("More...").child("More...").on_click(cx.listener(|workbench, _: &ClickEvent, window, cx| {
@@ -937,7 +937,7 @@ impl Workbench {
     }
 
     /// `renderGetttingStaredWalkthrough`: icon, title, badges, hide button, description and progress bar.
-    fn walkthrough_tile(&self, walkthrough: &Walkthrough, context: &HashMap<String, Value>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn walkthrough_tile(&self, walkthrough: &Walkthrough, context: &KeyContext, cx: &mut Context<Self>) -> Stateful<Div> {
         let (new_entry, new_items, _) = self.walkthroughs().freshness(walkthrough, now_millis());
         let (done, total) = self.walkthroughs().stats(walkthrough, context);
         let featured = walkthrough.is_featured;
@@ -1127,7 +1127,7 @@ impl Workbench {
     }
 
     /// `buildStepList` and the Mark Done / Next Section row.
-    fn walkthrough_steps(&self, walkthrough: &Walkthrough, context: &HashMap<String, Value>, cx: &mut Context<Self>) -> Div {
+    fn walkthrough_steps(&self, walkthrough: &Walkthrough, context: &KeyContext, cx: &mut Context<Self>) -> Div {
         let title_color = self.foreground_or("walkthrough.stepTitle.foreground");
         let link = self.color("textLink.foreground");
         let mut list = div().id("welcome-steps").role(Role::List).aria_label(walkthrough.title.clone()).flex().flex_col();
@@ -1948,7 +1948,7 @@ mod tests {
         });
         cx.update(|window, cx| workbench.update(cx, |workbench, cx| workbench.open_walkthrough(Some(&json!("pub.ext#docs")), window, cx)));
         cx.run_until_parked();
-        let featured = workbench.read_with(cx, |workbench, _| workbench.walkthroughs().walkthroughs.iter().map(|walkthrough| (walkthrough.id.clone(), walkthrough.is_featured)).collect::<HashMap<_, _>>());
+        let featured = workbench.read_with(cx, |workbench, _| workbench.walkthroughs().walkthroughs.iter().map(|walkthrough| (walkthrough.id.clone(), walkthrough.is_featured)).collect::<std::collections::HashMap<_, _>>());
         assert_eq!(featured["pub.ext#docs"], true);
         assert_eq!(featured["pub.ext#other"], false);
     }

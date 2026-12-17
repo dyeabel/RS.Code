@@ -1,7 +1,6 @@
 //! testExplorerActions.ts's `MenuId.TestItem` actions and testingExplorerView.ts `onContextMenu` with
 //! `getActionableElementActions`: a test row's context menu.
 
-use std::collections::HashMap;
 
 use gpui::{Bounds, Context, Pixels, Task, Window};
 use serde_json::{Value, json};
@@ -13,6 +12,7 @@ use crate::main_thread_quick_open::Owner;
 use crate::menus::{Entry, MenuId, MenuItem, Toggled, menu_group_actions};
 use crate::quick_input::{Entry as PickEntry, Item, Kind, QuickInput};
 use crate::testing::{GROUP_COVERAGE, GROUP_DEBUG, GROUP_RUN, Profile, ResultState, parent_id};
+use crate::contextkey::KeyContext;
 
 /// marshallingIds.ts `MarshalledId.TestItemContext`.
 const TEST_ITEM_CONTEXT_MID: u64 = 16;
@@ -124,7 +124,7 @@ impl Workbench {
 
     /// `getActionableElementActions`'s overlay over the workbench's keys, with testProfileService.ts's global
     /// `testing.hasNonDefaultProfile`.
-    pub(super) fn test_item_context(&self, id: &str, window: &Window) -> HashMap<String, Value> {
+    pub(super) fn test_item_context(&self, id: &str, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
         let testing = &self.testing;
         let Some(test) = testing.collection.items.get(id) else { return context };

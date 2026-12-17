@@ -1,17 +1,16 @@
 //! viewsWelcomeContribution.ts and viewPane.ts `ViewWelcomeController`: the welcome content of the Explorer's
 //! empty view, the Source Control view and empty extension tree views, registered by the workbench and by `contributes.viewsWelcome`.
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 use exthost::scan::ScannedExtension;
 use gpui::{div, prelude::FluentBuilder, px, Context, Div, InteractiveElement, InteractiveText, ParentElement, StatefulInteractiveElement, Styled, StyledText, Window};
-use serde_json::Value;
 
 use super::opener::{OpenOptions, Target};
 use super::Workbench;
 use crate::contextkey::Expr;
 use crate::notifications::{parse_linked_text, Node};
+use crate::contextkey::KeyContext;
 
 /// explorerViewlet.ts `EmptyView.ID`.
 pub const EXPLORER_EMPTY_VIEW: &str = "workbench.explorer.emptyView";
@@ -104,7 +103,7 @@ pub fn view_contents(view: &str, extensions: &[ScannedExtension]) -> Vec<ViewCon
 }
 
 /// `ViewWelcomeController.getContentDescriptors`: the contents whose `when` holds, else the default one.
-pub fn visible_contents(contents: &[ViewContent], context: &HashMap<String, Value>) -> Vec<ViewContent> {
+pub fn visible_contents(contents: &[ViewContent], context: &KeyContext) -> Vec<ViewContent> {
     let holds = |when: &Option<String>| when.as_deref().and_then(Expr::deserialize).is_none_or(|when| when.evaluate(context));
     let visible: Vec<ViewContent> = contents.iter().filter(|content| content.when.as_deref() != Some("default") && holds(&content.when)).cloned().collect();
     if visible.is_empty() {
@@ -198,7 +197,9 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use std::collections::HashMap;
+
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -206,8 +207,8 @@ mod tests {
         ScannedExtension { id: "vscode.git".into(), location: "/x".into(), description: json!({ "enabledApiProposals": proposals, "contributes": { "viewsWelcome": welcomes } }).into() }
     }
 
-    fn context(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
-        pairs.iter().map(|(key, value)| (key.to_string(), value.clone())).collect()
+    fn context(pairs: &[(&str, Value)]) -> KeyContext {
+        pairs.iter().map(|(key, value)| (key.to_string(), value.clone())).collect::<HashMap<_, _>>().into()
     }
 
     #[test]

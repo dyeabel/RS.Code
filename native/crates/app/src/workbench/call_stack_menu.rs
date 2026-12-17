@@ -24,7 +24,7 @@ impl Workbench {
     /// `getContextForContributedActions` and `getContext`.
     pub(super) fn show_call_stack_menu(&mut self, item: &CallStackItem, anchor: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let mut context = self.key_context(window);
-        let Some(args) = self.call_stack_item_context(item, &mut context) else { return };
+        let Some(args) = self.call_stack_item_context(item, context.keys_mut()) else { return };
         let actions = menu_group_actions(&self.menus, MenuId::DebugCallStackContext, &context, |group| group != "inline");
         self.show_context_menu_actions(actions, &context, anchor, args, window, cx);
     }

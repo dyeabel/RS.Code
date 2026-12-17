@@ -14,6 +14,7 @@ use super::view_panes::{PaneContainer, ViewPane};
 use crate::extension_enablement::EnablementState;
 use crate::extensions_model::{Extension, ExtensionState};
 use crate::menus::{MenuAction, MenuId};
+use crate::contextkey::KeyContext;
 
 #[cfg(test)]
 mod tests;
@@ -582,7 +583,7 @@ impl Workbench {
 
     /// extensionsActions.ts `getContextMenuActionsGroups`: the keys `MenuId.ExtensionContext` is read with, those the
     /// port can tell.
-    fn extension_context(&self, extension: &Extension, in_editor: bool, window: &Window) -> std::collections::HashMap<String, Value> {
+    fn extension_context(&self, extension: &Extension, in_editor: bool, window: &Window) -> KeyContext {
         let manifest = extension.local.as_ref().map(|local| &local.description["contributes"]);
         let contributes = |key: &str| manifest.is_some_and(|contributes| !contributes[key].is_null());
         let status = match extension.state {

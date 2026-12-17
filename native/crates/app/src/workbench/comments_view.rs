@@ -27,6 +27,7 @@ use crate::markdown::{Block, MarkdownString, parse_labeling_images, plain_text};
 use crate::markers_filter::matches_fuzzy2;
 use crate::contextkey::Expr;
 use crate::menus::{Entry, MenuAction, MenuId, MenuItem, menu_group_actions};
+use crate::contextkey::KeyContext;
 
 /// mainThreadComments.ts `COMMENTS_VIEW_ID`.
 pub(super) const COMMENTS_VIEW_ID: &str = "workbench.panel.comments";
@@ -568,7 +569,7 @@ impl Workbench {
 
     /// `CommentsMenus.getActions`: the view's context overlaid with the thread's controller, resource scheme, context
     /// value and `canReply`.
-    fn comments_view_thread_context(&self, controller: u64, thread: &Thread, window: &Window) -> HashMap<String, Value> {
+    fn comments_view_thread_context(&self, controller: u64, thread: &Thread, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
         let owner = self.comments.controllers.iter().find(|candidate| candidate.handle == controller).map(|owner| owner.id.clone());
         context.insert("commentController".into(), json!(owner));
@@ -588,8 +589,8 @@ impl Workbench {
     }
 
     /// `commentsOnContextMenu`: focuses the thread's row and shows the menu but its inline group.
-    pub(super) fn comments_thread_menu_actions(&self, controller: u64, thread: u64, window: &Window) -> (Vec<MenuAction>, HashMap<String, Value>) {
-        let Some(state) = self.comment_thread(controller, thread) else { return (Vec::new(), HashMap::new()) };
+    pub(super) fn comments_thread_menu_actions(&self, controller: u64, thread: u64, window: &Window) -> (Vec<MenuAction>, KeyContext) {
+        let Some(state) = self.comment_thread(controller, thread) else { return (Vec::new(), KeyContext::default()) };
         let context = self.comments_view_thread_context(controller, state, window);
         (menu_group_actions(&self.comments_view_thread_menus(), MenuId::CommentsViewThreadActions, &context, |group| group != "inline"), context)
     }

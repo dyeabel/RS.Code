@@ -3,7 +3,6 @@
 
 use gpui::{ClickEvent, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px};
 
-use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
@@ -12,6 +11,7 @@ use crate::commands::Outcome;
 use super::hover::{HoverContent, HoverOptions};
 use crate::debug::session::State;
 use crate::menus::{CommandIcon, MenuAction, MenuId, menu_actions};
+use crate::contextkey::KeyContext;
 
 const DEBUG_STATUS_ID: &str = "status.debug";
 const POSITION_KEY: &str = "debug.actionswidgetposition";
@@ -64,7 +64,7 @@ const ICON_COLORS: [(&str, &str); 10] = [
 impl Workbench {
     /// debugToolBar.ts: `getFlatActionBarActions` of `MenuId.DebugToolBar`, the workbench's and the extensions' items.
     /// menuEntryActionViewItem.ts `updateAltState`: with Alt held an item shows and runs its enabled alt command.
-    fn debug_toolbar_actions(&self, context: &HashMap<String, Value>, alt_held: bool) -> Vec<(String, String, bool)> {
+    fn debug_toolbar_actions(&self, context: &KeyContext, alt_held: bool) -> Vec<(String, String, bool)> {
         let mut actions = Vec::new();
         for action in menu_actions(&self.menus, MenuId::DebugToolBar, context) {
             match action {
@@ -201,7 +201,7 @@ impl Workbench {
     }
 
     /// An item of the toolbar, floating or docked: the session select, Stop or Disconnect with its dropdown, else a button.
-    pub(super) fn debug_toolbar_item(&self, command: String, title: String, enabled: bool, context: &HashMap<String, Value>, stop_actions: &[MenuAction], window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn debug_toolbar_item(&self, command: String, title: String, enabled: bool, context: &KeyContext, stop_actions: &[MenuAction], window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if command == FOCUS_SESSION_ID {
             return self.focus_session_select(window, cx).into_any_element();
         }

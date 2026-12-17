@@ -27,6 +27,7 @@ use crate::menus::MenuAction;
 use crate::quick_input::{Entry as PickEntry, Event, Item, Kind, QuickInput, Severity};
 use crate::split_view::{SashState, SplitView, View};
 use crate::theme::ThemeKind;
+use crate::contextkey::KeyContext;
 
 pub const OPEN_COMMAND: &str = "workbench.action.openGlobalKeybindings";
 const CLOSE_MODAL_COMMAND: &str = "workbench.action.closeModalEditor";
@@ -994,7 +995,7 @@ impl Workbench {
     }
 
     /// `.modal-editor-header`: the editor's icon and title, and the `ModalEditorTitle` actions.
-    fn modal_header(&self, header: ModalHeader, context: HashMap<String, Value>, diff_actions: Vec<(f64, String, gpui::Stateful<gpui::Div>)>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn modal_header(&self, header: ModalHeader, context: KeyContext, diff_actions: Vec<(f64, String, gpui::Stateful<gpui::Div>)>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let foreground = self.foreground_or("titleBar.activeForeground");
         let can_move_to_editor_area = self.modal_can_move_to_editor_area();
         let (mut editor_actions, more) = self.modal_editor_menu_actions(&header.args, context, foreground, cx);
@@ -1057,7 +1058,7 @@ impl Workbench {
 
     /// modalEditorPart.ts `createEditorActions(MenuId.ModalEditorEditorTitle)`: the menu's `navigation` items with
     /// their orders, and a `...` with its other groups.
-    fn modal_editor_menu_actions(&self, args: &[Value], context: HashMap<String, Value>, foreground: gpui::Rgba, cx: &mut Context<Self>) -> (Vec<(f64, String, gpui::Stateful<gpui::Div>)>, Option<gpui::Stateful<gpui::Div>>) {
+    fn modal_editor_menu_actions(&self, args: &[Value], context: KeyContext, foreground: gpui::Rgba, cx: &mut Context<Self>) -> (Vec<(f64, String, gpui::Stateful<gpui::Div>)>, Option<gpui::Stateful<gpui::Div>>) {
         let menu = crate::menus::MenuId::ModalEditorEditorTitle;
         let mut buttons = Vec::new();
         for item in self.menus.iter().filter(|item| item.menu == menu && item.group == "navigation" && item.when.as_ref().is_none_or(|when| when.evaluate(&context))) {

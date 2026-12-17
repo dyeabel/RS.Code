@@ -18,6 +18,7 @@ use super::side_bar::VIEW_CONTAINERS;
 use super::view_locations::{TESTING_CONTAINER, location_code};
 use crate::commands::Outcome;
 use crate::menus::{MenuAction, MenuId, menu_actions};
+use crate::contextkey::KeyContext;
 
 /// compositeBar.ts `CompositeBarModel` items, stored by paneCompositeBar.ts as `{ id, pinned, visible }`.
 const PINNED_CONTAINERS_KEY: &str = "workbench.activity.pinnedViewlets2";
@@ -284,7 +285,7 @@ impl Workbench {
 
     /// compositeBar.ts `getContextMenuActions` with the part's `fillExtraContextMenuActions`, and the commands whose
     /// keybindings the container items show.
-    fn bar_menu_actions(&mut self, part: Part, context: &HashMap<String, Value>) -> (Vec<MenuAction>, HashMap<String, String>) {
+    fn bar_menu_actions(&mut self, part: Part, context: &KeyContext) -> (Vec<MenuAction>, HashMap<String, String>) {
         let (mut actions, keybinding_commands) = self.bar_pin_actions(part);
         match part {
             Part::SideBar => self.fill_activity_bar_menu(&mut actions, context),
@@ -317,7 +318,7 @@ impl Workbench {
     }
 
     /// activitybarPart.ts `fillContextMenuActions` after the containers.
-    fn fill_activity_bar_menu(&self, actions: &mut Vec<MenuAction>, context: &HashMap<String, Value>) {
+    fn fill_activity_bar_menu(&self, actions: &mut Vec<MenuAction>, context: &KeyContext) {
         actions.push(MenuAction::Separator);
         // Unchecked unless toggled: the port has no accounts UI (port/notes.md), as if upstream's default were false.
         let accounts_visible = self.profile_storage.lock().unwrap().get(ACCOUNTS_VISIBILITY_KEY) == Some("true");
@@ -337,7 +338,7 @@ impl Workbench {
     }
 
     /// panelPart.ts `fillExtraContextMenuActions`.
-    fn fill_panel_menu(&mut self, actions: &mut Vec<MenuAction>, context: &HashMap<String, Value>) {
+    fn fill_panel_menu(&mut self, actions: &mut Vec<MenuAction>, context: &KeyContext) {
         self.push_views_submenu(Part::Panel, actions);
         let submenu = |menu, title: &str| MenuAction::Submenu { title: title.into(), actions: menu_actions(&self.menus, menu, context).into_iter().filter(|action| !matches!(action, MenuAction::Separator)).collect(), checked: false };
         let position = submenu(MenuId::PanelPositionMenu, "Panel Position");
@@ -348,7 +349,7 @@ impl Workbench {
     }
 
     /// auxiliaryBarPart.ts `fillExtraContextMenuActions`; labels show only beside a side activity bar (`canShowLabels`).
-    fn fill_auxiliary_bar_menu(&mut self, actions: &mut Vec<MenuAction>, context: &HashMap<String, Value>) {
+    fn fill_auxiliary_bar_menu(&mut self, actions: &mut Vec<MenuAction>, context: &KeyContext) {
         self.push_views_submenu(Part::AuxiliaryBar, actions);
         let position_actions = menu_actions(&self.menus, MenuId::ActivityBarPositionMenu, context).into_iter().filter(|action| !matches!(action, MenuAction::Separator)).collect();
         let side_bar_left = self.arrangement().side_bar == super::layout::Position::Left;
@@ -687,7 +688,7 @@ impl Workbench {
         });
         self.commands.register(TOGGLE_COMPOSITE_BADGE, |workbench, args, _, cx| {
             let Some(container) = composite_arg(&args).map(composite_container) else { return Outcome::done() };
-            let mut customizations = workbench.view_customizations();
+            let mut customizations = workbench.view_customizations_mut();
             customizations[BADGE_STATES][container] = json!(!workbench.badges_enabled(container));
             workbench.save_view_customizations(&customizations);
             cx.notify();

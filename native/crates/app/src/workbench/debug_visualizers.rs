@@ -15,6 +15,7 @@ use crate::commands::Outcome;
 use crate::contextkey::Expr;
 use crate::debug::session::Variable;
 use crate::menus::{MenuAction, MenuId};
+use crate::contextkey::KeyContext;
 
 /// A variable row: its session, the parent's `variablesReference` and its name.
 pub(super) type RowKey = (String, i64, String);
@@ -124,10 +125,10 @@ impl Workbench {
     }
 
     /// debugContext.ts `getContextForVariable` with the variable's name, value and type.
-    fn visualizer_when_context(&self, row: &RowKey, variable: &Variable, window: &Window) -> HashMap<String, Value> {
+    fn visualizer_when_context(&self, row: &RowKey, variable: &Variable, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
         let menu_row = VariableMenuRow::Variable { menu: MenuId::DebugVariablesContext, session: row.0.clone(), parent_reference: row.1, variable: variable.clone() };
-        self.variable_menu_context(&menu_row, &mut context);
+        self.variable_menu_context(&menu_row, context.keys_mut());
         context.insert("variableName".into(), json!(variable.name));
         context.insert("variableValue".into(), json!(variable.value));
         context.insert("variableType".into(), json!(variable.type_name));

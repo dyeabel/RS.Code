@@ -15,6 +15,7 @@ use crate::editor::minimap::{MinimapSide, MinimapSize};
 use crate::editor::{Position, column_at_visible};
 use crate::menus::{MenuAction, MenuId};
 use crate::workbench::editor_options::CONTEXTMENU;
+use crate::contextkey::KeyContext;
 
 impl Workbench {
     pub(super) fn register_editor_menu_commands(&mut self) {
@@ -110,7 +111,7 @@ impl Workbench {
 
     /// editorGroupView.ts `createEditorActions`' secondary actions: a merge editor's layout items, `MenuId.EditorTitle`
     /// but its `navigation` group, and "Reopen Editor With" last while another editor type can open the resource.
-    fn editor_title_secondary_actions(&mut self, context: &std::collections::HashMap<String, Value>) -> Vec<MenuAction> {
+    fn editor_title_secondary_actions(&mut self, context: &KeyContext) -> Vec<MenuAction> {
         let mut actions = match self.editors.active_merge() {
             Some(_) => self.merge_more_actions(),
             None => Vec::new(),

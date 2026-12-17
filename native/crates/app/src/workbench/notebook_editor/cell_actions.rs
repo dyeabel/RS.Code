@@ -17,6 +17,7 @@ use crate::commands::Outcome;
 use crate::menus::{CommandIcon, MenuAction, MenuId, menu_group_actions};
 use crate::notebook::{self, CODE, MARKUP, NotebookModel, layout, outline};
 use crate::theme::ThemeKind;
+use crate::contextkey::KeyContext;
 
 /// notebookBrowser.ts `KERNEL_EXTENSIONS`: the extension that brings kernels for a notebook type.
 const KERNEL_EXTENSIONS: [(&str, &str); 1] = [("jupyter-notebook", "ms-toolsai.jupyter")];
@@ -26,7 +27,7 @@ fn is_inline(group: &str) -> bool {
 }
 
 /// The title and delete menus of the cell toolbar: interactiveEditor.ts and replEditor.ts use their own.
-fn cell_toolbar_menus(context: &HashMap<String, Value>) -> (MenuId, MenuId) {
+fn cell_toolbar_menus(context: &KeyContext) -> (MenuId, MenuId) {
     match context.get("notebookEditable") == Some(&json!(true)) {
         true => (MenuId::NotebookCellTitle, MenuId::NotebookCellDelete),
         false => (MenuId::InteractiveCellTitle, MenuId::InteractiveCellDelete),
@@ -76,7 +77,7 @@ impl Workbench {
 
     /// The cell toolbar's scoped context keys (cellContextKeys.ts): the row's cell, not the focused one. The toolbar
     /// sits in the notebook editor, so its menus see the editor focused.
-    fn cell_toolbar_context(&self, model: &NotebookModel, row: &CellRow, window: &Window) -> HashMap<String, Value> {
+    fn cell_toolbar_context(&self, model: &NotebookModel, row: &CellRow, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
         let cell = &model.cells[row.index];
         let editable = !self.host.notebooks.interactives.iter().any(|interactive| interactive.notebook == model.uri_string());
@@ -93,7 +94,7 @@ impl Workbench {
             None => "inherit",
         };
         context.insert("notebookCellLineNumbers".into(), json!(line_numbers));
-        self.notebook_kernel_context(model, &mut context);
+        self.notebook_kernel_context(model, context.keys_mut());
         context
     }
 
@@ -278,7 +279,7 @@ impl Workbench {
     }
 
     /// The notebook toolbar's context: the editor focused, as the toolbar is in it.
-    fn notebook_toolbar_context(&self, window: &Window) -> HashMap<String, Value> {
+    fn notebook_toolbar_context(&self, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
         context.insert("notebookEditorFocused".into(), json!(true));
         context

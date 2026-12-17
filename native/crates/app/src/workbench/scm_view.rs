@@ -20,6 +20,7 @@ use crate::main_thread_status_bar::{StatusEntry, set_or_update_entry};
 use crate::menus::{CommandIcon, MenuId};
 use crate::scm::{Group, Provider, Resource, Scm, ScmChange};
 use crate::workbench::host_requests::uri_parts;
+use crate::contextkey::KeyContext;
 
 /// scm.css: list rows are 22px.
 pub(super) const ROW_HEIGHT: f32 = 22.;
@@ -43,8 +44,8 @@ struct ScmRows {
     /// Where the next row starts in the list.
     top: f32,
     view: std::ops::Range<f32>,
-    base_context: HashMap<String, Value>,
-    contexts: HashMap<(u64, Option<u64>, Option<String>), Rc<HashMap<String, Value>>>,
+    base_context: KeyContext,
+    contexts: HashMap<(u64, Option<u64>, Option<String>), Rc<KeyContext>>,
 }
 
 impl ScmRows {
@@ -62,14 +63,14 @@ impl ScmRows {
         self.top += ROW_HEIGHT;
     }
 
-    fn context(&mut self, provider: &Provider, group: Option<&Group>, resource: Option<&Resource>) -> Rc<HashMap<String, Value>> {
+    fn context(&mut self, provider: &Provider, group: Option<&Group>, resource: Option<&Resource>) -> Rc<KeyContext> {
         let key = (provider.handle, group.map(|group| group.handle), resource.and_then(|resource| resource.context_value.clone()));
         let base = &self.base_context;
         self.contexts
             .entry(key)
             .or_insert_with(|| {
                 let mut context = base.clone();
-                insert_scm_context(&mut context, provider, group, resource);
+                insert_scm_context(context.keys_mut(), provider, group, resource);
                 Rc::new(context)
             })
             .clone()
@@ -787,9 +788,9 @@ impl Workbench {
 
     /// The context keys of a resource or group row (`scmProvider`, `scmProviderRootUri`, `scmProviderHasRootUri`,
     /// `scmResourceGroup`, `scmResourceState`), on top of the workbench's.
-    pub(super) fn scm_context(&self, provider: &Provider, group: Option<&Group>, resource: Option<&Resource>, window: &Window) -> HashMap<String, Value> {
+    pub(super) fn scm_context(&self, provider: &Provider, group: Option<&Group>, resource: Option<&Resource>, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
-        insert_scm_context(&mut context, provider, group, resource);
+        insert_scm_context(context.keys_mut(), provider, group, resource);
         context
     }
 
@@ -850,7 +851,7 @@ impl Workbench {
             (false, Some(provider)) => (self.scm_context(provider, None, None, window), vec![Self::provider_arg(provider)]),
             _ => (self.key_context(window), Vec::new()),
         };
-        self.scm_view_context(&mut context);
+        self.scm_view_context(context.keys_mut());
         // paneview.css: a header action is its 20px label and a 4px margin, 24px apart as these 22px buttons 2px apart.
         let inline = self.inline_actions(MenuId::ScmTitle, Some(SCM_CHANGES_VIEW), &context, args.clone(), foreground, cx).gap(px(2.));
         let more = self.scm_more_actions(context, args, foreground, cx);
@@ -968,7 +969,7 @@ impl Workbench {
     }
 
     /// A repository row of the Changes view: the twistie, then `scm_repository_parts` with `MenuId.SCMTitle`.
-    fn scm_repository_row(&self, provider: &Provider, repository_count: usize, context: Rc<HashMap<String, Value>>, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn scm_repository_row(&self, provider: &Provider, repository_count: usize, context: Rc<KeyContext>, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let foreground = self.foreground_or("sideBar.foreground");
         let handle = provider.handle;
         let collapsed = self.scm.collapsed_repositories.contains(&handle);
@@ -1000,7 +1001,7 @@ impl Workbench {
     /// the name (`parent / name` in explorer mode) with a description telling same-named repositories apart,
     /// then the status bar commands and `menu`'s actions, and the count per `scm.providerCountBadge`.
     /// `context` is the provider's (`scm_context` without a group).
-    pub(super) fn scm_repository_parts(&self, provider: &Provider, menu: MenuId, context: Rc<HashMap<String, Value>>, name_weight: gpui::FontWeight, foreground: Rgba, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    pub(super) fn scm_repository_parts(&self, provider: &Provider, menu: MenuId, context: Rc<KeyContext>, name_weight: gpui::FontWeight, foreground: Rgba, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let handle = provider.handle;
         let repositories = self.scm_repositories();
         let icon = match provider.icon.as_deref() {
@@ -1244,7 +1245,7 @@ impl Workbench {
             .child(div().flex_1().h(px(26.)).flex().rounded(px(2.)).bg(background).text_color(foreground).when(!enabled, |button| button.opacity(0.4)).child(main).children(dropdown))
     }
 
-    fn scm_group_row(&self, provider: &Provider, group: &Group, level: usize, context: Rc<HashMap<String, Value>>, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn scm_group_row(&self, provider: &Provider, group: &Group, level: usize, context: Rc<KeyContext>, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let foreground = self.foreground_or("sideBar.foreground");
         let collapsed = self.scm.collapsed.contains(&(provider.handle, group.handle));
         // modernUI padding.css: 2px between a row's inline actions.
@@ -1317,7 +1318,7 @@ impl Workbench {
 
     /// scmViewPane.ts `ResourceRenderer`: file icon, name, the folder as description, inline actions on hover and the
     /// decoration letter from the resource's tooltip and color (git's `letter` via its decoration provider).
-    fn scm_resource_row(&self, provider: &Provider, group: &Group, resource: &Resource, tree_depth: Option<usize>, level: usize, context: Rc<HashMap<String, Value>>, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn scm_resource_row(&self, provider: &Provider, group: &Group, resource: &Resource, tree_depth: Option<usize>, level: usize, context: Rc<KeyContext>, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let foreground = self.foreground_or("sideBar.foreground");
         let path = super::host_requests::uri_parts(&resource.uri).map(|(_, path)| path).unwrap_or_default();
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -1410,7 +1411,7 @@ impl Workbench {
     /// The `inline` group of a menu as icon buttons (`createAndFillInActionBarActions` with `primaryGroup` inline or
     /// navigation): a command's icon, else its title.
     /// In a title, `bar` names the view whose action bar (actionbar.ts) the buttons are items of.
-    pub(in crate::workbench) fn inline_actions(&self, menu: MenuId, bar: Option<&'static str>, context: &HashMap<String, Value>, args: Vec<Value>, foreground: Rgba, cx: &mut Context<Self>) -> Div {
+    pub(in crate::workbench) fn inline_actions(&self, menu: MenuId, bar: Option<&'static str>, context: &KeyContext, args: Vec<Value>, foreground: Rgba, cx: &mut Context<Self>) -> Div {
         let primary = if matches!(menu, MenuId::ScmTitle | MenuId::ScmSourceControlTitle | MenuId::ViewTitle) { "navigation" } else { "inline" };
         let mut items: Vec<&crate::menus::MenuItem> = self.menus.iter().filter(|item| item.menu == menu && item.group == primary && item.when.as_ref().is_none_or(|when| when.evaluate(context))).collect();
         items.sort_by(|a, b| a.order.total_cmp(&b.order).then_with(|| a.title.cmp(&b.title)));
@@ -1445,7 +1446,7 @@ impl Workbench {
 
     /// A submenu as a toolbar button (`SubmenuEntryActionViewItem`): its icon opens the submenu below it, whose
     /// commands get `args`.
-    pub(in crate::workbench) fn submenu_button(&self, submenu: MenuId, icon: Option<&CommandIcon>, title: String, context: HashMap<String, Value>, args: Vec<Value>, foreground: Rgba, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    pub(in crate::workbench) fn submenu_button(&self, submenu: MenuId, icon: Option<&CommandIcon>, title: String, context: KeyContext, args: Vec<Value>, foreground: Rgba, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let bounds = Rc::new(std::cell::Cell::new(Bounds::default()));
         let measured = bounds.clone();
         let key = format!("{submenu:?}-{}", args.first().map(Value::to_string).unwrap_or_default());
@@ -1490,7 +1491,7 @@ impl Workbench {
     /// a chevron that opens the submenu. None when the submenu has no commands. With `exclude_primary`
     /// (`excludePrimaryActionFromDropdown`, no `togglePrimaryAction`) the first command stays the primary, the dropdown
     /// leaves it out, and a checked primary paints `actionBar.toggledBackground` across both parts.
-    pub(in crate::workbench) fn split_button(&self, submenu: MenuId, submenu_title: String, exclude_primary: bool, context: &HashMap<String, Value>, args: Vec<Value>, foreground: Rgba, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+    pub(in crate::workbench) fn split_button(&self, submenu: MenuId, submenu_title: String, exclude_primary: bool, context: &KeyContext, args: Vec<Value>, foreground: Rgba, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let actions = crate::menus::menu_actions(&self.menus, submenu, context);
         let storage_key = format!("{submenu:?}_lastActionId");
         let last = (!exclude_primary).then(|| self.workspace_storage.lock().unwrap().get(&storage_key).map(str::to_string)).flatten();

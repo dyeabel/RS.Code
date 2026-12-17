@@ -16,6 +16,7 @@ use super::Workbench;
 use super::search_view::SideBarView;
 use crate::command_palette::MenuItem;
 use crate::commands::Outcome;
+use crate::contextkey::KeyContext;
 use crate::editor::TextDocument;
 use crate::keybindings::{self, Chord, Item, Resolution, Resolver};
 use crate::system_wide_keybindings::{HotKeys, SystemWide};
@@ -496,17 +497,18 @@ impl Workbench {
     /// `key_context` with `listScrollAtBoundary`, which only keybindings read (listCommands.ts,
     /// widgetNavigationCommands.ts). A draw that read it would depend on the focused list's scroll offset, so every
     /// part that evaluates a menu's `when` drew again on each frame of an Explorer scroll.
-    pub fn keybinding_context(&self, window: &Window) -> HashMap<String, Value> {
+    pub fn keybinding_context(&self, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
-        self.list_scroll_context(window, &mut context);
+        self.list_scroll_context(window, context.keys_mut());
         context
     }
 
     /// The context keys the keybindings' `when` clauses see: the keys extensions set, then the focused part's.
-    pub fn key_context(&self, window: &Window) -> HashMap<String, Value> {
-        let mut context = self.settings.lock().unwrap().configuration.context_keys();
+    pub fn key_context(&self, window: &Window) -> KeyContext {
+        let config = self.settings.lock().unwrap().configuration.shared_context_keys();
+        let mut context = HashMap::new();
         context.insert("isEditContextSupported".into(), json!(crate::webview::EDIT_CONTEXT_SUPPORTED));
-        context.extend(self.context_keys.clone());
+        context.extend(self.context_keys.iter().map(|(key, value)| (key.clone(), value.clone())));
         // update.ts CONTEXT_UPDATE_STATE.
         context.insert("updateState".into(), json!(self.update_state.type_name()));
         // update.ts MAJOR_MINOR_UPDATE_AVAILABLE, set while an update is ready.
@@ -751,7 +753,7 @@ impl Workbench {
         self.task_context(&mut context);
         self.timeline_context(window, &mut context);
         self.accessibility_context(&mut context);
-        context
+        KeyContext::new(context, config)
     }
 
     /// `openGlobalKeybindingSettings(textual: true)`: opens keybindings.json, created with upstream's header first;

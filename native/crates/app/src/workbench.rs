@@ -564,6 +564,8 @@ pub struct Workbench {
     editor_type_controls: std::cell::RefCell<HashMap<u32, (String, Option<editor_type_picker::EditorTypes>)>>,
     /// The previous session's custom editors (contributedCustomEditors.ts memento) until the extensions register theirs.
     memento_custom_editors: Option<Vec<custom_editors::Contribution>>,
+    /// `custom_editor_contributions` and the extensions they were read from.
+    scanned_custom_editors: std::cell::RefCell<Option<(Vec<(String, std::sync::Arc<Value>)>, Vec<custom_editors::Contribution>)>>,
     pub scm: scm_view::ScmView,
     timeline: timeline_view::TimelineView,
     scm_graph: scm_graph_view::ScmGraph,
@@ -615,7 +617,7 @@ pub struct Workbench {
     /// StorageScope.WORKSPACE of the opened folder, shared with the extension host's MainThreadStorage.
     pub(crate) workspace_storage: Arc<Mutex<Storage>>,
     /// `view_customizations` parsed from the stored text it was parsed from.
-    view_customizations_parsed: std::cell::RefCell<Option<(Option<String>, Value)>>,
+    view_customizations_parsed: std::cell::RefCell<Option<(Option<String>, std::sync::Arc<Value>)>>,
     pub(crate) user_data_profiles: user_data_profile::UserDataProfiles,
     icon_select: icon_select_box::IconSelect,
     /// The terminal Appearance item or panel the context menu shows.
@@ -988,6 +990,7 @@ impl Workbench {
             notebook_variables: Default::default(),
             editor_type_controls: Default::default(),
             memento_custom_editors: None,
+            scanned_custom_editors: Default::default(),
             scm: scm_view::ScmView::new(cx),
             timeline: timeline_view::TimelineView::new(cx),
             scm_graph: Default::default(),

@@ -82,7 +82,7 @@ enum Destination {
 
 impl Workbench {
     /// `views.customizations` with its three maps, as `getStoredViewCustomizationsValue` parses it.
-    pub(super) fn view_customizations(&self) -> Value {
+    pub(super) fn view_customizations(&self) -> std::sync::Arc<Value> {
         let storage = self.profile_storage.lock().unwrap();
         let text = storage.get(VIEWS_CUSTOMIZATIONS_KEY);
         // Read for every view on every frame: parsed again only when the stored text changes.
@@ -99,8 +99,14 @@ impl Workbench {
                 customizations[key] = json!({});
             }
         }
+        let customizations = std::sync::Arc::new(customizations);
         *parsed = Some((text.map(str::to_string), customizations.clone()));
         customizations
+    }
+
+    /// `view_customizations` to change and save.
+    pub(super) fn view_customizations_mut(&self) -> Value {
+        Value::clone(&self.view_customizations())
     }
 
     pub(super) fn save_view_customizations(&self, customizations: &Value) {
@@ -278,7 +284,7 @@ impl Workbench {
         if from == container {
             return;
         }
-        let mut customizations = self.view_customizations();
+        let mut customizations = self.view_customizations_mut();
         let locations = customizations["viewLocations"].as_object_mut().expect("normalized above");
         match container == view.default_container {
             true => drop(locations.remove(view.id)),
@@ -311,7 +317,7 @@ impl Workbench {
     /// `moveViewToLocation`: a new generated container in the part, the view moved into it.
     pub(super) fn move_view_to_location(&mut self, view: &str, part: Part, cx: &mut Context<Self>) -> &'static str {
         let id = static_id(&format!("{GENERATED_PREFIX}.{}.{}", location_name(part), crate::debug::generate_uuid()));
-        let mut customizations = self.view_customizations();
+        let mut customizations = self.view_customizations_mut();
         customizations["viewContainerLocations"][id] = json!(location_code(part));
         self.save_view_customizations(&customizations);
         self.move_view_to_container(view, id, cx);

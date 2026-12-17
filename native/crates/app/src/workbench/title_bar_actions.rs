@@ -1,16 +1,16 @@
 //! titlebarActions.ts: the `ToggleTitleBarConfigAction`s, and the title bar's context menus with window.ts
 //! `provideCustomTitleContextMenu`.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{Bounds, Context, Div, InteractiveElement, Pixels, Point, Rgba, Size, Stateful, Window};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::Workbench;
 use crate::commands::Outcome;
 use crate::contextkey;
 use crate::menus::{EDITOR_ACTIONS_TOGGLE, Entry, MenuAction, MenuId, MenuItem, TITLE_BAR_TOGGLES, compare_menu_items, menu_actions, menu_group_actions};
+use crate::contextkey::KeyContext;
 
 const REVEAL_PATH_COMMAND: &str = "workbench.action.revealPathInFinder";
 /// The command center's one item, `CommandCenterCenter`.
@@ -96,11 +96,11 @@ impl Workbench {
     }
 
     /// `MenuId.TitleBar`'s groups but `0_leading` and `navigation`, which go to the toolbar's overflow.
-    pub(super) fn title_bar_global_secondary_actions(&self, context: &HashMap<String, Value>) -> Vec<MenuAction> {
+    pub(super) fn title_bar_global_secondary_actions(&self, context: &KeyContext) -> Vec<MenuAction> {
         menu_group_actions(&self.menus, MenuId::TitleBar, context, |group| group != TITLE_BAR_LEADING_GROUP && group != "navigation")
     }
 
-    fn title_bar_context(&self, window: &Window) -> HashMap<String, Value> {
+    fn title_bar_context(&self, window: &Window) -> KeyContext {
         let mut context = self.key_context(window);
         for (setting, ..) in TITLE_BAR_TOGGLES {
             context.insert(format!("config.{setting}"), self.setting(setting));

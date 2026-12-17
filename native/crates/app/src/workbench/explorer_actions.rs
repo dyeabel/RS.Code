@@ -346,7 +346,10 @@ impl Workbench {
         context.insert("foldersViewVisible".into(), json!(true));
         // The electron-browser externalTerminal contribution registers `terminal.explorerKind`, default `integrated`;
         // core-settings.json holds the browser registry, without it.
-        context.entry("config.terminal.explorerKind".into()).or_insert(json!("integrated"));
+        // The keys are set over the configuration's (`KeyContext`), so the default only stands in for a missing setting.
+        if !self.settings.lock().unwrap().configuration.shared_context_keys().contains_key("config.terminal.explorerKind") {
+            context.entry("config.terminal.explorerKind".into()).or_insert(json!("integrated"));
+        }
         context.insert("filesExplorerFocus".into(), json!(focused));
         context.insert("explorerViewletFocus".into(), json!(focused));
         // The Explorer is the only view of the side bar.

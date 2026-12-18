@@ -488,11 +488,16 @@ fn instruction_text(instruction: &Value) -> String {
     text
 }
 
-/// `getUriFromSource` for a file: an absolute path or a `file:` URI.
+/// `getUriFromSource` for a file: a `file` URI string (`isUriString`, then `URI.parse` and its `fsPath`, which decodes
+/// `%XX` and makes `/c:/a` the drive path `c:\a` on Windows) or an absolute path.
 fn source_path(instruction: &Value) -> Option<PathBuf> {
     let path = instruction["location"]["path"].as_str()?;
-    let path = PathBuf::from(path.strip_prefix("file://").unwrap_or(path));
-    path.is_absolute().then_some(path)
+    if path.split_once(':').is_some_and(|(scheme, _)| crate::debug::session::is_uri_scheme(scheme)) {
+        let uri = crate::uri::Uri::parse(path).ok()?;
+        return (uri.scheme == "file").then(|| PathBuf::from(uri.fs_path()));
+    }
+    // path.isAbsolute: node's win32.isAbsolute counts a rooted `\a\b.c`, Path::is_absolute does not.
+    Path::new(path).has_root().then(|| PathBuf::from(path))
 }
 
 /// The lines of each source file the instructions name.
@@ -520,6 +525,22 @@ mod tests {
         }));
         assert_eq!(instruction_not_available(), "Dezasemblacja niedostępna.");
         assert_eq!(instruction_text(&json!({ "instruction": "push rbp" })), "push rbp");
+    }
+
+    #[test]
+    fn an_instruction_source_is_a_file_uri_or_an_absolute_path() {
+        // debugSource.ts `getUriFromSource`: `URI.parse(path).fsPath` for a URI string, the path when absolute.
+        let source = |path: &str| source_path(&json!({ "location": { "path": path } }));
+        if cfg!(windows) {
+            assert_eq!(source("file:///c%3A/src/main%20loop.c"), Some(PathBuf::from(r"c:\src\main loop.c")));
+            assert_eq!(source("file:///C:/src/main.c"), Some(PathBuf::from(r"c:\src\main.c")));
+            assert_eq!(source(r"C:\src\main.c"), Some(PathBuf::from(r"C:\src\main.c")));
+        } else {
+            assert_eq!(source("file:///src/main%20loop.c"), Some(PathBuf::from("/src/main loop.c")));
+            assert_eq!(source("/src/main.c"), Some(PathBuf::from("/src/main.c")));
+        }
+        assert_eq!(source("vscode-remote://host/src/main.c"), None);
+        assert_eq!(source("src/main.c"), None);
     }
 
     #[test]

@@ -166,21 +166,6 @@ impl WindowsWindowInner {
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
-            WM_WINDOWPOSCHANGED if lparam.0 != 0 => {
-                // WM_SHOWWINDOW runs before WS_VISIBLE is set. Re-arm after the show
-                // commits, even for SW_SHOWNA and a hide/show in one UI turn.
-                // SAFETY: WM_WINDOWPOSCHANGED supplies a WINDOWPOS for this dispatch.
-                let position = unsafe { &*(lparam.0 as *const WINDOWPOS) };
-                if position.flags.contains(SWP_SHOWWINDOW)
-                    || position.flags.contains(SWP_HIDEWINDOW)
-                {
-                    self.report_visibility();
-                }
-                if position.flags.contains(SWP_SHOWWINDOW) {
-                    self.state.fast_frame_request.resume();
-                }
-                None // DefWindowProc still needs to deliver WM_SIZE and WM_MOVE.
-            }
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
@@ -897,16 +882,6 @@ impl WindowsWindowInner {
                     func(activated);
                     this.state.callbacks.active_status_change.set(Some(func));
                 }
-                // Activation can reach a previously hidden window before the
-                // uncloak event. Normal invalidations cannot resume it.
-                if activated
-                    && (this.state.fast_frame_request.is_suspended()
-                        || this.state.last_visibility.get() == Some(WindowVisibility::Hidden))
-                    && !this.destroyed.get()
-                    && this.visibility().is_visible()
-                {
-                    this.state.fast_frame_request.resume();
-                }
             })
             .detach();
 
@@ -1204,12 +1179,6 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
-        // A caption button's press counts whoever handles the event: the app may take it to dismiss a hover or a
-        // popup, and the release must still minimize, maximize or close.
-        let caption_button = matches!(wparam.0 as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
-        if button == MouseButton::Left && caption_button {
-            self.state.nc_button_pressed.set(Some(wparam.0 as u32));
-        }
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
             let mut cursor_point = POINT {
@@ -1237,7 +1206,17 @@ impl WindowsWindowInner {
         };
 
         // Since these are handled in handle_nc_mouse_up_msg we must prevent the default window proc
-        (button == MouseButton::Left && caption_button).then_some(0)
+        if button == MouseButton::Left {
+            match wparam.0 as u32 {
+                HTMINBUTTON => self.state.nc_button_pressed.set(Some(HTMINBUTTON)),
+                HTMAXBUTTON => self.state.nc_button_pressed.set(Some(HTMAXBUTTON)),
+                HTCLOSE => self.state.nc_button_pressed.set(Some(HTCLOSE)),
+                _ => return None,
+            };
+            Some(0)
+        } else {
+            None
+        }
     }
 
     fn handle_nc_mouse_up_msg(
@@ -1247,7 +1226,6 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
-        let last_pressed = self.state.nc_button_pressed.take();
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
 
@@ -1265,13 +1243,13 @@ impl WindowsWindowInner {
             let handled = !func(input).propagate;
             self.state.callbacks.input.set(Some(func));
 
-            // A release on the caption button that was pressed acts below, whoever handled the event.
-            if handled && last_pressed.is_none_or(|pressed| pressed != wparam.0 as u32) {
+            if handled {
                 return Some(0);
             }
         } else {
         }
 
+        let last_pressed = self.state.nc_button_pressed.take();
         if button == MouseButton::Left
             && let Some(last_pressed) = last_pressed
         {
@@ -1458,12 +1436,15 @@ impl WindowsWindowInner {
     ) -> Option<isize> {
         self.report_visibility();
         if wparam.0 == 1 {
+            self.state.fast_frame_request.wake_for_frame();
             self.draw_window(handle, false);
         }
         None
     }
 
-    /// The worker already handled this transition. Only notify observers here.
+    /// The vsync thread saw the window become presentable or stop being so.
+    /// Cloaking, e.g. switching virtual desktops, sends the window no message
+    /// of its own.
     fn handle_presentability_changed(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
         if wparam.0 != self.validation_number {
             return None;
@@ -1476,7 +1457,7 @@ impl WindowsWindowInner {
     // `ShowWindow` from an action handler), so deliver observers after that
     // update completes, as activation does. The state is read at delivery so
     // a burst of messages collapses to the final value.
-    pub(crate) fn report_visibility(self: &Rc<Self>) {
+    fn report_visibility(self: &Rc<Self>) {
         if self.state.last_visibility.get().is_none() {
             return;
         }
@@ -1846,7 +1827,12 @@ fn parse_normal_key(
 ) -> Option<(Keystroke, bool)> {
     let (key_char, prefer_character_input) = process_key(vkey, lparam.hiword());
 
-    let key = parse_immutable(vkey).or_else(|| {
+    // with Ctrl/Alt/Win a numpad digit is `numpadN` (VS Code's ctrl+numpad0 is not ctrl+0); plain it still types.
+    let numpad = match vkey.0 {
+        0x60..=0x69 if modifiers.control || modifiers.alt || modifiers.platform => Some(format!("numpad{}", vkey.0 - 0x60)),
+        _ => None,
+    };
+    let key = numpad.or_else(|| parse_immutable(vkey)).or_else(|| {
         let scan_code = lparam.hiword() & 0xFF;
         get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
     })?;
@@ -2053,6 +2039,31 @@ mod tests {
         Foundation::{E_NOINTERFACE, LPARAM},
         UI::WindowsAndMessaging::{OBJID_CLIENT, OBJID_TITLEBAR},
     };
+
+    #[test]
+    fn modified_numpad_digits_keep_their_key_identity() {
+        use gpui::Modifiers;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_0, VK_NUMPAD0};
+
+        for digit in 0..10 {
+            let numpad = VIRTUAL_KEY(VK_NUMPAD0.0 + digit);
+            for modifiers in [
+                Modifiers { control: true, ..Default::default() },
+                Modifiers { alt: true, ..Default::default() },
+                Modifiers { platform: true, ..Default::default() },
+            ] {
+                let (stroke, _) = super::parse_normal_key(numpad, LPARAM(0), modifiers).unwrap();
+                assert_eq!(stroke.key, format!("numpad{digit}"));
+                assert_eq!(stroke.modifiers, modifiers);
+            }
+            let (plain, _) = super::parse_normal_key(numpad, LPARAM(0), Modifiers::default()).unwrap();
+            assert_eq!(plain.key, digit.to_string());
+            let top_row = VIRTUAL_KEY(VK_0.0 + digit);
+            let ctrl = Modifiers { control: true, ..Default::default() };
+            let (regular, _) = super::parse_normal_key(top_row, LPARAM(0), ctrl).unwrap();
+            assert_eq!(regular.key, digit.to_string());
+        }
+    }
 
     #[test]
     fn test_hidden_titlebar_suppresses_native_titlebar_getobject() {

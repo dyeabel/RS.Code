@@ -3,11 +3,9 @@
 //! ending with it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use config::workspace::Workspace;
-use exthost::Waker;
+use exthost::HostShutdown;
 use exthost::extension_development::{ExtensionDevelopment, ExtensionHostDebug};
 use futures::channel::oneshot;
 use gpui::{App, Context, Window, WindowHandle};
@@ -63,14 +61,6 @@ impl Workbench {
                 Outcome::done()
             });
         }
-        // windowActions.ts zoom: registered so keybindings/menu entries do not fail with "command not found".
-        // Window-wide zoom (`window.zoomLevel`) is n/a by decision (GPUI has no window-wide scale outside test builds).
-        for id in ["workbench.action.zoomIn", "workbench.action.zoomOut", "workbench.action.zoomReset"] {
-            self.commands.register(id, |workbench, _, _, _| {
-                workbench.notify_warning("Window zoom is not supported in RSCode yet.");
-                Outcome::done()
-            });
-        }
         self.commands.register("workbench.action.switchWindow", |workbench, _, window, cx| {
             workbench.show_switch_window(window, cx);
             Outcome::done()
@@ -89,16 +79,6 @@ impl Workbench {
 
     /// window.ts `vscode:showResolveShellEnvError`: the error of resolving the login shell's environment at startup.
     pub fn show_resolve_shell_env_error(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
-        // Shell resolution precedes nls::init. Translate only shellEnv.ts's two wrappers here, leaving the OS error intact.
-        let message = match message.strip_prefix("Unable to resolve your shell environment: ") {
-            Some(detail) => crate::nls::localize_args("vs/platform/shell/node/shellEnv#resolveShellEnvError", "Unable to resolve your shell environment: {0}", &[detail]),
-            None if message == "Unable to resolve your shell environment in a reasonable time. Please review your shell configuration and restart." => crate::nls::localize_key(
-                Some("vs/platform/shell/node/shellEnv#resolveShellEnvTimeout"),
-                "Unable to resolve your shell environment in a reasonable time. Please review your shell configuration and restart.",
-            )
-            .into_owned(),
-            None => message,
-        };
         let reply = self.prompt_notification(
             crate::notifications::Severity::Error,
             message,
@@ -122,12 +102,16 @@ impl Workbench {
 
     /// The window's extension host session ends once the workbench is released (its window closed); `ended` answers
     /// when the session thread is done with the window's storage.
-    pub fn watch_session_end(&mut self, closed: Arc<AtomicBool>, waker: Waker, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {
-        cx.on_release(move |_, _| {
-            closed.store(true, Ordering::Relaxed);
-            waker.wake();
-        })
-        .detach();
+    pub fn watch_session_end(&mut self, shutdown: HostShutdown, ended: oneshot::Receiver<()>, cx: &mut Context<Self>) {
+        if let Some(previous) = self.lifecycle.host_shutdown.replace(shutdown) {
+            previous.close();
+        } else {
+            cx.on_release(|workbench, _| {
+                if let Some(host) = &workbench.lifecycle.host_shutdown {
+                    host.close();
+                }
+            }).detach();
+        }
         self.lifecycle.session_ended = Some(ended);
     }
 

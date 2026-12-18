@@ -40,14 +40,19 @@ struct ExtensionProvider {
     capabilities: u32,
 }
 
+struct WorkspaceFileWatch {
+    path: PathBuf,
+    has_fallback: bool,
+}
+
 pub struct MainThreadFiles {
     /// Extensions' uncorrelated watches outside the workspace folders; `None` when the system refused a watcher
     /// (inotify `max_user_instances`), and the session goes on unwatched.
     watcher: Option<Watcher>,
     /// The window's workspace changes (`FileChanges`), forwarded as uncorrelated `file` events.
     workspace_changes: FileChangesSubscription,
-    /// Flat file requests served by the window, retained until `$unwatch` in case its coverage stops.
-    reused: HashMap<u64, PathBuf>,
+    /// Requests that reused the workspace stream, retained until `$unwatch` across coverage changes.
+    reused: HashMap<u64, WorkspaceFileWatch>,
     /// Correlated extension watchers and `vscode-userdata` watchers each get their own, so their events carry the
     /// session and the scheme.
     correlated: HashMap<u64, Watcher>,
@@ -119,21 +124,10 @@ impl MainThreadFiles {
     /// The `$onFileEvent` arguments of the disk changes seen since the last call.
     pub fn take_events(&mut self) -> Vec<Value> {
         let mut events = Vec::new();
+        let mut coverage_changed = false;
         while let Ok((session, scheme, changes)) = self.receiver.try_recv() {
             if changes.is_empty() {
-                // parcelWatcher.ts `onDidStop`: the workspace watcher was replaced or lost a root. Recheck on
-                // the session thread, not the window or notify thread, before falling back to an explicit watch.
-                if let Some(watcher) = &mut self.watcher {
-                    self.reused.retain(|&id, path| {
-                        if self.workspace_changes.covers_file(path) {
-                            return true;
-                        }
-                        if let Err(error) = watcher.watch(id, path, false, &[]) {
-                            eprintln!("[File Watcher] {}: {error}", path.display());
-                        }
-                        false
-                    });
-                }
+                coverage_changed = true;
                 continue;
             }
             let to_uri = |change: &Change| match scheme {
@@ -146,6 +140,22 @@ impl MainThreadFiles {
                 event["session"] = session;
             }
             events.push(event);
+        }
+        // A replacement may stop and start several roots before the session wakes.
+        if coverage_changed && let Some(watcher) = &mut self.watcher {
+            for (&id, request) in &mut self.reused {
+                let covered = self.workspace_changes.covers_file(&request.path);
+                if covered && request.has_fallback {
+                    watcher.unwatch(id);
+                    request.has_fallback = false;
+                } else if !covered && !request.has_fallback {
+                    // Watcher retains the request even if starting its suspension poller fails.
+                    if let Err(error) = watcher.watch(id, &request.path, false, &[]) {
+                        eprintln!("[File Watcher] {}: {error}", request.path.display());
+                    }
+                    request.has_fallback = true;
+                }
+            }
         }
         events
     }
@@ -315,7 +325,7 @@ fn watch(fs: &mut Providers, session: &Value, uri: &Value, options: &Value, corr
         })
     } else if !recursive && excludes.is_empty() && main_thread.workspace_changes.covers_file(&path) {
         // nodejsWatcherLib.ts `doWatchWithExistingWatcher`: uncorrelated changes already arrive via `$onFileEvent`.
-        main_thread.reused.insert(watch_session, path);
+        main_thread.reused.insert(watch_session, WorkspaceFileWatch { path, has_fallback: false });
         return;
     } else if let Some(watcher) = &mut main_thread.watcher {
         watcher.watch(watch_session, &path, recursive, &excludes)
@@ -759,7 +769,44 @@ mod tests {
         drop(window);
         let main = files(&mut session);
         main.take_events();
-        assert_eq!(main.watcher.as_ref().unwrap().roots(), [file]);
+        assert_eq!(main.watcher.as_ref().unwrap().roots(), std::slice::from_ref(&file));
+        std::fs::write(&file, "export const card = 3;").unwrap();
+        let (id, scheme, batch) = main.receiver.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!((id, scheme), (None, "file"));
+        assert!(batch.iter().any(|change| change.path == file));
+
+        let publisher = changes.clone();
+        let mut replacement = Watcher::new(move |batch| publisher.publish(&batch)).unwrap();
+        replacement.watch(2, &folder, true, &[]).unwrap();
+        changes.set_workspace_watcher(&replacement);
+        main.take_events();
+        assert!(main.watcher.as_ref().unwrap().roots().is_empty(), "fallback survived restored workspace coverage");
+
+        // Drain FSEvents' startup batch before measuring a single write. Count the URIs
+        // in outgoing `$onFileEvent` arguments across batches from both possible sources.
+        std::thread::sleep(Duration::from_millis(400));
+        main.take_events();
+        std::fs::write(&file, "export const card = 4;").unwrap();
+        let wanted = file_uri(&file);
+        let mut changed = 0;
+        let mut deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            for event in main.take_events() {
+                let hits = event["changed"].as_array().unwrap().iter().filter(|uri| **uri == wanted).count();
+                if hits > 0 && changed == 0 {
+                    deadline = std::time::Instant::now() + Duration::from_millis(400);
+                }
+                changed += hits;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(changed, 1, "changed URIs for one write after workspace coverage returned");
+
+        assert!(matches!(serve(&mut session, 4, "$unwatch", &[Arg::Json(json!(7))]), Message::ReplyOk { .. }));
+        drop(replacement);
+        let main = files(&mut session);
+        main.take_events();
+        assert!(main.watcher.as_ref().unwrap().roots().is_empty());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

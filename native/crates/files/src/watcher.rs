@@ -148,10 +148,11 @@ impl FileChanges {
         if let Some(target) = watcher.restart_target.get() {
             let _ = target.workspace_changes.set(Arc::downgrade(&self.0));
         }
+        self.publish(&[]);
     }
 
     /// `listener` hears every later `publish` until the subscription drops. An empty batch signals that coverage
-    /// may have gone away (parcelWatcher.ts `onDidStop`). It runs on the publisher's thread, the
+    /// may have changed (a workspace watcher starts, stops or recovers). It runs on the publisher's thread, the
     /// watcher's: it must not block or call back into the watcher.
     pub fn subscribe(&self, listener: impl Fn(&[Change]) + Send + Sync + 'static) -> FileChangesSubscription {
         let mut subscribers = self.0.lock().unwrap();
@@ -286,6 +287,9 @@ impl Watcher {
         watches.insert(id, watch);
         // POLLER is locked before a watcher's watches, never after.
         drop(watches);
+        if recursive && started == Started::Registered {
+            self.polled().coverage_changed(false);
+        }
         if started.is_suspended() {
             poll_suspended(self.polled())?;
         }
@@ -361,9 +365,10 @@ impl Polled {
         if dropped {
             let mut subscribers = changes.lock().unwrap();
             // A replacement may have already taken over the window's stream.
-            if subscribers.workspace.ptr_eq(&self.watches) {
-                subscribers.workspace = Weak::new();
+            if !subscribers.workspace.ptr_eq(&self.watches) {
+                return;
             }
+            subscribers.workspace = Weak::new();
         }
         FileChanges(changes).publish(&[]);
     }
@@ -423,15 +428,21 @@ fn resume_appeared(polled: &Polled) -> bool {
     appeared.sort_by_key(|id| watches[id].root.as_os_str().len());
     let mut fs_events = fs_events.lock().unwrap();
     let mut added = Vec::new();
+    let mut restored_coverage = false;
     for id in appeared {
         // A path a registered recursive watch covers now: that watch has delivered its `Added`.
-        if restart_watch(&mut fs_events, &mut watches, id, &errors, &recursive_roots) != Started::Covered {
+        let started = restart_watch(&mut fs_events, &mut watches, id, &errors, &recursive_roots);
+        restored_coverage |= started == Started::Registered && watches[&id].recursive;
+        if started != Started::Covered {
             added.push(Change { path: watches[&id].root.clone(), kind: ChangeType::Added });
         }
     }
     drop(fs_events);
     let polling = watches.values().any(|watch| watch.suspended);
     drop(watches);
+    if restored_coverage {
+        polled.coverage_changed(false);
+    }
     if !added.is_empty()
         && let Some(on_changes) = &*on_changes.lock().unwrap()
     {
@@ -706,8 +717,8 @@ impl Handler {
         }
         drop(fs_events);
         drop(watches);
+        polled.coverage_changed(false);
         if suspended {
-            polled.coverage_changed(false);
             if let Err(error) = poll_suspended(polled.clone()) {
                 eprintln!("[File Watcher] {error}");
             }
@@ -1654,7 +1665,15 @@ mod tests {
         let (sender, receiver) = channel();
         let mut watcher = Watcher::new(move |changes| sender.send(changes).unwrap()).unwrap();
         watcher.watch(1, &dir, true, &[]).unwrap();
+        let changes = FileChanges::default();
+        changes.set_workspace_watcher(&watcher);
+        let (restored, coverage) = channel();
+        let _subscription = changes.subscribe(move |batch| {
+            assert!(batch.is_empty());
+            let _ = restored.send(());
+        });
         std::fs::create_dir_all(&dir).unwrap();
+        coverage.recv_timeout(Duration::from_secs(3)).expect("resuming the recursive watch publishes its coverage");
         let mut seen = Vec::new();
         while let Ok(changes) = receiver.recv_timeout(Duration::from_secs(3)) {
             seen.extend(changes);

@@ -246,17 +246,37 @@ fn read_colors(path: &Path, colors: &mut HashMap<String, Rgba>, token_colors: &m
         Value::Array(rules) => token_colors.extend(rules.iter().cloned()),
         Value::String(file) => read_syntax_tokens(&path.parent().unwrap().join(file), colors, token_colors)?,
         Value::Null => {}
-        _ => anyhow::bail!("Problem parsing color theme file: {}. Property 'tokenColors' should be either an array specifying colors or a path to a TextMate theme file", path.display()),
+        _ => anyhow::bail!(crate::nls::localize_args(
+            "vs/workbench/services/themes/common/colorThemeData#error.invalidformat.tokenColors",
+            "Problem parsing color theme file: {0}. Property 'tokenColors' should be either an array specifying colors or a path to a TextMate theme file",
+            &[&path.display().to_string()],
+        )),
     }
     Ok(())
 }
 
 /// `_loadSyntaxTokens`: the `settings` rules of a .tmTheme plist.
 fn read_syntax_tokens(path: &Path, colors: &mut HashMap<String, Rgba>, token_colors: &mut Vec<Value>) -> anyhow::Result<()> {
-    let content = std::fs::read_to_string(path).with_context(|| format!("Problems loading tmTheme file {}", path.display()))?;
-    let theme = textmate::plist::parse(&content).map_err(|error| anyhow::anyhow!("Problems parsing tmTheme file: {error}"))?;
+    let content = std::fs::read_to_string(path).map_err(|error| {
+        anyhow::anyhow!(crate::nls::localize_args(
+            "vs/workbench/services/themes/common/colorThemeData#error.cannotload",
+            "Problems loading tmTheme file {0}: {1}",
+            &[&path.display().to_string(), &error.to_string()],
+        ))
+    })?;
+    let theme = textmate::plist::parse(&content).map_err(|error| {
+        anyhow::anyhow!(crate::nls::localize_args(
+            "vs/workbench/services/themes/common/colorThemeData#error.cannotparse",
+            "Problems parsing tmTheme file: {0}",
+            &[&error.to_string()],
+        ))
+    })?;
     let Some(settings) = theme["settings"].as_array() else {
-        anyhow::bail!("Problem parsing tmTheme file: {}. 'settings' is not array.", path.display());
+        anyhow::bail!(crate::nls::localize_args(
+            "vs/workbench/services/themes/common/colorThemeData#error.plist.invalidformat",
+            "Problem parsing tmTheme file: {0}. 'settings' is not array.",
+            &[&path.display().to_string()],
+        ));
     };
     convert_settings(settings, colors, token_colors);
     Ok(())
@@ -2511,5 +2531,38 @@ mod tests {
         assert_eq!([theme.color("editor.background"), theme.theme_color("editor.background")].map(|color| hex(color.unwrap())), ["#123456ff", "#202020ff"]);
         theme.set_customizations(&json!({ "editor.background": "default" }), &json!({}));
         assert_eq!([theme.color("editor.background"), theme.theme_color("editor.background")].map(|color| hex(color.unwrap())), ["#1e1e1eff", "#202020ff"]);
+    }
+
+    /// colorThemeData.ts `error.invalidformat.tokenColors`, `error.cannotparse`, `error.plist.invalidformat` and
+    /// `error.cannotload` of a theme that cannot be read.
+    #[test]
+    fn theme_parse_errors_follow_the_display_language_pack() {
+        let _pack = crate::nls::test_pack::set(json!({
+            "vs/workbench/services/themes/common/colorThemeData": {
+                "error.invalidformat.tokenColors": "Problem beim Parsen der Farbdesign-Datei: {0}. Die Eigenschaft 'tokenColors' sollte entweder ein Array mit Farben oder ein Pfad zu einer TextMate-Designdatei sein",
+                "error.cannotparse": "Probleme beim Parsen der tmTheme-Datei: {0}",
+                "error.plist.invalidformat": "Problem beim Parsen der tmTheme-Datei: {0}. 'settings' ist kein Array.",
+                "error.cannotload": "Probleme beim Laden der tmTheme-Datei {0}: {1}",
+            },
+        }));
+        let folder = std::env::temp_dir().join(format!("rscode-theme-errors-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("themes")).unwrap();
+        let themes = r#"[{ "id": "Bad", "label": "Bad", "uiTheme": "vs-dark", "path": "./themes/bad.json" }, { "id": "BadPlist", "label": "BadPlist", "uiTheme": "vs-dark", "path": "./themes/plain.tmTheme" }, { "id": "BadXml", "label": "BadXml", "uiTheme": "vs-dark", "path": "./themes/broken.tmTheme" }, { "id": "Missing", "label": "Missing", "uiTheme": "vs-dark", "path": "./themes/missing.json" }]"#;
+        std::fs::write(folder.join("package.json"), format!(r#"{{ "name": "t", "publisher": "p", "version": "1.0.0", "engines": {{ "vscode": "*" }}, "contributes": {{ "themes": {themes} }} }}"#)).unwrap();
+        std::fs::write(folder.join("themes/bad.json"), r#"{ "colors": {}, "tokenColors": 5 }"#).unwrap();
+        std::fs::write(folder.join("themes/plain.tmTheme"), r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>name</key><string>x</string></dict></plist>"#).unwrap();
+        std::fs::write(folder.join("themes/broken.tmTheme"), "not a plist").unwrap();
+        std::fs::write(folder.join("themes/missing.json"), r#"{ "colors": {}, "tokenColors": "./gone.tmTheme" }"#).unwrap();
+        let extension = scan_extension(&folder, false).unwrap();
+        let message = |id: &str| match load_theme(std::slice::from_ref(&extension), id) {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("{id} loads"),
+        };
+        assert!(message("Bad").starts_with("Problem beim Parsen der Farbdesign-Datei: "), "{}", message("Bad"));
+        assert!(message("BadPlist").starts_with("Problem beim Parsen der tmTheme-Datei: "), "{}", message("BadPlist"));
+        assert!(message("BadXml").starts_with("Probleme beim Parsen der tmTheme-Datei: "), "{}", message("BadXml"));
+        assert!(message("Missing").starts_with("Probleme beim Laden der tmTheme-Datei "), "{}", message("Missing"));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

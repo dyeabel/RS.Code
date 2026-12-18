@@ -822,6 +822,10 @@
 			"postPasteWidgetTitle": "Vis innlimingsalternativer..."
 		},
 		"vs/editor/contrib/dropOrPasteInto/browser/defaultProviders": {
+			"defaultDropProvider.uriList.path": "Sett inn bane",
+			"defaultDropProvider.uriList.paths": "Sett inn baner",
+			"defaultDropProvider.uriList.relativePath": "Sett inn relativ bane",
+			"defaultDropProvider.uriList.relativePaths": "Sett inn relative baner",
 			"text.label": "Sett inn ren tekst"
 		},
 		"vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController": {
@@ -1216,6 +1220,13 @@
 			"unicodeHighlighting.thisDocumentHasManyInvisibleUnicodeCharacters": "Dokumentet inneholder mange usynlige Unicode-tegn",
 			"unicodeHighlighting.thisDocumentHasManyNonBasicAsciiUnicodeCharacters": "Dokumentet inneholder mange Unicode-tegn utenfor det grunnleggende ASCII-tegnsettet"
 		},
+		"vs/editor/contrib/unusualLineTerminators/browser/unusualLineTerminators": {
+			"unusualLineTerminators.detail": "Filen «{0}» inneholder ett eller flere uvanlige linjeskifttegn, som linjeseparator (LS) eller avsnittsseparator (PS).\n\nDet anbefales å fjerne dem fra filen. Dette kan konfigureres via `editor.unusualLineTerminators`.",
+			"unusualLineTerminators.fix": "&&Fjern uvanlige linjeskifttegn",
+			"unusualLineTerminators.ignore": "Ignorer",
+			"unusualLineTerminators.message": "Uvanlige linjeskifttegn oppdaget",
+			"unusualLineTerminators.title": "Uvanlige linjeskifttegn"
+		},
 		"vs/platform/accessibilitySignal/browser/accessibilitySignalService": {
 			"accessibility.signals.chatEditModifiedFile": "Filen ble endret fra chatten",
 			"accessibility.signals.chatRequestSent": "Chatforespørselen er sendt",
@@ -1533,6 +1544,7 @@
 		},
 		"vs/platform/shell/node/shellEnv": {
 			"resolveShellEnvError": "Kan ikke hente skallmiljøet: {0}",
+			"resolveShellEnvExitError": "Uventet avslutningskode fra startet skall (kode {0}, signal {1})",
 			"resolveShellEnvTimeout": "Det tok for lang tid å hente skallmiljøet. Kontroller skallkonfigurasjonen og start på nytt."
 		},
 		"vs/platform/telemetry/common/telemetryService": {
@@ -1649,6 +1661,11 @@
 			"ok": "&&OK",
 			"preview": "Vis &&forhåndsvisning"
 		},
+		"vs/workbench/api/browser/mainThreadGitHub": {
+			"github.clientDisposed": "GitHub-klienten er avhendet.",
+			"github.invalidHandle": "GitHub-klienten kunne ikke opprettes.",
+			"github.sessionUnavailable": "Den valgte GitHub-økten er ikke tilgjengelig for denne utvidelsen."
+		},
 		"vs/workbench/api/browser/mainThreadMessageService": {
 			"cancel": "Avbryt",
 			"defaultSource": "Utvidelse",
@@ -1679,24 +1696,30 @@
 			"folderStatusMessageRemoveMultipleFolders": "Utvidelsen «{0}» fjernet {1} mapper fra arbeidsområdet",
 			"folderStatusMessageRemoveSingleFolder": "Utvidelsen «{0}» fjernet én mappe fra arbeidsområdet"
 		},
+		"vs/workbench/api/browser/statusBarExtensionPoint": {
+			"invalid": "Ugyldig bidrag til statuslinjeelement."
+		},
 		"vs/workbench/api/browser/viewsExtensionPoint": {
-			"view container id": "ID",
-			"view container location": "Plassering",
-			"view container title": "Tittel",
-			"view id": "ID",
-			"view name title": "Navn",
-			"views": "Visninger",
-			"viewsContainers": "Visningsbeholdere",
+			"RequiresChatSessionsProposedAPI": "Visningsbeholderen '{0}' krever 'enabledApiProposals: [\"chatSessionsProvider\"]'.",
 			"ViewContainerDoesnotExist": "Visningsbeholderen '{0}' finnes ikke, og alle visninger som er registrert i den, legges til i 'Explorer'.",
 			"ViewContainerRequiresProposedAPI": "Visningsbeholderen '{0}' krever at 'enabledApiProposals: [\"contribViewsRemote\"]' legges til i 'Remote'.",
-			"RequiresChatSessionsProposedAPI": "Visningsbeholderen '{0}' krever 'enabledApiProposals: [\"chatSessionsProvider\"]'.",
 			"duplicateView1": "Kan ikke registrere flere visninger med samme id `{0}`",
 			"duplicateView2": "En visning med id `{0}` er allerede registrert.",
 			"optenum": "egenskapen `{0}` kan utelates eller må være en av {1}",
 			"optstring": "egenskapen `{0}` kan utelates eller må være av typen `string`",
 			"requirearray": "visninger må være en array",
+			"requireidstring": "egenskapen `{0}` er obligatorisk og må være av typen `string` med en verdi som ikke er tom. Bare alfanumeriske tegn, '_', og '-' er tillatt.",
+			"requirenonemptystring": "egenskapen `{0}` er obligatorisk og må være av typen `string` med en verdi som ikke er tom",
 			"requirestring": "egenskapen `{0}` er obligatorisk og må være av typen `string`",
-			"unknownViewType": "Ukjent visningstype `{0}`."
+			"unknownViewType": "Ukjent visningstype `{0}`.",
+			"view container id": "ID",
+			"view container location": "Plassering",
+			"view container title": "Tittel",
+			"view id": "ID",
+			"view name title": "Navn",
+			"viewcontainer requirearray": "visningsbeholdere må være en array",
+			"views": "Visninger",
+			"viewsContainers": "Visningsbeholdere"
 		},
 		"vs/workbench/api/common/configurationExtensionPoint": {
 			"default": "Standard",
@@ -2173,6 +2196,7 @@
 			"splitLeft": "Del mot venstre",
 			"splitRight": "Del mot høyre",
 			"splitUp": "Del oppover",
+			"swapDiffSides": "Bytt venstre og høyre side",
 			"tabBar": "Fanelinje",
 			"textEditor": "Teksteditor",
 			"titleBar": "Tittellinje",
@@ -2349,6 +2373,9 @@
 			"watermark.showCommands": "Vis alle kommandoer",
 			"watermark.startDebugging": "Start feilsøking",
 			"watermark.toggleTerminal": "Slå av/på terminal"
+		},
+		"vs/workbench/browser/parts/editor/editorPanes": {
+			"editorOpenErrorDialog": "Kan ikke åpne «{0}»"
 		},
 		"vs/workbench/browser/parts/editor/editorPartActions": {
 			"moveEditorToPart": "Flytt editor til del..."
@@ -3568,6 +3595,7 @@
 			"gotoOffsetQuickAccess": "Gå til tegnposisjon"
 		},
 		"vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess": {
+			"empty": "Ingen samsvarende oppføringer",
 			"gotoSymbol": "Gå til symbol i editoren...",
 			"gotoSymbolByCategoryQuickAccess": "Gå til symbol i editoren etter kategori",
 			"gotoSymbolQuickAccess": "Gå til symbol i editoren",
@@ -3606,6 +3634,10 @@
 		},
 		"vs/workbench/contrib/codeEditor/electron-browser/startDebugTextMate": {
 			"startDebugTextMate": "Start logging av TextMate-syntaksgrammatikk"
+		},
+		"vs/workbench/contrib/commands/common/commands.contribution": {
+			"runCommands.invalidArgs": "'runCommands' har mottatt et argument av feil type. Kontroller argumentet som ble sendt til kommandoen.",
+			"runCommands.noCommandsToRun": "'runCommands' har ikke mottatt noen kommandoer å kjøre. Glemte du å sende kommandoer i 'runCommands'-argumentet?"
 		},
 		"vs/workbench/contrib/comments/browser/commentNode": {
 			"commentBody.showLess": "Vis mindre",
@@ -3688,6 +3720,8 @@
 			"commentRange": "[Ln {0}-{1}]",
 			"commentsCountReplies": "{0} svar",
 			"commentsCountReply": "1 svar",
+			"image": "Bilde",
+			"imageWithLabel": "Bilde: {0}",
 			"lastReplyFrom": "Siste svar fra {0}"
 		},
 		"vs/workbench/contrib/comments/browser/commentsView": {
@@ -4033,6 +4067,10 @@
 		},
 		"vs/workbench/contrib/debug/browser/disassemblyView": {
 			"instructionNotAvailable": "Disassemblering er ikke tilgjengelig."
+		},
+		"vs/workbench/contrib/debug/browser/exceptionWidget": {
+			"exceptionThrown": "Unntak oppstod.",
+			"exceptionThrownWithId": "Unntak oppstod: {0}"
 		},
 		"vs/workbench/contrib/debug/browser/repl": {
 			"clearRepl": "Tøm konsollen",
@@ -4776,8 +4814,10 @@
 			"formatChanges": "Formater endrede linjer"
 		},
 		"vs/workbench/contrib/imageCarousel/browser/imageCarousel.contribution": {
+			"folderReadError": "Kunne ikke lese innholdet i mappen.",
 			"imageCarousel.explorerContextMenu.enabled": "Avgjør om **Åpne i bildeforhåndsvisning** vises i hurtigmenyen i utforskeren.",
 			"imageCarouselConfigurationTitle": "Forhåndsvisning av bilder",
+			"noImagesFound": "Fant ingen bilder i denne mappen.",
 			"openImagesInCarousel": "Åpne i bildeforhåndsvisning"
 		},
 		"vs/workbench/contrib/inlayHints/browser/inlayHintsAccessibilty": {
@@ -4824,7 +4864,9 @@
 		},
 		"vs/workbench/contrib/languageDetection/browser/languageDetection.contribution": {
 			"detectlang": "Gjenkjenn språk fra innholdet",
-			"langDetection.name": "Språkgjenkjenning"
+			"langDetection.name": "Språkgjenkjenning",
+			"noDetection": "Kunne ikke gjenkjenne redigeringsspråk",
+			"status.autoDetectLanguage": "Godta gjenkjent språk: {0}"
 		},
 		"vs/workbench/contrib/languageStatus/browser/languageStatus": {
 			"aria.1": "{0}, {1}",
@@ -5742,6 +5784,7 @@
 			"allProfileSettingWhileInNonDefaultProfileSetting": "Denne innstillingen kan ikke brukes her fordi innstillingen {0} gjør at den gjelder for alle profiler. Verdien fra standardprofilen brukes i stedet.",
 			"defaultProfileSettingWhileNonDefaultActive": "Denne innstillingen kan ikke brukes mens en annen profil enn standardprofilen er aktiv. Den tas i bruk når standardprofilen er aktiv.",
 			"editTtile": "Rediger",
+			"layoutNotActive": "Oppsettet til denne innstillingsfilen er ikke aktivt. Bytt til oppsettet for å endre innstillingene her.",
 			"manage workspace trust": "Administrer klarering av arbeidsområdet",
 			"unknown configuration setting": "Ukjent konfigurasjonsinnstilling",
 			"unsupportLanguageOverrideSetting": "Denne innstillingen kan ikke brukes fordi den ikke er registrert for språkspesifikk overstyring.",
@@ -6008,7 +6051,9 @@
 			"miGotoNextChange": "&&Neste endring",
 			"miGotoPreviousChange": "Fo&&rrige endring",
 			"multiChange": "{0} av {1} endring",
-			"multiChanges": "{0} av {1} endringer"
+			"multiChanges": "{0} av {1} endringer",
+			"show next change": "Vis neste endring",
+			"show previous change": "Vis forrige endring"
 		},
 		"vs/workbench/contrib/scm/browser/scm.contribution": {
 			"alwaysShowActions": "Avgjør om handlinger på raden alltid vises i kildekontrollvisningen.",
@@ -6132,6 +6177,8 @@
 			"sortChangesByStatus": "Sorter endringer etter status"
 		},
 		"vs/workbench/contrib/scrollLocking/browser/scrollLocking": {
+			"mouseLockScrollingEnabled": "Låsing av rulling aktivert",
+			"mouseScrolllingLocked": "Rulling låst",
 			"synchronizeScrolling": "Synkroniser rulling mellom editorer",
 			"toggleLockedScrolling": "Slå av/på låst rulling på tvers av editorer"
 		},
@@ -7497,6 +7544,10 @@
 			"supertypes": "Supertyper av «{0}»",
 			"title.loading": "Laster inn..."
 		},
+		"vs/workbench/contrib/update/browser/releaseNotesEditor": {
+			"releaseNotesInputName": "Versjonsnotater: {0}",
+			"showOnUpdate": "Vis versjonsnotater etter en oppdatering"
+		},
 		"vs/workbench/contrib/update/browser/update": {
 			"DownloadingUpdate": "Laster ned oppdatering...",
 			"checkForUpdates": "Se etter oppdateringer...",
@@ -7594,6 +7645,7 @@
 		},
 		"vs/workbench/contrib/url/browser/url.contribution": {
 			"openUrl": "Åpne URL",
+			"urlToOpen": "URL som skal åpnes",
 			"workbench.trustedDomains.promptInTrustedWorkspace": "Be om bekreftelse av klarerte domener når du åpner lenker i klarerte arbeidsområder."
 		},
 		"vs/workbench/contrib/userDataProfile/browser/userDataProfile": {
@@ -8282,9 +8334,18 @@
 		"vs/workbench/services/language/common/languageService": {
 			"file extensions": "Filendelser",
 			"grammar": "Grammatikk",
+			"invalid.empty": "Tom verdi for `contributes.{0}`",
 			"language id": "ID",
 			"language name": "Navn",
 			"languages": "Programmeringsspråk",
+			"opt.aliases": "egenskapen `{0}` kan utelates og må være av typen `string[]`",
+			"opt.configuration": "egenskapen `{0}` kan utelates og må være av typen `string`",
+			"opt.extensions": "egenskapen `{0}` kan utelates og må være av typen `string[]`",
+			"opt.filenames": "egenskapen `{0}` kan utelates og må være av typen `string[]`",
+			"opt.firstLine": "egenskapen `{0}` kan utelates og må være av typen `string`",
+			"opt.icon": "egenskapen `{0}` kan utelates og må være av typen `object` med egenskapene `{1}` og `{2}` av typen `string`",
+			"opt.mimetypes": "egenskapen `{0}` kan utelates og må være av typen `string[]`",
+			"require.id": "egenskapen `{0}` er obligatorisk og må være av typen `string`",
 			"snippets": "Kodesnutter"
 		},
 		"vs/workbench/services/localization/electron-browser/localeService": {
@@ -8308,7 +8369,8 @@
 		},
 		"vs/workbench/services/preferences/browser/preferencesService": {
 			"defaultKeybindings": "Standard hurtigtaster",
-			"openFolderFirst": "Åpne en mappe eller et arbeidsområde først for å opprette innstillinger for arbeidsområdet eller mappen."
+			"openFolderFirst": "Åpne en mappe eller et arbeidsområde først for å opprette innstillinger for arbeidsområdet eller mappen.",
+			"switchToNamedLayoutFirst": "Bytt til et navngitt oppsett først for å endre oppsettinnstillinger."
 		},
 		"vs/workbench/services/preferences/common/preferencesEditorInput": {
 			"settingsEditor2InputName": "Innstillinger"
@@ -8354,6 +8416,15 @@
 			"suggestWidget.loading": "Laster inn...",
 			"suggestWidget.noSuggestions": "Ingen forslag."
 		},
+		"vs/workbench/services/textMate/browser/textMateTokenizationFeatureImpl": {
+			"invalid.embeddedLanguages": "Ugyldig verdi i `contributes.{0}.embeddedLanguages`. Må være en objektavbildning fra områdenavn til språk. Oppgitt verdi: {1}",
+			"invalid.injectTo": "Ugyldig verdi i `contributes.{0}.injectTo`. Må være en matrise med språkområdenavn. Oppgitt verdi: {1}",
+			"invalid.language": "Ukjent språk i `contributes.{0}.language`. Oppgitt verdi: {1}",
+			"invalid.path.0": "Forventet en streng i `contributes.{0}.path`. Oppgitt verdi: {1}",
+			"invalid.path.1": "`contributes.{0}.path` ({1}) forventes å være innenfor utvidelsens mappe ({2}). Dette kan gjøre utvidelsen ikke-portabel.",
+			"invalid.scopeName": "Forventet en streng i `contributes.{0}.scopeName`. Oppgitt verdi: {1}",
+			"invalid.tokenTypes": "Ugyldig verdi i `contributes.{0}.tokenTypes`. Må være en objektavbildning fra områdenavn til token-type. Oppgitt verdi: {1}"
+		},
 		"vs/workbench/services/textfile/browser/textFileService": {
 			"confirmMakeWriteable": "«{0}» er merket som skrivebeskyttet. Vil du lagre likevel?",
 			"confirmMakeWriteableDetail": "Du kan skrivebeskytte baner i innstillingene.",
@@ -8377,6 +8448,12 @@
 			"invalid.description": "'configuration.colors.description' må være definert og kan ikke være tom",
 			"invalid.id": "'configuration.colors.id' må være definert og kan ikke være tom",
 			"invalid.id.format": "'configuration.colors.id' kan bare inneholde bokstaver, sifre og punktum og kan ikke begynne med punktum"
+		},
+		"vs/workbench/services/themes/common/colorThemeData": {
+			"error.cannotload": "Problem med å laste tmTheme-filen {0}: {1}",
+			"error.cannotparse": "Problem med å lese tmTheme-filen: {0}",
+			"error.invalidformat.tokenColors": "Problem med å lese fargetemafilen: {0}. Egenskapen «tokenColors» må være en matrise med farger eller en bane til en TextMate-temafil",
+			"error.plist.invalidformat": "Problem med å lese tmTheme-filen: {0}. «settings» er ikke en matrise."
 		},
 		"vs/workbench/services/themes/common/iconExtensionPoint": {
 			"invalid.icons.configuration": "'configuration.icons' må være et objekt med ikonnavnene som egenskaper.",

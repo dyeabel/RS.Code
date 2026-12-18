@@ -723,7 +723,8 @@ impl Workbench {
                     name: crate::nls::localize_key(Some("vs/workbench/contrib/scm/browser/activity#status.scm"), "Source Control").into_owned(),
                     text: command["title"].as_str().unwrap_or_default().to_string(),
                     tooltip: Some(tooltip),
-                    command: command["id"].as_str().map(|id| json!({ "id": id, "arguments": command["arguments"] })),
+                    // activity.ts `command.id ? command : undefined`: Git empties the id while a sync runs.
+                    command: command["id"].as_str().filter(|id| !id.is_empty()).map(|id| json!({ "id": id, "arguments": command["arguments"] })),
                     color: None,
                     background_color: None,
                     kind: None,
@@ -776,6 +777,12 @@ impl Workbench {
     /// The input boxes' text models, which live as long as their source control.
     pub(super) fn scm_input_models(&self) -> Vec<(String, std::path::PathBuf)> {
         self.scm.input_models.values().cloned().collect()
+    }
+
+    /// The text model of the input box shown, whose indentation its snippets take.
+    pub(super) fn shown_scm_input_model(&self) -> Option<&crate::editor::OpenEditor> {
+        let (scheme, path) = self.scm.shown_input.and_then(|handle| self.scm.input_models.get(&handle))?;
+        self.editors.model(scheme, path)
     }
 
     pub(super) fn sync_scm_input_model(&mut self, handle: u64, value: &str, cx: &mut Context<Self>) {

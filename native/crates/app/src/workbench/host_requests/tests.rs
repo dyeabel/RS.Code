@@ -58,6 +58,18 @@ fn workbench_open_shows_files_and_untitled_files_and_rejects_other_strings(cx: &
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// editorPanes.ts `editorOpenErrorDialog`.
+#[gpui::test]
+fn an_unopenable_link_error_follows_the_display_language_pack(cx: &mut TestAppContext) {
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/workbench/browser/parts/editor/editorPanes": { "editorOpenErrorDialog": "„{0}“ kann nicht geöffnet werden" },
+    }));
+    let (dir, workbench, cx) = workbench_in("workbench-open-error", cx);
+    let error = open(&workbench, vec![json!("ftp://example.com")], cx).unwrap_err();
+    assert_eq!(error["message"], "„ftp://example.com“ kann nicht geöffnet werden");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[gpui::test]
 fn workbench_open_reads_a_line_fragment_as_the_selection(cx: &mut TestAppContext) {
     let (dir, workbench, cx) = workbench_in("workbench-open-fragment", cx);

@@ -124,7 +124,7 @@ pub fn static_entries(extensions: &[ScannedExtension]) -> Vec<StatusEntry> {
         let key = extension.id.to_lowercase();
         for item in &items {
             if !is_user_friendly_entry(item) {
-                error("Invalid status bar item contribution.".into());
+                error(crate::nls::localize_key(Some("vs/workbench/api/browser/statusBarExtensionPoint#invalid"), "Invalid status bar item contribution.").into_owned());
                 continue;
             }
             let entry_id = format!("{key}.{}", item["id"].as_str().unwrap_or_default());
@@ -262,5 +262,20 @@ mod tests {
             static_entry_dtos(&[extension(json!(["contribStatusBarItems"]))]),
             [json!({ "entryId": "vscode.vscode-api-tests.myStaticItem", "name": "My Static Item", "text": "Hello $(globe)", "tooltip": "Hover World", "priority": 17.0, "alignLeft": false, "accessibilityInformation": { "label": "Hello World", "role": "button" } })]
         );
+    }
+
+    /// statusBarExtensionPoint.ts `invalid`.
+    #[test]
+    fn an_invalid_status_bar_item_message_follows_the_display_language_pack() {
+        let _pack = crate::nls::test_pack::set(json!({
+            "vs/workbench/api/browser/statusBarExtensionPoint": { "invalid": "Ungültiger Beitrag für Statusleisten-Eintrag." },
+        }));
+        let extension = exthost::scan::ScannedExtension {
+            id: "pub.status".into(),
+            location: std::path::PathBuf::new(),
+            description: json!({ "enabledApiProposals": ["contribStatusBarItems"], "contributes": { "statusBarItems": [{ "id": 1 }] } }).into(),
+        };
+        assert!(static_entries(&[extension]).is_empty());
+        assert!(crate::perf::messages("pub.status").iter().any(|(_, message)| message == "Ungültiger Beitrag für Statusleisten-Eintrag."), "{:?}", crate::perf::messages("pub.status"));
     }
 }

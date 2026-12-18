@@ -2,10 +2,9 @@
 # Makes an AppImage of a port/tools/linux/package-linux folder, which is its AppDir as it is: the .desktop file and its icon
 # at the top, AppRun port/tools/linux/AppRun with the executable's name (added in the image only, the folder stays the
 # archive's). The folder goes in a squashfs behind AppImage's static type 2 runtime, which mounts it with FUSE and
-# starts AppRun; it needs no libfuse on the user's system, only fusermount or fusermount3. It bundles no library: the
-# system libraries are the archive's (port/notes.md milestone 23), and AppRun names the ones missing.
+# starts AppRun; it needs no libfuse on the user's system, only fusermount or fusermount3. Release builds stage a private AppDir on Jammy.
 # Usage: port/tools/linux/appimage <folder> <executable> <file.AppImage> <display-version>, on the folder's arch (package-linux runs it).
-# Needs mksquashfs (squashfs-tools), curl, readelf (binutils) and zsyncmake (zsync).
+# Needs mksquashfs (squashfs-tools), curl, readelf (binutils) and zsyncmake (zsync). Bundling also uses Python 3, patchelf and glib-compile-schemas.
 set -euo pipefail
 dir=$1 executable=$2 out=$3 version=$4
 # AppImage/type2-runtime release 20251108, pinned by its SHA-256.
@@ -16,8 +15,15 @@ case $arch in
   *) echo "appimage: no AppImage runtime for $arch" >&2; exit 1 ;;
 esac
 [[ -x $dir/$executable ]] || { echo "appimage: no executable $dir/$executable" >&2; exit 1; }
+stage=
 runtime=$(mktemp) apprun=$(mktemp) entry=$(mktemp)
-trap 'rm -f "$runtime" "$apprun" "$entry" "$out.squashfs"' EXIT
+trap 'rm -f "$runtime" "$apprun" "$entry" "$out.squashfs"; if [[ -n $stage ]]; then rm -rf "$stage"; fi' EXIT
+if [[ ${BUNDLE_APPIMAGE:-0} == 1 ]]; then
+  stage=$(mktemp -d)
+  cp -a --reflink=auto "$dir/." "$stage/"
+  dir=$stage
+  "$(dirname "$0")/bundle-appimage" "$dir" "$executable"
+fi
 sed "s/@@NAME@@/$executable/g" "$(dirname "$0")/AppRun" >"$apprun"
 curl -fsSL -o "$runtime" "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$arch"
 echo "$sum  $runtime" | sha256sum -c --quiet -

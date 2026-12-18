@@ -335,13 +335,13 @@ pub fn with_modifiers(pressed: [bool; 4], labels: [&str; 4], separator: &str, ke
 const US_SHIFTED_SYMBOLS: &str = "~!@#$%^&*()_+{}|:\"<>?";
 const US_UNSHIFTED_SYMBOLS: &str = "`1234567890-=[]\\;',./";
 
-/// `KeyCodeUtils.fromUserSettings`: the US labels first, then the general ones; a later key code wins a shared label.
 /// `KeyMod.CtrlCmd` held: Cmd on macOS, Ctrl on Windows and Linux.
 pub fn ctrl_cmd(modifiers: gpui::Modifiers) -> bool {
     if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control }
 }
 
 /// The modifiers of a `KeyMod.CtrlCmd` press alone.
+#[cfg(test)]
 pub fn ctrl_cmd_modifiers() -> gpui::Modifiers {
     if cfg!(target_os = "macos") { gpui::Modifiers { platform: true, ..Default::default() } } else { gpui::Modifiers { control: true, ..Default::default() } }
 }
@@ -351,6 +351,7 @@ pub fn win_ctrl(modifiers: gpui::Modifiers) -> bool {
     if cfg!(target_os = "macos") { modifiers.control } else { modifiers.platform }
 }
 
+/// `KeyCodeUtils.fromUserSettings`: the US labels first, then the general ones; a later key code wins a shared label.
 fn key_from_user_settings(label: &str) -> usize {
     let label = label.to_lowercase();
     let us = KEY_CODES.iter().rposition(|key| key.1.to_lowercase() == label);
@@ -966,6 +967,10 @@ fn parse_default_table(os: Os) -> (Vec<Item>, Vec<Weighted>) {
     let mut items = Vec::new();
     let mut weighted = Vec::new();
     for row in &rows {
+        // windowActions.ts binds these to window-wide scaling, which GPUI cannot apply.
+        if matches!(row["command"].as_str(), Some("workbench.action.zoomIn" | "workbench.action.zoomOut" | "workbench.action.zoomReset")) {
+            continue;
+        }
         let item = rule_item(row, row["key"].as_str().expect("every default row has a key"), true).expect("every default row has a command");
         match row.get("weight").and_then(Value::as_u64) {
             None => items.push(item),

@@ -31,6 +31,19 @@ fn settings_editor_window(cx: &mut TestAppContext) -> (gpui::Entity<Workbench>, 
     (workbench, cx)
 }
 
+/// terminalActions.ts `ConfigureTerminalSettings` forces the UI even with the JSON editor preference.
+#[gpui::test]
+fn configure_terminal_settings_opens_the_filtered_ui_with_the_json_preference(cx: &mut TestAppContext) {
+    let (workbench, cx) = settings_editor_window(cx);
+    workbench.update_in(cx, |workbench, window, cx| {
+        workbench.close_modal_editor(window, cx);
+        workbench.update_user_setting("workbench.settings.editor", json!("json"));
+        drop(workbench.execute_command("workbench.action.terminal.openSettings", Vec::new(), window, cx));
+        assert!(workbench.settings_editor.open);
+        assert_eq!(workbench.settings_editor.search.value, "@feature:terminal");
+    });
+}
+
 /// listView.ts measures a dynamic row with `offsetHeight`: the next row starts a whole pixel count below.
 #[gpui::test]
 fn rows_advance_by_their_rounded_heights(cx: &mut TestAppContext) {
@@ -479,4 +492,51 @@ fn layout_settings_error_action_follows_the_original_layout(cx: &mut TestAppCont
         assert_eq!(editor.document().lines.join("\n"), "{ invalid }");
         assert!(workbench.editors.model("vscode-layout-settings", Path::new("/review/settings.json")).is_none());
     });
+}
+
+/// preferencesService.ts `switchToNamedLayoutFirst`: no named layout active, no layout settings to open.
+#[gpui::test]
+fn opening_layout_settings_without_a_layout_follows_the_language_pack(cx: &mut TestAppContext) {
+    let (workbench, cx) = settings_editor_window(cx);
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/workbench/services/preferences/browser/preferencesService": { "switchToNamedLayoutFirst": "Wechsle zuerst zu einem benannten Layout, um Layout-Einstellungen zu ändern." },
+    }));
+    workbench.update_in(cx, |workbench, window, cx| {
+        drop(workbench.execute_command(super::super::preferences::OPEN_LAYOUT_SETTINGS, Vec::new(), window, cx));
+    });
+    let messages: Vec<String> = workbench.read_with(cx, |workbench, _| workbench.notifications.model.items.iter().map(|item| item.message.raw.clone()).collect());
+    assert_eq!(messages, ["Wechsle zuerst zu einem benannten Layout, um Layout-Einstellungen zu ändern."]);
+}
+
+/// preferencesRenderers.ts `layoutNotActive`: a value edited in another layout's settings file is refused.
+#[gpui::test]
+fn editing_a_setting_of_an_inactive_layout_follows_the_language_pack(cx: &mut TestAppContext) {
+    use config::service::layout::LAYOUT_SETTINGS_SCHEME as SCHEME;
+    let (workbench, cx) = settings_editor_window(cx);
+    let store = Arc::new(LayoutStore::default());
+    workbench.update(cx, |workbench, _| workbench.settings.lock().unwrap().set_layout_settings_store(store.clone()));
+    set_active_layout(&workbench, Some("Debug"), cx);
+    let path = Path::new("/debug/settings.json");
+    workbench.update_in(cx, |workbench, window, cx| {
+        workbench.set_settings_target(Target::Layout, None, cx);
+        drop(workbench.execute_command(super::super::preferences::OPEN_LAYOUT_SETTINGS, vec![json!({"revealSetting":{"key":"workbench.statusBar.visible","edit":true}})], window, cx));
+    });
+    workbench.update_in(cx, |workbench, window, cx| {
+        let model = workbench.editors.model(SCHEME, path).unwrap().model_id;
+        // `settings_at_line` takes the 1-based line of the parsed range.
+        let line = workbench.editors.model(SCHEME, path).unwrap().document().lines.iter().position(|line| line.contains("workbench.statusBar.visible")).unwrap() + 1;
+        workbench.show_edit_setting_menu(model, line, gpui::Point::default(), window, cx);
+    });
+    set_active_layout(&workbench, Some("Review"), cx);
+    let _pack = crate::nls::test_pack::set(json!({
+        "vs/workbench/contrib/preferences/browser/preferencesRenderers": { "layoutNotActive": "Das Layout dieser Einstellungsdatei ist nicht aktiv. Wechsle zum Layout, um hier Einstellungen zu ändern." },
+    }));
+    workbench.update_in(cx, |workbench, window, cx| {
+        let index = workbench.editors.editors.iter().position(|editor| editor.document().path == path).expect("the debug settings stay open");
+        workbench.editors.activate(index);
+        assert_eq!(workbench.editors.active().map(|editor| editor.document().path.clone()), Some(path.to_path_buf()));
+        drop(workbench.execute_command("editSetting.value.0", Vec::new(), window, cx));
+    });
+    let messages: Vec<String> = workbench.read_with(cx, |workbench, _| workbench.notifications.model.items.iter().map(|item| item.message.raw.clone()).collect());
+    assert!(messages.contains(&"Das Layout dieser Einstellungsdatei ist nicht aktiv. Wechsle zum Layout, um hier Einstellungen zu ändern.".to_owned()), "{messages:?}");
 }

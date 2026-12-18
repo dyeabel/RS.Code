@@ -534,7 +534,7 @@ impl Workbench {
     /// listWidget.ts `isSelectionChangeEvent`: the multi-select modifier toggles the row in the selection, Shift
     /// selects the range from the anchor; returns false for a plain click, which selects and opens.
     fn problems_selection_click(&mut self, row: &Row, modifiers: gpui::Modifiers, cx: &mut Context<Self>) -> bool {
-        let multi = if self.list_click_mode().alt_multi_select { modifiers.alt } else { crate::keybindings::ctrl_cmd(modifiers) };
+        let multi = self.list_click_mode().multi_select(modifiers);
         if !multi && !modifiers.shift {
             return false;
         }
@@ -1268,8 +1268,8 @@ mod tests {
         run(&workbench, cx, "problems.action.copyMessage");
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).unwrap(), "bad 1\nbad 2");
         workbench.update(cx, |workbench, cx| {
-            assert!(workbench.problems_selection_click(&Row::Marker(resource.clone(), 0), crate::keybindings::ctrl_cmd_modifiers(), cx));
-            assert!(workbench.problems_selection_click(&Row::Marker(resource.clone(), 2), crate::keybindings::ctrl_cmd_modifiers(), cx));
+            assert!(workbench.problems_selection_click(&Row::Marker(resource.clone(), 0), crate::workbench::explorer_actions::list_multi_select_key(), cx));
+            assert!(workbench.problems_selection_click(&Row::Marker(resource.clone(), 2), crate::workbench::explorer_actions::list_multi_select_key(), cx));
         });
         assert_eq!(selection(cx), [Row::Marker(resource.clone(), 1), Row::Marker(resource.clone(), 2)]);
         run(&workbench, cx, "problems.action.copyMessage");
@@ -1297,7 +1297,7 @@ mod tests {
         });
         run(&workbench, cx, "workbench.actions.view.problems");
         cx.simulate_keystrokes("shift-down");
-        workbench.update(cx, |workbench, cx| assert!(workbench.problems_selection_click(&Row::Marker(resource.clone(), 0), crate::keybindings::ctrl_cmd_modifiers(), cx)));
+        workbench.update(cx, |workbench, cx| assert!(workbench.problems_selection_click(&Row::Marker(resource.clone(), 0), crate::workbench::explorer_actions::list_multi_select_key(), cx)));
         cx.run_until_parked();
         assert_eq!(workbench.read_with(cx, |workbench, _| workbench.problems.selection.clone()), [Row::Marker(resource.clone(), 1)]);
         let resource_row = cx.debug_bounds("problems-resource-row").unwrap();

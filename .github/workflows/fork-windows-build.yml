@@ -185,10 +185,16 @@ jobs:
           SETUP: ${{ steps.setup.outputs.setup }}
         run: |
           git fetch --quiet --tags --unshallow origin || git fetch --quiet --tags origin
-          previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2> /dev/null || true)
+          # The previous release: the nearest `v*` tag behind this commit on main (a release whose page was deleted
+          # keeps its tag); none gives the whole history.
+          previous=$(git describe --tags --abbrev=0 --first-parent --match 'v*' "$GITHUB_SHA" 2> /dev/null || true)
+          echo "previous release: ${previous:-none}"
           range=$GITHUB_SHA
           [[ -n $previous ]] && range="$previous..$GITHUB_SHA"
-          git log --first-parent --format='%s%x09%h' "$range" > changes.txt
+          # At most 100 lines, the rest counted: GitHub refuses release notes over 125,000 characters.
+          git log --first-parent --format='%s%x09%h' "$range" > all-changes.txt
+          total=$(wc -l < all-changes.txt)
+          head -n 100 all-changes.txt > changes.txt
           section() {
             local title=$1 lines
             shift
@@ -211,6 +217,7 @@ jobs:
             section Fixes -E '^fix(\(|!|:)'
             section Performance -E '^perf(\(|!|:)'
             section Other -v -E '^(feat|fix|perf)(\(|!|:)'
+            if (( total > 100 )); then printf '…and %d more changes.\n\n' $(( total - 100 )); fi
             if [[ -n $previous ]]; then echo "**Full changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"; fi
           } > notes.md
           cat notes.md

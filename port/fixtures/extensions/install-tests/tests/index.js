@@ -71,6 +71,15 @@ const checks = {
 		assert.strictEqual(await rejection(() => vscode.commands.executeCommand('workbench.extensions.uninstallExtension', 'vscode.git')), "Extension 'vscode.git' is a Built-in extension and cannot be uninstalled");
 		assert.strictEqual(await rejection(() => vscode.commands.executeCommand('workbench.extensions.uninstallExtension', 'nobody.nothing')), "Extension 'nobody.nothing' is not installed. Make sure you use the full extension ID, including the publisher, e.g.: ms-dotnettools.csharp.");
 	},
+	async 'a relative import sees the same extensionless CommonJS entry'() {
+		const id = 'port.vsix-cjs';
+		await vscode.commands.executeCommand('workbench.extensions.command.installFromVSIX', [vsix('vsix-cjs.vsix')]);
+		try {
+			assert.strictEqual(await vscode.extensions.getExtension(id).activate(), true);
+		} finally {
+			await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', id);
+		}
+	},
 };
 
 exports.run = async () => {

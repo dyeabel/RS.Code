@@ -261,7 +261,7 @@ async function installNodeGyp() {
 }
 
 // The version users see (product.rs `with_release`): `1.148.0.1`, `1.148.0.1-insider`. Extensions keep `version`.
-// Fork: with product.json `rsBuild` (the Release workflow's run number) RS.Code's build follows, as product.rs
+// Fork: with product.json `rsBuild` (fork-windows-build.yml: the Release workflow's run number plus 22) RS.Code's build follows, as product.rs
 // `with_rs_build`: `1.151.0.3-rs.19`, `1.151.0.3-insider.rs.19`.
 export function displayVersion(product: { version: string; release: number; rsBuild?: number }) {
 	const [numbers, quality] = product.version.split('-', 2);

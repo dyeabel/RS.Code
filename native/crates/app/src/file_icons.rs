@@ -279,8 +279,8 @@ impl Associations {
 
 /// getIconClasses.ts `fileIconDirectoryRegex`: the last segment and the one before it, if any.
 fn name_and_parent(path: &str) -> (&str, Option<&str>) {
-    match path.rsplit_once('/') {
-        Some((dir, name)) => (name, dir.rsplit('/').next().filter(|parent| !parent.is_empty())),
+    match path.rsplit_once(std::path::is_separator) {
+        Some((dir, name)) => (name, dir.rsplit(std::path::is_separator).next().filter(|parent| !parent.is_empty())),
         None => (path, None),
     }
 }
@@ -479,5 +479,12 @@ mod tests {
         let folder = |path, is_root| theme.folder_definition_id(FolderIcon { path: Path::new(path), is_root, expanded: false }, ThemeKind::Dark);
         assert_eq!(folder("/w/packages/src", false), Some("_pkg_src"));
         assert_eq!(folder("/w/src", false), Some("_src"));
+        #[cfg(windows)]
+        {
+            assert_eq!(folder(r"C:\w\packages\src", false), Some("_pkg_src"));
+            assert_eq!(theme.definition_id(r"c:\w/app\package.json", "json", ThemeKind::Dark), Some("_app_json"));
+        }
+        #[cfg(not(windows))]
+        assert_eq!(folder(r"/w/packages\src", false), None);
     }
 }

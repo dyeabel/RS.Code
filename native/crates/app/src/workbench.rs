@@ -2055,6 +2055,13 @@ impl Workbench {
     /// The Explorer: title, then the folder's view with its tree, Outline and Timeline as panes.
     fn side_bar_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let foreground = self.foreground_or("sideBar.foreground");
+        // A container the side bar shows but `layout_view_panes` has not laid out (it is in another part now, or its
+        // extension is gone) draws an empty side bar for this frame rather than abort the app (rscode crash report).
+        if let SideBarView::Contributed(id) | SideBarView::Generated(id) = self.side_bar_view
+            && !self.panes_laid_out(view_locations::pane_container(id))
+        {
+            return self.side_bar_frame();
+        }
         if let SideBarView::Contributed(id) = self.side_bar_view {
             return self.contributed_side_bar(id, window, cx);
         }

@@ -689,6 +689,10 @@ mod tests {
         assert_eq!(preview("---\n\n# **Bold** title\n\nmore"), "Bold title");
         assert_eq!(preview("Some `code` and [a link](https://example.com)\n\n- item"), "Some code and a link");
         assert_eq!(preview("See ![the chart](chart.png) and ![](x.png)"), "See Image: the chart and Image");
+        let _pack = crate::nls::test_pack::set(json!({
+            "vs/workbench/contrib/comments/browser/commentsTreeViewer": { "imageWithLabel": "Bild: {0}", "image": "Bild" },
+        }));
+        assert_eq!(preview("See ![the chart](chart.png) and ![](x.png)"), "See Bild: the chart and Bild");
     }
 
     /// commentsTreeViewer.ts `commentsOnContextMenu`: a thread's menu has the built-in Reply, enabled while the thread

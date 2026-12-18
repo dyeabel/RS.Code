@@ -139,6 +139,11 @@ fn shows_the_symbols_of_the_extension_and_reveals_only_those_of_the_latest_versi
     assert_eq!(rows("@"), (vec!["$(symbol-string) Introduction|Page 1|[]".to_string(), "$(symbol-module) Methods||[]".into(), "$(symbol-string) Background||[]".into(), "$(symbol-string) Results|Page 4|[]".into()], vec![0, 1, 2, 3]));
     assert_eq!(rows("@res"), (vec!["$(symbol-string) Results|Page 4|[17..20]".to_string()], vec![3]), "the label without its icon is filtered, the matches past it");
     assert_eq!(rows("@zzz"), (vec!["No matching entries||[]".to_string()], vec![-1]));
+    {
+        // gotoSymbolQuickAccess.ts `empty`, scoped so the later rows stay English.
+        let _pack = crate::nls::test_pack::set(json!({ "vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess": { "empty": "Keine passenden Einträge" } }));
+        assert_eq!(rows("@zzz"), (vec!["Keine passenden Einträge||[]".to_string()], vec![-1]));
+    }
     // fuzzyScore matches nothing for an empty query: only the bare `@` lists every symbol.
     assert_eq!(rows("@ ").1, [-1]);
 

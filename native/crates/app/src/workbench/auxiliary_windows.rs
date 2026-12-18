@@ -304,7 +304,7 @@ impl Workbench {
         cx.defer(move |cx| {
             let titlebar = TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(10.), px(10.))) };
             // window.ts `WindowMinimumSize`.
-            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size: Some(size(px(400.), px(270.))), app_id: crate::product::linux_desktop_name(), icon: crate::app_icon::window_icon(), window_decorations, ..Default::default() };
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(titlebar), app_owns_titlebar_drag: true, window_min_size: Some(size(px(400.), px(270.))), app_id: crate::app_icon::window_app_id(), icon: crate::app_icon::window_icon(), window_decorations, ..Default::default() };
             let opened = cx.open_window_sync(options, |window, cx| {
                 let closing = workbench.clone();
                 window.on_window_should_close(cx, move |_, cx| {
@@ -480,7 +480,10 @@ impl Workbench {
             .bg(self.color("editor.background"))
             .text_color(self.color("foreground"))
             .text_size(px(13.))
-            .capture_any_mouse_down(cx.listener(|workbench, _, _, _| workbench.cancel_keybinding_repeat()))
+            .capture_any_mouse_down(cx.listener(|workbench, event: &gpui::MouseDownEvent, _, _| {
+                workbench.cancel_keybinding_repeat();
+                workbench.cancel_terminal_selection_on_press(event.button);
+            }))
             .on_modifiers_changed(cx.listener(|workbench, event: &gpui::ModifiersChangedEvent, _, _| workbench.repeat_modifiers_changed(event.modifiers)))
             .capture_key_up(cx.listener(|workbench, event: &gpui::KeyUpEvent, _, cx| workbench.key_up(event, cx)))
             .on_key_down(cx.listener(Self::tab_key_down))
@@ -652,7 +655,12 @@ impl Workbench {
                 });
                 let released = workbench.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture || event.button != MouseButton::Left || !dragging_tab(&released, cx) {
+                    if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                        return;
+                    }
+                    let Some(owner) = released.upgrade() else { return };
+                    Workbench::defer_unhandled_terminal_release(&owner, cx);
+                    if owner.read(cx).editor_groups.dragged_tab.is_none() {
                         return;
                     }
                     let dragged = released.update(cx, |workbench, _| {

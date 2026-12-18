@@ -255,7 +255,11 @@ fn outline_picks(handle: &str, outline: &CustomOutline, value: &str) -> (Vec<Ent
         accepts.push(Accept::OutlineSymbol(OutlineSymbolTarget { handle: handle.to_owned(), version: outline.version, id: symbol.id }));
     }
     if accepts.is_empty() {
-        return (vec![Entry::Item(Item { handle: 0, label: "No matching entries".into(), ..Item::default() })], vec![Accept::Nothing], false);
+        return (
+            vec![Entry::Item(Item { handle: 0, label: crate::nls::localize_key(Some("vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess#empty"), "No matching entries").into_owned(), ..Item::default() })],
+            vec![Accept::Nothing],
+            false,
+        );
     }
     (entries, accepts, false)
 }

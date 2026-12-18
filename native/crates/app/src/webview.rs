@@ -690,7 +690,7 @@ const SIZES: [(&str, &str); 49] = [
 /// `webview-ready` with its port. The port's messages then reach the native handler as JSON.
 /// Extension messages travel as extHostWebviewMessaging.ts serializes them: JSON text with
 /// `$$vscode_array_buffer_reference$$` objects, the ArrayBuffers beside it as base64. `edit_context.js` adds the
-/// EditContext WebKit lacks to the extension frames.
+/// EditContext WebKit lacks to the extension frames, and Chromium's `isComposing` on an IME commit's keydown.
 const BRIDGE_SCRIPT: &str = concat!(
     r#"(() => {
   const native = window.webkit.messageHandlers.vscodeWebviewHost;

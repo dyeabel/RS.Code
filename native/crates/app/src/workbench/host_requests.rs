@@ -534,7 +534,7 @@ impl Workbench {
         if let Some(link) = resource.as_str() {
             // extHostApiCommands.ts lets only http and https strings through; the opener service shows them in the browser.
             if !matches!(link.split(':').next(), Some("http" | "https")) {
-                return Err(serialized_error(&format!("Unable to open '{link}'")));
+                return Err(serialized_error(&crate::nls::localize_args("vs/workbench/browser/parts/editor/editorPanes#editorOpenErrorDialog", "Unable to open '{0}'", &[link])));
             }
             drop(self.open_link(super::opener::Target::Text(link.to_owned()), super::opener::OpenOptions::default(), window, cx));
             return Ok(Value::Null);

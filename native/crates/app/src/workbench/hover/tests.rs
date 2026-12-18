@@ -1081,10 +1081,14 @@ fn action_titles_use_the_command_and_state_before_adding_shortcuts() {
 
     let _pack = crate::nls::test_pack::set(serde_json::json!({
         "vs/workbench/contrib/files/browser/views/explorerView": {"createNewFile": "Nowy plik..."},
-        "vs/workbench/browser/parts/editor/editor.contribution": {"navigate.next.label": "Następna zmiana"},
+        "vs/workbench/browser/parts/editor/editor.contribution": {"navigate.next.label": "Następna zmiana", "swapDiffSides": "Zamień strony"},
         "vs/workbench/contrib/preferences/browser/keybindingsEditor": {"editKeybindingLabel": "Zmień", "addKeybindingLabel": "Dodaj"},
-        "vs/workbench/contrib/markers/browser/messages": {"markers.panel.title.problems": "Problemy"}
+        "vs/workbench/contrib/markers/browser/messages": {"markers.panel.title.problems": "Problemy"},
+        "vs/workbench/contrib/scm/browser/quickDiffWidget": {"show next change": "Następna zmiana", "show previous change": "Poprzednia zmiana"}
     }));
+    assert_eq!(action_title("editor.action.dirtydiff.next", "Show Next Change"), "Następna zmiana");
+    assert_eq!(action_title("editor.action.dirtydiff.previous", "Show Previous Change"), "Poprzednia zmiana");
+    assert_eq!(action_title("workbench.action.compareEditor.swapSides", "Swap Left and Right Side"), "Zamień strony");
     assert_eq!(action_title("workbench.files.action.createFileFromExplorer", "New File..."), "Nowy plik...");
     assert_eq!(action_title("workbench.action.compareEditor.nextChange", "Next Change"), "Następna zmiana");
     assert_eq!(action_title("keybindings.editor.defineKeybinding", "Change Keybinding"), "Zmień");

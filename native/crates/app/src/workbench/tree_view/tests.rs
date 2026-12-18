@@ -81,6 +81,25 @@ fn rows(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<
     workbench.read_with(cx, |workbench, _| workbench.tree_views.trees[VIEW].rows().into_iter().map(|(item, depth)| (item.handle.clone(), depth)).collect())
 }
 
+/// viewContainerModel.ts evaluates a view's `when` against the global context key service, which holds the workbench and
+/// trust keys (contextkeys.ts, workspace.contribution.ts) as well as the keys extensions set.
+#[gpui::test]
+fn a_view_when_reads_the_workbench_and_trust_keys(cx: &mut TestAppContext) {
+    let (workbench, cx, _receiver) = workbench_with("when-keys", cx);
+    let dir = std::env::temp_dir().join(format!("rscode-tree-view-{}-when-keys-views", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let views = [("test.state", "workbenchState == empty"), ("test.trusted", "isWorkspaceTrusted"), ("test.never", "workbenchState == folder")];
+    let views: Vec<Value> = views.iter().map(|(id, when)| json!({ "id": id, "name": id, "when": when })).collect();
+    let manifest = json!({ "name": "when", "publisher": "test", "version": "1.0.0", "engines": { "vscode": "*" }, "contributes": { "views": { "explorer": views } } });
+    std::fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    let extension = scan_extension(&dir, false).unwrap();
+    workbench.update(cx, |workbench, cx| workbench.set_tree_views(&[extension], cx));
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.shown_tree_views()), vec!["test.state", "test.trusted"]);
+    // Windows cannot remove a folder while the live workbench holds a file in it.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[gpui::test]
 fn a_collapsed_view_fetches_nothing_until_its_pane_expands(cx: &mut TestAppContext) {
     let (workbench, cx, receiver) = workbench_with("collapsed", cx);
@@ -368,17 +387,6 @@ fn invalid_views_and_view_containers_are_extension_messages() {
     ]));
 }
 
-#[test]
-fn a_view_when_sees_the_workspace_trust_keys() {
-    let keys = std::collections::HashMap::from([("probe.ready".to_owned(), json!(true))]);
-    let context = super::ViewWhenContext { keys: &keys, trust_enabled: json!(true), trusted: json!(true) };
-    let holds = |when: &str| crate::contextkey::Expr::deserialize(when).unwrap().evaluate(&context);
-    assert!(holds("isWorkspaceTrusted"), "#464: a trusted folder shows the view");
-    assert!(holds("isWorkspaceTrustEnabled && probe.ready"));
-    let untrusted = super::ViewWhenContext { keys: &keys, trust_enabled: json!(true), trusted: json!(false) };
-    assert!(!crate::contextkey::Expr::deserialize("isWorkspaceTrusted").unwrap().evaluate(&untrusted));
-}
-
 /// treeView.ts `refresh` and `elementsToRefresh`: a refresh that arrives while the view's tree is hidden is fetched
 /// when the tree shows again. Without it a tree whose roots came back empty stays empty, and the view keeps the
 /// welcome content `TreeViewPane.shouldShowWelcome` draws over it (rscode#533).
@@ -517,4 +525,29 @@ fn static_ids_are_interned_once_across_threads() {
     .join()
     .unwrap();
     assert_eq!(here.as_ptr() as usize, there, "the thread found the id interned before");
+}
+
+/// treeView.ts `TreeRenderer.renderElement`: the file icon theme draws a `folder`/`file` theme icon only with a resource; without one it is the codicon.
+#[gpui::test]
+fn a_folder_theme_icon_without_a_resource_draws_the_codicon(cx: &mut TestAppContext) {
+    let (workbench, cx, _) = workbench_with("folder-icon", cx);
+    let item = |dto: Value| crate::custom_tree::TreeItem { handle: "a".into(), parent: None, collapsible: crate::custom_tree::Collapsible::None, dto, resolved: false };
+    let foreground = gpui::rgba(0xffffffff);
+    let drawn = |dto: Value, cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.tree_item_icon(&item(dto), foreground).is_some());
+    assert!(drawn(json!({ "themeIcon": { "id": "folder" } }), cx));
+    assert!(drawn(json!({ "themeIcon": { "id": "file" } }), cx));
+}
+
+/// treeView.ts `URI.revive(icon)`: a file icon URI is opened through its `fsPath`, other schemes keep their `path`.
+#[test]
+fn a_file_icon_uri_is_opened_through_its_fs_path() {
+    let file = json!({ "scheme": "file", "authority": "server", "path": "/share/icon.svg" });
+    assert_eq!(super::icon_file_path(&file).unwrap(), crate::uri::json_fs_path(&file));
+    assert_ne!(super::icon_file_path(&file).unwrap(), "/share/icon.svg");
+    let windows = json!({ "scheme": "file", "path": "/c:/dir/icon.svg" });
+    if cfg!(windows) {
+        assert_eq!(super::icon_file_path(&windows).unwrap(), "c:\\dir\\icon.svg");
+    }
+    assert_eq!(super::icon_file_path(&json!({ "scheme": "https", "path": "/icon.svg" })).unwrap(), "/icon.svg");
+    assert_eq!(super::icon_file_path(&json!({ "scheme": "file" })), None);
 }

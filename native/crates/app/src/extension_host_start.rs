@@ -3,7 +3,6 @@
 //! `workbench/extension_host_restart.rs` every later one.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
@@ -35,47 +34,6 @@ use crate::theme::ThemeKind;
 use crate::workbench::Workbench;
 use crate::workbench::extension_host_restart::{serve_host_requests, serve_main_thread_requests};
 use crate::{main_thread_commands, main_thread_status_bar, perf, product};
-
-/// The hosts started in this process, which a quitting app ends gracefully (`terminate_hosts`).
-static RUNNING_HOSTS: std::sync::Mutex<Vec<exthost::Terminator>> = std::sync::Mutex::new(Vec::new());
-
-/// extensionHostStarter.ts `_waitForAllExit` on the main process's shutdown: each host gets Terminate, deactivates
-/// its extensions (Claude Code removes its IDE lock file, GitLens stops its CLI) and exits; the app waits for them
-/// up to `timeout`. Without it the hosts saw only their socket close, after the process had gone.
-pub(crate) fn terminate_hosts(timeout: std::time::Duration) {
-    let hosts = std::mem::take(&mut *RUNNING_HOSTS.lock().unwrap());
-    for host in &hosts {
-        host.terminate();
-    }
-    let deadline = std::time::Instant::now() + timeout;
-    for host in &hosts {
-        wait_for_exit(host.pid, deadline.saturating_duration_since(std::time::Instant::now()));
-    }
-}
-
-#[cfg(windows)]
-fn wait_for_exit(pid: u32, timeout: std::time::Duration) {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-    // SAFETY: OpenProcess takes plain values; a null handle (the process is gone) is not waited on, and the handle it
-    // returns is closed once.
-    unsafe {
-        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if !process.is_null() {
-            WaitForSingleObject(process, u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX));
-            CloseHandle(process);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn wait_for_exit(pid: u32, timeout: std::time::Duration) {
-    let deadline = std::time::Instant::now() + timeout;
-    // SAFETY: signal 0 only checks that the process exists.
-    while std::time::Instant::now() < deadline && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
 
 /// How a window's hosts run: set by `open_window`, the same for each restart.
 #[derive(Clone)]
@@ -138,15 +96,17 @@ impl Workbench {
             watch_errors: self.watch_errors.clone(),
             file_changes: self.file_changes.clone(),
         };
-        let window_closed = Arc::new(AtomicBool::new(false));
+        let shutdown = inbox.shutdown_handle();
         let (session_ended, ended) = oneshot::channel::<()>();
-        self.watch_session_end(window_closed.clone(), inbox.waker(), ended, cx);
+        self.watch_session_end(shutdown.clone(), ended, cx);
         let start = self.extension_host_started(cx);
         std::thread::Builder::new()
             .name("exthost-session".into())
             .spawn(move || {
                 let runs_tests = window_state.development.as_ref().is_some_and(|development| development.tests_path.is_some());
-                if let Err(error) = run_extension_host(window_state, main_thread, request_sender, replies, inbox, &status, &window_closed) {
+                if let Err(error) = run_extension_host(window_state, main_thread, request_sender, replies, inbox, &status, &shutdown)
+                    && !shutdown.is_closed()
+                {
                     if runs_tests {
                         eprintln!("{FAILED_PREFIX}{error:#}");
                         let _ = status.unbounded_send(format!("{TESTS_EXIT_PREFIX}1"));
@@ -236,7 +196,7 @@ fn run_extension_host(
     workbench_replies: Receiver<(u32, Result<Value, Value>)>,
     inbox: Inbox,
     status: &UnboundedSender<String>,
-    window_closed: &AtomicBool,
+    shutdown: &exthost::HostShutdown,
 ) -> anyhow::Result<()> {
     let WindowState { launch, app_root, extensions, settings, mut storage, workspace_trusted, workspace, development, host_debug, watch_errors, file_changes } = window_state;
     let user_data = launch.user_data;
@@ -271,8 +231,7 @@ fn run_extension_host(
             host
         }
     };
-    let _ = status.unbounded_send(format!("{HANDSHAKE_PREFIX}{}", host.child.id()));
-    RUNNING_HOSTS.lock().unwrap().push(host.terminator());
+    let _ = status.unbounded_send(format!("{HANDSHAKE_PREFIX}{}", host.pid()));
     let mut session = Session::new(host);
     let folders: Vec<WorkspaceFolder> = workspace.iter().flat_map(|workspace| workspace.folders.clone()).collect();
     session.files = Some(MainThreadFiles::new(&file_changes, &extensions, settings.clone(), waker.clone(), watch_errors));
@@ -308,14 +267,22 @@ fn run_extension_host(
     }
     // Workbench changes, answers, file events and the window's close wake the wait (`exthost::Waker`).
     loop {
-        // A closed window's host goes with its session (ExtensionHost's drop terminates it).
-        if window_closed.load(Ordering::Relaxed) {
+        // Closing the window also interrupts a session blocked in a synchronous host request.
+        if shutdown.is_closed() {
             return Ok(());
         }
         session.flush_main_thread();
+        // `stopExtensionHost` sent Terminate: localProcessExtensionHost.ts `disconnect` drops the host's protocol, and
+        // the drop gives the process its grace time.
+        if session.host.terminated() {
+            return Ok(());
+        }
         if !session.pump(session.idle_timeout())? {
             break;
         }
+    }
+    if shutdown.is_closed() {
+        return Ok(());
     }
     if let Some(code) = session.extension_tests_exit_code() {
         drop(session);

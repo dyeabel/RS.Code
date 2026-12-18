@@ -108,6 +108,9 @@ Task { @MainActor in
     }
     await type("X")
     await expect("select and replace", "Hello X world\n")
+    let composing = await evaluate("frames[0].check.commitKeydown()")
+    failed = failed || composing != "true,false,false"
+    print("{\"step\":\"commit keydown isComposing\",\"ok\":\(composing == "true,false,false"),\"got\":\"\(composing)\",\"expected\":\"true,false,false\"}")
     exit(failed ? 1 : 0)
 }
 app.run()

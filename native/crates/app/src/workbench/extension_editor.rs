@@ -928,11 +928,16 @@ mod tests {
             assert!(!workbench.modal_group_open());
             assert!(!workbench.extension_editor_webview_covered());
         });
+        let grid = workbench.read_with(cx, |workbench, _| workbench.editors.id);
         workbench.update_in(cx, |workbench, window, cx| workbench.open_settings_editor(None, None, window, cx));
         cx.run_until_parked();
-        workbench.read_with(cx, |workbench, _| {
-            assert!(workbench.modal_group_open());
-            assert!(workbench.extension_editor_webview_covered());
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.with_group(grid, |workbench| {
+                assert!(workbench.modal_group_open());
+                assert_eq!(workbench.editors.active().unwrap().document().scheme, EXTENSION_EDITOR_SCHEME);
+                workbench.update_extension_editor_webviews(window, cx);
+                assert!(workbench.extension_editor_webview_covered());
+            });
         });
         workbench.update_in(cx, |workbench, window, cx| workbench.close_modal_group(window, cx));
         cx.run_until_parked();

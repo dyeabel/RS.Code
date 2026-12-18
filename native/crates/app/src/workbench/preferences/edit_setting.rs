@@ -274,7 +274,10 @@ impl Workbench {
             let active = self.settings.lock().unwrap().layout_settings().is_some_and(|layout| config::service::layout::layout_id(&document.path.to_string_lossy()) == Some(layout.id.as_str()));
             if !active {
                 drop(document);
-                self.notify(crate::notifications::Notification::new(crate::notifications::Severity::Info, "The layout of this settings file is not active. Switch to the layout to change its settings here."));
+                self.notify(crate::notifications::Notification::new(
+                    crate::notifications::Severity::Info,
+                    crate::nls::localize_key(Some("vs/workbench/contrib/preferences/browser/preferencesRenderers#layoutNotActive"), "The layout of this settings file is not active. Switch to the layout to change its settings here.").into_owned(),
+                ));
                 return Outcome::done();
             }
         }

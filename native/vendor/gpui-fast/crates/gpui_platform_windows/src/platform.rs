@@ -34,7 +34,6 @@ use windows::{
     core::*,
 };
 
-use crate::fast::frame_schedule::FrameStatus;
 use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
 use crate::*;
 use gpui::*;
@@ -44,9 +43,6 @@ struct TrackedWindow {
     handle: SafeHwnd,
     frame_signal: Arc<PlatformFrameSignal>,
     fast_frame_request: Arc<crate::fast::frame_schedule::FrameRequest>,
-    /// Whether the window was presentable at the last vsync. Only the vsync
-    /// thread uses it.
-    presentable: AtomicBool,
 }
 
 impl TrackedWindow {
@@ -62,7 +58,6 @@ pub struct WindowsPlatform {
     initial_windowing: RefCell<Option<WindowingRequest>>,
     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
-    cloak_notifications: Cell<bool>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -271,7 +266,6 @@ impl WindowsPlatform {
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
-            cloak_notifications: Cell::new(false),
             headless,
             icon,
             foreground_executor,
@@ -477,7 +471,6 @@ impl WindowsPlatform {
         *self.vsync_stop.borrow_mut() = Some(stop.clone());
         let validation_number = self.inner.validation_number;
         let all_windows = Arc::downgrade(&self.raw_window_handles);
-        let cloak_notifications = self.cloak_notifications.get();
         let fast_frame_wake =
             crate::fast::frame_schedule::frame_wake(&self.inner.state.draw_coordinator);
 
@@ -491,14 +484,8 @@ impl WindowsPlatform {
                     fast_frame_wake,
                     &crate::fast::frame_schedule::WatchedDevice::device(&fast_device),
                 );
-                let mut suspended = false;
-                let mut retrying_uncloak = false;
-                let mut last_frame = None;
-                while fast_worker.wait(&stop, !cloak_notifications && suspended, retrying_uncloak) {
-                    // Never hold the registry lock across DwmFlush. Only a requested
-                    // frame below advances the idle clock, even on fallback wakes.
-                    let signal_source =
-                        crate::fast::frame_schedule::next(&vsync_provider, last_frame);
+                while crate::fast::frame_schedule::Worker::wait(&fast_worker, &stop) {
+                    let signal_source = crate::fast::frame_schedule::next(&vsync_provider);
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -513,25 +500,13 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
-                    let windows = all_windows.read();
-                    // The worker may have retired during device recovery. Check under
-                    // the registry lock before touching a replacement worker's windows.
-                    if stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    suspended = false;
-                    retrying_uncloak = false;
-                    for hwnd in windows.iter() {
-                        let status = crate::fast::frame_schedule::take_request(
-                            hwnd.as_raw(),
-                            &hwnd.fast_frame_request,
-                        );
-                        if status == FrameStatus::Invalid {
-                            continue;
-                        }
-                        let presentable =
-                            matches!(status, FrameStatus::Idle | FrameStatus::Requested);
-                        if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
+                    for hwnd in all_windows.read().iter() {
+                        #[cfg(test)]
+                        crate::fast::native_tests::before_frame_request(hwnd.as_raw());
+                        let pass = hwnd
+                            .fast_frame_request
+                            .poll(|| is_window_presentable(hwnd.as_raw()));
+                        if pass.changed {
                             unsafe {
                                 PostMessageW(
                                     Some(hwnd.as_raw()),
@@ -542,18 +517,17 @@ impl WindowsPlatform {
                             }
                             .log_err();
                         }
-                        if !presentable {
-                            // Discard stale timing without invalidating or self-waking.
-                            // Show, restore and uncloak request a fresh frame.
-                            suspended = true;
-                            retrying_uncloak |= status == FrameStatus::UncloakPending;
+                        if !pass.presentable {
+                            // A hidden, minimized or cloaked window gets no
+                            // frames until it can be seen, as `WindowVisibility::Hidden`
+                            // promises, so don't latch a signal or invalidate it.
+                            // The first vsync that finds it presentable does both.
                             hwnd.frame_signal.take();
                             continue;
                         }
-                        if status != FrameStatus::Requested {
+                        if !pass.redraw || !crate::fast::frame_schedule::can_redraw(hwnd.as_raw()) {
                             continue;
                         }
-                        last_frame = Some(std::time::Instant::now());
                         if let Some(signal_at) = signal_at {
                             hwnd.frame_signal.record(signal_at, signal_source);
                         }
@@ -654,10 +628,7 @@ impl Platform for WindowsPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
-        let cloak_watch =
-            (!self.headless).then(|| crate::fast::frame_schedule::watch_cloaking(&self.inner));
-        if let Some(watch) = &cloak_watch {
-            self.cloak_notifications.set(watch.registered());
+        if !self.headless {
             self.connect_initially();
         }
         on_finish_launching();
@@ -825,9 +796,8 @@ impl Platform for WindowsPlatform {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
             fast_frame_request: Arc::clone(&window.state.fast_frame_request),
-            presentable: AtomicBool::new(false),
         });
-        crate::fast::frame_schedule::FrameRequest::start(&window.state.fast_frame_request);
+        window.state.fast_frame_request.wake_for_frame();
 
         Ok(Box::new(window))
     }
@@ -1257,7 +1227,7 @@ impl WindowsPlatformInner {
         }))
     }
 
-    pub(crate) fn window_from_hwnd(&self, hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
+    fn window_from_hwnd(&self, hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
         self.raw_window_handles
             .upgrade()?
             .read()
@@ -1425,16 +1395,7 @@ impl WindowsPlatformInner {
                 }
                 let mut main_receiver = self.main_receiver.clone();
                 match main_receiver.try_pop() {
-                    Ok(Some(runnable)) => {
-                        // VSRustium: a runnable can pump messages in a nested loop (WebView2 creation and its COM
-                        // calls do, as does a modal file dialog) and wait there for work dispatched meanwhile. With
-                        // the flag left set, that work posted no wake message, the nested loop never ran it, and the
-                        // main thread stalled for good (the window stopped answering the extension host once a
-                        // webview opened). Clear the flag before each runnable, so a dispatch during it posts a wake
-                        // the nested loop handles; the cost is at most one extra message per runnable.
-                        self.dispatcher.wake_posted.store(false, Ordering::Release);
-                        WindowsDispatcher::execute_runnable(runnable)
-                    }
+                    Ok(Some(runnable)) => WindowsDispatcher::execute_runnable(runnable),
                     _ => break 'timeout_loop,
                 }
             }
@@ -1445,7 +1406,8 @@ impl WindowsPlatformInner {
             let mut main_receiver = self.main_receiver.clone();
             match main_receiver.try_pop() {
                 Ok(Some(runnable)) => {
-                    // The flag stays clear while the runnable runs, as above.
+                    self.dispatcher.wake_posted.store(true, Ordering::Release);
+
                     WindowsDispatcher::execute_runnable(runnable);
                 }
                 _ => break 'tasks,

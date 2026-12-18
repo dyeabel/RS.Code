@@ -516,7 +516,7 @@ fn uri_to_path(source: &mut Value) {
 }
 
 /// debugUtils.ts `isUriString`: a scheme of two or more characters.
-fn is_uri_scheme(scheme: &str) -> bool {
+pub(crate) fn is_uri_scheme(scheme: &str) -> bool {
     scheme.len() >= 2 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
 }
 

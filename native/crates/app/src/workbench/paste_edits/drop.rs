@@ -132,10 +132,18 @@ fn default_drop_edits(paths: &[PathBuf], folders: &[PathBuf]) -> Vec<PasteEdit> 
     let mut edits = Vec::new();
     let relative: Option<Vec<String>> = paths.iter().map(|path| relative_path(path, folders)).collect();
     if let Some(relative) = relative {
-        edits.push(path_edit(if plural { "Insert Relative Paths" } else { "Insert Relative Path" }, "uri.path.relative", relative.join(" ")));
+        let (relative_key, relative_title) = match plural {
+            true => ("vs/editor/contrib/dropOrPasteInto/browser/defaultProviders#defaultDropProvider.uriList.relativePaths", "Insert Relative Paths"),
+            false => ("vs/editor/contrib/dropOrPasteInto/browser/defaultProviders#defaultDropProvider.uriList.relativePath", "Insert Relative Path"),
+        };
+        edits.push(path_edit(&crate::nls::localize_key(Some(relative_key), relative_title), "uri.path.relative", relative.join(" ")));
     }
     let absolute: Vec<String> = paths.iter().map(|path| path.to_string_lossy().into_owned()).collect();
-    edits.push(path_edit(if plural { "Insert Paths" } else { "Insert Path" }, "uri.path.absolute", absolute.join(" ")));
+    let (absolute_key, absolute_title) = match plural {
+        true => ("vs/editor/contrib/dropOrPasteInto/browser/defaultProviders#defaultDropProvider.uriList.paths", "Insert Paths"),
+        false => ("vs/editor/contrib/dropOrPasteInto/browser/defaultProviders#defaultDropProvider.uriList.path", "Insert Path"),
+    };
+    edits.push(path_edit(&crate::nls::localize_key(Some(absolute_key), absolute_title), "uri.path.absolute", absolute.join(" ")));
     edits
 }
 
@@ -159,5 +167,22 @@ mod tests {
         let titles = |paths: &[&str]| default_drop_edits(&paths.iter().map(PathBuf::from).collect::<Vec<_>>(), &folders).into_iter().map(|edit| (edit.title, edit.insert_text)).collect::<Vec<_>>();
         assert_eq!(titles(&["/w/inner/a.md"]), vec![("Insert Relative Path".into(), json!("a.md")), ("Insert Path".into(), json!("/w/inner/a.md"))]);
         assert_eq!(titles(&["/w/a.md", "/elsewhere/b.md"]), vec![("Insert Paths".into(), json!("/w/a.md /elsewhere/b.md"))]);
+    }
+
+    /// defaultProviders.ts `defaultDropProvider.uriList.paths`/`path`/`relativePaths`/`relativePath`.
+    #[test]
+    fn drop_edit_titles_follow_the_display_language_pack() {
+        let _pack = crate::nls::test_pack::set(json!({
+            "vs/editor/contrib/dropOrPasteInto/browser/defaultProviders": {
+                "defaultDropProvider.uriList.paths": "Pfade einfügen",
+                "defaultDropProvider.uriList.path": "Pfad einfügen",
+                "defaultDropProvider.uriList.relativePaths": "Relative Pfade einfügen",
+                "defaultDropProvider.uriList.relativePath": "Relativen Pfad einfügen",
+            },
+        }));
+        let folders = vec![PathBuf::from("/w")];
+        let titles = |paths: &[&str]| default_drop_edits(&paths.iter().map(PathBuf::from).collect::<Vec<_>>(), &folders).into_iter().map(|edit| edit.title).collect::<Vec<_>>();
+        assert_eq!(titles(&["/w/a.md"]), ["Relativen Pfad einfügen", "Pfad einfügen"]);
+        assert_eq!(titles(&["/w/a.md", "/w/b.md"]), ["Relative Pfade einfügen", "Pfade einfügen"]);
     }
 }

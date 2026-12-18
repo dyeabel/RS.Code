@@ -75,19 +75,24 @@ if (wrong.length) {
 	throw new Error(`not a ${platform}-${arch} binary: ${wrong.join(', ')}`);
 }
 
+// CI uses a separate Ubuntu 22.04 build for AppImage. Local package-linux still builds every format.
+const format = process.env.LINUX_FORMAT;
+const appImage = join(dirname(out), `RSCode-${displayVersion(product)}-${platform}-${arch}.AppImage`);
+if (format !== 'linux') {
+	await Bun.$`port/tools/linux/appimage ${out} ${name} ${appImage} ${displayVersion(product)}`
+		.env({ ...process.env, BUNDLE_APPIMAGE: format === 'appimage' ? '1' : '0' });
+	if (format === 'appimage') process.exit(0);
+}
 const archive = join(dirname(out), `RSCode-${displayVersion(product)}-${platform}-${arch}.tar.gz`);
 rmSync(archive, { force: true });
 await Bun.$`tar -czf ${archive} -C ${dirname(out)} ${basename(out)}`;
 await writeFeedEntries(archive, product, platform, arch);
 const size = (await Bun.$`du -sh ${out}`.text()).split('\t')[0];
-const appImage = join(dirname(out), `RSCode-${displayVersion(product)}-${platform}-${arch}.AppImage`);
-await Bun.$`port/tools/linux/appimage ${out} ${name} ${appImage} ${displayVersion(product)}`;
 const deb = join(dirname(out), `RSCode-${displayVersion(product)}-${platform}-${arch}.deb`);
 await Bun.$`port/tools/linux/deb ${out} ${deb}`;
 const rpm = join(dirname(out), `RSCode-${displayVersion(product)}-${platform}-${arch}.rpm`);
 await Bun.$`port/tools/linux/rpm ${out} ${rpm}`;
 const archiveSize = (await Bun.$`du -sh ${archive}`.text()).split('\t')[0];
-const appImageSize = (await Bun.$`du -sh ${appImage}`.text()).split('\t')[0];
 const debSize = (await Bun.$`du -sh ${deb}`.text()).split('\t')[0];
 const rpmSize = (await Bun.$`du -sh ${rpm}`.text()).split('\t')[0];
-console.log(`${out}: ${size}, ${basename(archive)}: ${archiveSize}, ${basename(appImage)}: ${appImageSize}, ${basename(deb)}: ${debSize}, ${basename(rpm)}: ${rpmSize}`);
+console.log(`${out}: ${size}, ${basename(archive)}: ${archiveSize}, ${basename(deb)}: ${debSize}, ${basename(rpm)}: ${rpmSize}`);

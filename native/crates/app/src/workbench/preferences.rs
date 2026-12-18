@@ -100,7 +100,10 @@ impl Workbench {
             let id = args.first().and_then(|options| options["layoutId"].as_str()).map(str::to_owned)
                 .or_else(|| workbench.settings.lock().unwrap().layout_settings().map(|layout| layout.id.clone()));
             let Some(id) = id else {
-                workbench.notify(Notification::new(Severity::Info, "Switch to a named layout first to change layout settings."));
+                workbench.notify(Notification::new(
+                    Severity::Info,
+                    crate::nls::localize_key(Some("vs/workbench/services/preferences/browser/preferencesService#switchToNamedLayoutFirst"), "Switch to a named layout first to change layout settings.").into_owned(),
+                ));
                 return Outcome::done();
             };
             let path = PathBuf::from(config::service::layout::layout_settings_path(&id));

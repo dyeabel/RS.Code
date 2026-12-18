@@ -43,6 +43,8 @@ pub(super) struct ContributedView {
 
 #[derive(Default)]
 pub(super) struct TreeViews {
+    pub(super) extension_icons: crate::product_icons::ExtensionIcons,
+    icon_load: Option<Task<()>>,
     pub views: Vec<ContributedView>,
     pub containers: Vec<super::view_containers::ViewContainer>,
     trees: HashMap<String, CustomTree>,
@@ -260,6 +262,22 @@ impl Workbench {
         self.tree_views.views = contributed_views(extensions);
         self.tree_views.containers = containers;
         self.load_raster_icons(cx);
+        // Dropping the previous task prevents a late font load from restoring uninstalled icons.
+        self.tree_views.icon_load = None;
+        let contributors: Vec<_> = extensions.iter().filter(|extension| extension.description["contributes"]["icons"].is_object()).cloned().collect();
+        if contributors.is_empty() {
+            self.tree_views.extension_icons = Default::default();
+        } else {
+            // Keep the current icons visible until the replacement is ready.
+            let load = cx.background_executor().spawn(async move { crate::product_icons::ExtensionIcons::load(&contributors) });
+            self.tree_views.icon_load = Some(cx.spawn(async move |workbench, cx| {
+                let icons = load.await;
+                let _ = workbench.update(cx, |workbench, cx| {
+                    workbench.tree_views.extension_icons = icons;
+                    cx.notify();
+                });
+            }));
+        }
         *self.movable_views_cache.borrow_mut() = None;
         self.dispose_removed_view_commands();
         self.register_view_container_commands();
@@ -284,13 +302,6 @@ impl Workbench {
         let context = self.view_when_context();
         let views = self.tree_views.views.iter().filter(|view| view.container == container && view.when.as_ref().is_none_or(|when| when.evaluate(&context)) && !self.view_hidden(container, view.id));
         views.map(|view| view.id).collect()
-    }
-
-    /// The global context keys a view's `when` sees: the keys extensions set, and WorkspaceTrustContextKeys
-    /// (workspace.contribution.ts) `isWorkspaceTrustEnabled` and `isWorkspaceTrusted`, which the context key service
-    /// holds for every `when` upstream.
-    pub(super) fn view_when_context(&self) -> ViewWhenContext<'_> {
-        ViewWhenContext { keys: &self.context_keys, trust_enabled: json!(self.workspace_trust.enabled), trusted: json!(self.workspace_trust.is_trusted()) }
     }
 
     pub(crate) fn handle_tree_view_request(&mut self, method: &str, args: &[Value], window: &mut Window, cx: &mut Context<Self>) -> Outcome {
@@ -834,14 +845,15 @@ impl Workbench {
         let resource = super::host_requests::uri_parts(&item.dto["resourceUri"]).ok().map(|(_, path)| path);
         match item.theme_icon() {
             Some("file" | "folder") | None if item.dto["icon"].is_null() => {
-                let path = resource?;
+                // a `folder` or `file` theme icon without a resource (a group of servers) is the codicon.
+                let Some(path) = resource else { return item.theme_icon().map(|icon| self.icon(icon, 16., 16., foreground)) };
                 let language = self.languages.language_of(&path, "").to_string();
                 self.file_icons.as_ref().and_then(|icons| icons.file_icon(&path, &language, self.theme.kind, 13., 22., foreground))
             }
             Some(icon) => Some(self.icon(icon, 16., 16., foreground)),
             None => {
                 let key = if self.theme.kind == crate::theme::ThemeKind::Light || item.dto["iconDark"].is_null() { "icon" } else { "iconDark" };
-                let path = item.dto[key]["path"].as_str()?.to_owned();
+                let path = icon_file_path(&item.dto[key])?;
                 Some(div().size(px(16.)).flex().items_center().justify_center().child(img(std::path::PathBuf::from(path)).size(px(16.))))
             }
         }
@@ -1066,19 +1078,9 @@ impl Workbench {
     }
 }
 
-/// `view_when_context`: the extensions' keys, then the workspace trust keys.
-pub(super) struct ViewWhenContext<'a> {
-    keys: &'a HashMap<String, Value>,
-    trust_enabled: Value,
-    trusted: Value,
-}
-
-impl crate::contextkey::Context for ViewWhenContext<'_> {
-    fn value(&self, key: &str) -> Option<&Value> {
-        match key {
-            "isWorkspaceTrustEnabled" => Some(&self.trust_enabled),
-            "isWorkspaceTrusted" => Some(&self.trusted),
-            _ => self.keys.get(key),
-        }
-    }
+/// The file an icon URI (`UriComponents`) names: a file URI's `path` is `/c:/dir/icon.svg` on Windows, not a path the
+/// file system opens, so it goes through `fsPath`, as `URI.revive(icon)` does in treeView.ts.
+fn icon_file_path(uri: &serde_json::Value) -> Option<String> {
+    let path = uri["path"].as_str()?;
+    Some(if uri["scheme"] == "file" { crate::uri::json_fs_path(uri) } else { path.to_owned() })
 }

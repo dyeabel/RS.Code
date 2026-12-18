@@ -824,6 +824,10 @@
 			"postPasteWidgetTitle": "Hiện tùy chọn dán..."
 		},
 		"vs/editor/contrib/dropOrPasteInto/browser/defaultProviders": {
+			"defaultDropProvider.uriList.path": "Chèn đường dẫn",
+			"defaultDropProvider.uriList.paths": "Chèn đường dẫn",
+			"defaultDropProvider.uriList.relativePath": "Chèn đường dẫn tương đối",
+			"defaultDropProvider.uriList.relativePaths": "Chèn đường dẫn tương đối",
 			"text.label": "Chèn văn bản thuần túy"
 		},
 		"vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController": {
@@ -1218,6 +1222,13 @@
 			"unicodeHighlighting.thisDocumentHasManyInvisibleUnicodeCharacters": "Tài liệu này chứa nhiều ký tự Unicode vô hình",
 			"unicodeHighlighting.thisDocumentHasManyNonBasicAsciiUnicodeCharacters": "Tài liệu này chứa nhiều ký tự Unicode ngoài bộ ASCII cơ bản"
 		},
+		"vs/editor/contrib/unusualLineTerminators/browser/unusualLineTerminators": {
+			"unusualLineTerminators.detail": "Tệp '{0}' chứa một hoặc nhiều ký tự xuống dòng bất thường, như Dấu phân cách dòng (LS) hoặc Dấu phân cách đoạn (PS).\n\nNên xóa chúng khỏi tệp. Có thể cấu hình qua `editor.unusualLineTerminators`.",
+			"unusualLineTerminators.fix": "&&Xóa ký tự xuống dòng bất thường",
+			"unusualLineTerminators.ignore": "Bỏ qua",
+			"unusualLineTerminators.message": "Phát hiện ký tự xuống dòng bất thường",
+			"unusualLineTerminators.title": "Ký tự xuống dòng bất thường"
+		},
 		"vs/platform/accessibilitySignal/browser/accessibilitySignalService": {
 			"accessibility.signals.chatEditModifiedFile": "Đã sửa tệp theo đề xuất trong cuộc trò chuyện",
 			"accessibility.signals.chatRequestSent": "Đã gửi yêu cầu trò chuyện",
@@ -1535,6 +1546,7 @@
 		},
 		"vs/platform/shell/node/shellEnv": {
 			"resolveShellEnvError": "Không thể xác định môi trường shell của bạn: {0}",
+			"resolveShellEnvExitError": "Mã thoát bất ngờ từ shell đã khởi chạy (mã {0}, tín hiệu {1})",
 			"resolveShellEnvTimeout": "Quá thời gian chờ xác định môi trường shell. Vui lòng kiểm tra cấu hình shell và khởi động lại."
 		},
 		"vs/platform/telemetry/common/telemetryService": {
@@ -1651,6 +1663,11 @@
 			"ok": "&&OK",
 			"preview": "&&Xem trước"
 		},
+		"vs/workbench/api/browser/mainThreadGitHub": {
+			"github.clientDisposed": "Ứng dụng khách GitHub đã bị hủy.",
+			"github.invalidHandle": "Không thể tạo ứng dụng khách GitHub.",
+			"github.sessionUnavailable": "Phiên GitHub đã chọn không khả dụng cho tiện ích này."
+		},
 		"vs/workbench/api/browser/mainThreadMessageService": {
 			"cancel": "Hủy",
 			"defaultSource": "Tiện ích mở rộng",
@@ -1681,24 +1698,30 @@
 			"folderStatusMessageRemoveMultipleFolders": "Tiện ích mở rộng '{0}' đã xóa {1} thư mục khỏi không gian làm việc",
 			"folderStatusMessageRemoveSingleFolder": "Tiện ích mở rộng '{0}' đã xóa 1 thư mục khỏi không gian làm việc"
 		},
+		"vs/workbench/api/browser/statusBarExtensionPoint": {
+			"invalid": "Đóng góp mục thanh trạng thái không hợp lệ."
+		},
 		"vs/workbench/api/browser/viewsExtensionPoint": {
-			"view container id": "ID",
-			"view container location": "Vị trí",
-			"view container title": "Tiêu đề",
-			"view id": "ID",
-			"view name title": "Tên",
-			"views": "Chế độ xem",
-			"viewsContainers": "Vùng chứa chế độ xem",
+			"RequiresChatSessionsProposedAPI": "Vùng chứa chế độ xem '{0}' yêu cầu 'enabledApiProposals: [\"chatSessionsProvider\"]'.",
 			"ViewContainerDoesnotExist": "Vùng chứa chế độ xem '{0}' không tồn tại và mọi chế độ xem đăng ký vào đó sẽ được thêm vào 'Explorer'.",
 			"ViewContainerRequiresProposedAPI": "Vùng chứa chế độ xem '{0}' yêu cầu thêm 'enabledApiProposals: [\"contribViewsRemote\"]' vào 'Remote'.",
-			"RequiresChatSessionsProposedAPI": "Vùng chứa chế độ xem '{0}' yêu cầu 'enabledApiProposals: [\"chatSessionsProvider\"]'.",
 			"duplicateView1": "Không thể đăng ký nhiều chế độ xem có cùng id `{0}`",
 			"duplicateView2": "Một chế độ xem có id `{0}` đã được đăng ký.",
 			"optenum": "thuộc tính `{0}` có thể bỏ qua hoặc phải là một trong {1}",
 			"optstring": "thuộc tính `{0}` có thể bỏ qua hoặc phải thuộc loại `string`",
 			"requirearray": "các chế độ xem phải là một mảng",
+			"requireidstring": "thuộc tính `{0}` là bắt buộc và phải thuộc loại `string` với giá trị không rỗng. Chỉ cho phép các ký tự chữ và số, '_', và '-'.",
+			"requirenonemptystring": "thuộc tính `{0}` là bắt buộc và phải thuộc loại `string` với giá trị không rỗng",
 			"requirestring": "thuộc tính `{0}` là bắt buộc và phải thuộc loại `string`",
-			"unknownViewType": "Loại chế độ xem không xác định `{0}`."
+			"unknownViewType": "Loại chế độ xem không xác định `{0}`.",
+			"view container id": "ID",
+			"view container location": "Vị trí",
+			"view container title": "Tiêu đề",
+			"view id": "ID",
+			"view name title": "Tên",
+			"viewcontainer requirearray": "các vùng chứa chế độ xem phải là một mảng",
+			"views": "Chế độ xem",
+			"viewsContainers": "Vùng chứa chế độ xem"
 		},
 		"vs/workbench/api/common/configurationExtensionPoint": {
 			"default": "Mặc định",
@@ -2175,6 +2198,7 @@
 			"splitLeft": "Chia sang trái",
 			"splitRight": "Chia sang phải",
 			"splitUp": "Chia lên trên",
+			"swapDiffSides": "Hoán đổi bên trái và phải",
 			"tabBar": "Thanh thẻ",
 			"textEditor": "Trình soạn thảo văn bản",
 			"titleBar": "Thanh tiêu đề",
@@ -2351,6 +2375,9 @@
 			"watermark.showCommands": "Hiển thị tất cả lệnh",
 			"watermark.startDebugging": "Bắt đầu gỡ lỗi",
 			"watermark.toggleTerminal": "Bật/tắt Terminal"
+		},
+		"vs/workbench/browser/parts/editor/editorPanes": {
+			"editorOpenErrorDialog": "Không thể mở '{0}'"
 		},
 		"vs/workbench/browser/parts/editor/editorPartActions": {
 			"moveEditorToPart": "Di chuyển trình soạn thảo sang phần..."
@@ -3570,6 +3597,7 @@
 			"gotoOffsetQuickAccess": "Đi tới vị trí theo độ lệch"
 		},
 		"vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess": {
+			"empty": "Không có mục nào phù hợp",
 			"gotoSymbol": "Đi tới ký hiệu trong trình soạn thảo...",
 			"gotoSymbolByCategoryQuickAccess": "Đi tới ký hiệu trong trình soạn thảo theo danh mục",
 			"gotoSymbolQuickAccess": "Đi tới ký hiệu trong trình soạn thảo",
@@ -3608,6 +3636,10 @@
 		},
 		"vs/workbench/contrib/codeEditor/electron-browser/startDebugTextMate": {
 			"startDebugTextMate": "Bắt đầu ghi nhật ký ngữ pháp cú pháp TextMate"
+		},
+		"vs/workbench/contrib/commands/common/commands.contribution": {
+			"runCommands.invalidArgs": "'runCommands' đã nhận một đối số có kiểu không đúng. Vui lòng xem lại đối số được truyền cho lệnh.",
+			"runCommands.noCommandsToRun": "'runCommands' chưa nhận được lệnh nào để chạy. Bạn đã quên truyền lệnh trong đối số 'runCommands' chưa?"
 		},
 		"vs/workbench/contrib/comments/browser/commentNode": {
 			"commentBody.showLess": "Thu gọn",
@@ -3690,6 +3722,8 @@
 			"commentRange": "[Dòng {0}-{1}]",
 			"commentsCountReplies": "{0} phản hồi",
 			"commentsCountReply": "1 phản hồi",
+			"image": "Hình ảnh",
+			"imageWithLabel": "Hình ảnh: {0}",
 			"lastReplyFrom": "Phản hồi gần nhất từ {0}"
 		},
 		"vs/workbench/contrib/comments/browser/commentsView": {
@@ -4035,6 +4069,10 @@
 		},
 		"vs/workbench/contrib/debug/browser/disassemblyView": {
 			"instructionNotAvailable": "Không có mã hợp ngữ."
+		},
+		"vs/workbench/contrib/debug/browser/exceptionWidget": {
+			"exceptionThrown": "Đã xảy ra ngoại lệ.",
+			"exceptionThrownWithId": "Đã xảy ra ngoại lệ: {0}"
 		},
 		"vs/workbench/contrib/debug/browser/repl": {
 			"clearRepl": "Xóa bảng điều khiển",
@@ -4778,8 +4816,10 @@
 			"formatChanges": "Định dạng các dòng đã sửa"
 		},
 		"vs/workbench/contrib/imageCarousel/browser/imageCarousel.contribution": {
+			"folderReadError": "Không thể đọc nội dung thư mục.",
 			"imageCarousel.explorerContextMenu.enabled": "Hiển thị tùy chọn **Mở trong trình xem trước hình ảnh** trên menu ngữ cảnh của trình khám phá.",
 			"imageCarouselConfigurationTitle": "Xem trước hình ảnh",
+			"noImagesFound": "Không tìm thấy hình ảnh nào trong thư mục này.",
 			"openImagesInCarousel": "Mở trong trình xem trước hình ảnh"
 		},
 		"vs/workbench/contrib/inlayHints/browser/inlayHintsAccessibilty": {
@@ -4826,7 +4866,9 @@
 		},
 		"vs/workbench/contrib/languageDetection/browser/languageDetection.contribution": {
 			"detectlang": "Phát hiện ngôn ngữ từ nội dung",
-			"langDetection.name": "Phát hiện ngôn ngữ"
+			"langDetection.name": "Phát hiện ngôn ngữ",
+			"noDetection": "Không thể phát hiện ngôn ngữ của trình soạn thảo",
+			"status.autoDetectLanguage": "Chấp nhận ngôn ngữ đã phát hiện: {0}"
 		},
 		"vs/workbench/contrib/languageStatus/browser/languageStatus": {
 			"aria.1": "{0}, {1}",
@@ -5744,6 +5786,7 @@
 			"allProfileSettingWhileInNonDefaultProfileSetting": "Không thể áp dụng cài đặt này vì {0} đã quy định dùng chung cài đặt này cho tất cả hồ sơ. Hệ thống sẽ dùng giá trị từ hồ sơ mặc định.",
 			"defaultProfileSettingWhileNonDefaultActive": "Không thể áp dụng cài đặt này khi đang dùng hồ sơ khác với hồ sơ mặc định. Cài đặt sẽ có hiệu lực khi bạn dùng hồ sơ mặc định.",
 			"editTtile": "Chỉnh sửa",
+			"layoutNotActive": "Bố cục của tệp cài đặt này không hoạt động. Hãy chuyển sang bố cục đó để thay đổi cài đặt tại đây.",
 			"manage workspace trust": "Quản lý độ tin cậy của không gian làm việc",
 			"unknown configuration setting": "Cài đặt cấu hình không xác định",
 			"unsupportLanguageOverrideSetting": "Không thể áp dụng cài đặt này vì cài đặt chưa được đăng ký để ghi đè theo ngôn ngữ.",
@@ -6010,7 +6053,9 @@
 			"miGotoNextChange": "Thay đổi tiế&&p theo",
 			"miGotoPreviousChange": "Thay đổi t&&rước",
 			"multiChange": "Thay đổi {0} trong số {1} thay đổi",
-			"multiChanges": "Thay đổi {0} trong số {1} thay đổi"
+			"multiChanges": "Thay đổi {0} trong số {1} thay đổi",
+			"show next change": "Hiện thay đổi tiếp theo",
+			"show previous change": "Hiện thay đổi trước đó"
 		},
 		"vs/workbench/contrib/scm/browser/scm.contribution": {
 			"alwaysShowActions": "Luôn hiện các thao tác nội dòng trong chế độ xem Quản lý mã nguồn.",
@@ -6134,6 +6179,8 @@
 			"sortChangesByStatus": "Sắp xếp các thay đổi theo trạng thái"
 		},
 		"vs/workbench/contrib/scrollLocking/browser/scrollLocking": {
+			"mouseLockScrollingEnabled": "Đã bật khóa cuộn",
+			"mouseScrolllingLocked": "Đã khóa cuộn",
 			"synchronizeScrolling": "Đồng bộ hóa cuộn giữa các trình soạn thảo",
 			"toggleLockedScrolling": "Bật/tắt khóa cuộn giữa các trình soạn thảo"
 		},
@@ -7499,6 +7546,10 @@
 			"supertypes": "Các kiểu cha của '{0}'",
 			"title.loading": "Đang tải..."
 		},
+		"vs/workbench/contrib/update/browser/releaseNotesEditor": {
+			"releaseNotesInputName": "Ghi chú phát hành: {0}",
+			"showOnUpdate": "Hiển thị ghi chú phát hành sau khi cập nhật"
+		},
 		"vs/workbench/contrib/update/browser/update": {
 			"DownloadingUpdate": "Đang tải bản cập nhật xuống...",
 			"checkForUpdates": "Kiểm tra bản cập nhật...",
@@ -7596,6 +7647,7 @@
 		},
 		"vs/workbench/contrib/url/browser/url.contribution": {
 			"openUrl": "Mở URL",
+			"urlToOpen": "URL cần mở",
 			"workbench.trustedDomains.promptInTrustedWorkspace": "Hiện lời nhắc xác nhận tên miền tin cậy khi mở liên kết trong không gian làm việc tin cậy."
 		},
 		"vs/workbench/contrib/userDataProfile/browser/userDataProfile": {
@@ -8284,9 +8336,18 @@
 		"vs/workbench/services/language/common/languageService": {
 			"file extensions": "Phần mở rộng tệp",
 			"grammar": "Ngữ pháp",
+			"invalid.empty": "Giá trị rỗng cho `contributes.{0}`",
 			"language id": "ID",
 			"language name": "Tên",
 			"languages": "Ngôn ngữ lập trình",
+			"opt.aliases": "thuộc tính `{0}` có thể bỏ qua và phải thuộc loại `string[]`",
+			"opt.configuration": "thuộc tính `{0}` có thể bỏ qua và phải thuộc loại `string`",
+			"opt.extensions": "thuộc tính `{0}` có thể bỏ qua và phải thuộc loại `string[]`",
+			"opt.filenames": "thuộc tính `{0}` có thể bỏ qua và phải thuộc loại `string[]`",
+			"opt.firstLine": "thuộc tính `{0}` có thể bỏ qua và phải thuộc loại `string`",
+			"opt.icon": "thuộc tính `{0}` có thể bỏ qua và phải thuộc loại `object` với các thuộc tính `{1}` và `{2}` thuộc loại `string`",
+			"opt.mimetypes": "thuộc tính `{0}` có thể bỏ qua và phải thuộc loại `string[]`",
+			"require.id": "thuộc tính `{0}` là bắt buộc và phải thuộc loại `string`",
 			"snippets": "Đoạn mã"
 		},
 		"vs/workbench/services/localization/electron-browser/localeService": {
@@ -8310,7 +8371,8 @@
 		},
 		"vs/workbench/services/preferences/browser/preferencesService": {
 			"defaultKeybindings": "Phím tắt mặc định",
-			"openFolderFirst": "Hãy mở thư mục hoặc không gian làm việc trước khi tạo cài đặt cho thư mục hoặc không gian làm việc."
+			"openFolderFirst": "Hãy mở thư mục hoặc không gian làm việc trước khi tạo cài đặt cho thư mục hoặc không gian làm việc.",
+			"switchToNamedLayoutFirst": "Hãy chuyển sang bố cục có tên trước để thay đổi cài đặt bố cục."
 		},
 		"vs/workbench/services/preferences/common/preferencesEditorInput": {
 			"settingsEditor2InputName": "Cài đặt"
@@ -8356,6 +8418,15 @@
 			"suggestWidget.loading": "Đang tải...",
 			"suggestWidget.noSuggestions": "Không có gợi ý."
 		},
+		"vs/workbench/services/textMate/browser/textMateTokenizationFeatureImpl": {
+			"invalid.embeddedLanguages": "Giá trị không hợp lệ trong `contributes.{0}.embeddedLanguages`. Phải là một ánh xạ đối tượng từ tên phạm vi tới ngôn ngữ. Giá trị được cung cấp: {1}",
+			"invalid.injectTo": "Giá trị không hợp lệ trong `contributes.{0}.injectTo`. Phải là một mảng tên phạm vi ngôn ngữ. Giá trị được cung cấp: {1}",
+			"invalid.language": "Ngôn ngữ không xác định trong `contributes.{0}.language`. Giá trị được cung cấp: {1}",
+			"invalid.path.0": "Mong đợi chuỗi trong `contributes.{0}.path`. Giá trị được cung cấp: {1}",
+			"invalid.path.1": "`contributes.{0}.path` ({1}) được kỳ vọng nằm trong thư mục tiện ích ({2}). Điều này có thể khiến tiện ích không di động được.",
+			"invalid.scopeName": "Mong đợi chuỗi trong `contributes.{0}.scopeName`. Giá trị được cung cấp: {1}",
+			"invalid.tokenTypes": "Giá trị không hợp lệ trong `contributes.{0}.tokenTypes`. Phải là một ánh xạ đối tượng từ tên phạm vi tới loại token. Giá trị được cung cấp: {1}"
+		},
 		"vs/workbench/services/textfile/browser/textFileService": {
 			"confirmMakeWriteable": "'{0}' được đánh dấu là chỉ đọc. Bạn vẫn muốn lưu chứ?",
 			"confirmMakeWriteableDetail": "Bạn có thể đặt đường dẫn ở chế độ chỉ đọc trong phần cài đặt.",
@@ -8379,6 +8450,12 @@
 			"invalid.description": "Phải khai báo 'configuration.colors.description' và không được để trống",
 			"invalid.id": "Phải khai báo 'configuration.colors.id' và không được để trống",
 			"invalid.id.format": "'configuration.colors.id' chỉ được chứa chữ cái, chữ số và dấu chấm, đồng thời không được bắt đầu bằng dấu chấm"
+		},
+		"vs/workbench/services/themes/common/colorThemeData": {
+			"error.cannotload": "Lỗi khi tải tệp tmTheme {0}: {1}",
+			"error.cannotparse": "Lỗi khi phân tích tệp tmTheme: {0}",
+			"error.invalidformat.tokenColors": "Lỗi khi phân tích tệp chủ đề màu: {0}. Thuộc tính 'tokenColors' phải là một mảng màu hoặc đường dẫn tới tệp chủ đề TextMate",
+			"error.plist.invalidformat": "Lỗi khi phân tích tệp tmTheme: {0}. 'settings' không phải là mảng."
 		},
 		"vs/workbench/services/themes/common/iconExtensionPoint": {
 			"invalid.icons.configuration": "'configuration.icons' phải là một đối tượng có các thuộc tính là tên biểu tượng.",

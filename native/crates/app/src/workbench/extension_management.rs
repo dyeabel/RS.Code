@@ -559,7 +559,11 @@ impl Workbench {
         if !part("fragment").is_empty() {
             url += &format!("#{}", part("fragment"));
         }
-        let source = PathBuf::from(part("path"));
+        let source = PathBuf::from(match part("path") {
+            path if cfg!(windows) && scheme == "file" && part("authority").is_empty()
+                && matches!(path.as_bytes(), [b'/', drive, b':', b'/', ..] if drive.is_ascii_alphabetic()) => crate::uri::fs_path("file", "", &path),
+            path => path,
+        });
         let download = cx.background_executor().spawn(async move {
             if scheme != "file" {
                 return exthost::request::download(&url, &target).map_err(|error| format!("{error:#}"));

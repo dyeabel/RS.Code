@@ -143,6 +143,24 @@ fn submenus_open_on_hover_and_keys_and_run_their_items(cx: &mut TestAppContext) 
     assert_eq!(*runs.borrow(), [("port.second", vec![serde_json::json!("arg")])]);
 }
 
+/// On Windows a menu cuts a hole into the webviews under it (`apply_webview_holes`): the hole starts at the menu's
+/// outer corner, with its border, which the webview covered over a webview editor.
+#[gpui::test]
+fn the_hole_a_menu_cuts_into_the_webviews_takes_in_its_border(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
+    let command = |id: &str| MenuAction::Command { id: id.into(), title: id.into(), enabled: true, checked: false, alt: None };
+    workbench.update_in(cx, |workbench, window, cx| {
+        let anchor = Bounds { origin: point(px(100.), px(100.)), size: size(px(0.), px(0.)) };
+        workbench.show_context_menu_actions(vec![command("port.first"), command("port.second")], &Default::default(), anchor, Vec::new(), window, cx);
+    });
+    cx.run_until_parked();
+    let (origin, holes) = workbench.read_with(cx, |workbench, _| (workbench.context_menu.as_ref().unwrap().levels[0].origin, workbench.webview_overlay_holes()));
+    assert_eq!(holes.iter().map(|hole| hole.origin).collect::<Vec<_>>(), [origin]);
+}
+
 #[gpui::test]
 fn translated_copy_path_keeps_its_accelerator_and_dispatches_the_same_command(cx: &mut TestAppContext) {
     use crate::keybindings::{OS, Os};

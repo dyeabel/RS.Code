@@ -33,6 +33,8 @@ pub(super) const SIDE_GROUP: i64 = -2;
 pub(super) const WEBVIEW_INPUT: &str = "workbench.editors.webviewInput";
 /// mainThreadWebviewPanels.ts `WebviewViewTypeTransformer`: the editor's view type is the extension's with this prefix.
 const VIEW_TYPE_PREFIX: &str = "mainThreadWebview-";
+/// The border of the overlays over webviews (menus, the quick input, hovers, dialogs), outside their marker.
+const OVERLAY_BORDER: f32 = 1.;
 
 #[derive(Default)]
 pub struct WebviewPanels {
@@ -342,20 +344,27 @@ impl Workbench {
         self.keybindings_editor.open || (overlay && !holes && !webview::DRAWN_BY_GPUI)
     }
 
-    /// An element filling its parent that reports the parent's bounds as an overlay over the webviews.
+    /// An element filling its parent that reports the parent's bounds as an overlay over the webviews. Absolute, it
+    /// fills the padding box: the parent's border is outside it (`webview_overlay_holes`).
     pub(super) fn webview_overlay_marker(&self) -> impl IntoElement {
         let overlays = self.webview_panels.overlays.clone();
         canvas(move |bounds, _, _| overlays.borrow_mut().push(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+    }
+
+    /// The holes the webviews leave for the overlays painted last: each overlay with the 1px border its marker (and
+    /// the quick input's bounds) leave out, which the webview drew over, so a menu over one had no sides. Their shadows
+    /// stay out: a hole as wide as a menu's 12px blur would hide that much of the page around it.
+    #[cfg(any(target_os = "windows", test))]
+    pub(super) fn webview_overlay_holes(&self) -> Vec<Bounds<Pixels>> {
+        let quick_input = self.quick_inputs.current().is_some().then(|| self.quick_inputs.bounds.get());
+        self.webview_panels.overlays.borrow().iter().copied().chain(quick_input).map(|overlay| overlay.dilate(gpui::px(OVERLAY_BORDER))).collect()
     }
 
     /// Windows, after a frame painted: every webview (panels and views, editor insets, notebooks, the extension
     /// editor's readme, the walkthrough's media) leaves a hole where an overlay painted.
     #[cfg(target_os = "windows")]
     fn apply_webview_holes(&mut self, window: &Window) {
-        let mut overlays = self.webview_panels.overlays.borrow().clone();
-        if self.quick_inputs.current().is_some() {
-            overlays.push(self.quick_inputs.bounds.get());
-        }
+        let overlays = self.webview_overlay_holes();
         let panels = self.webview_panels.panels.iter().filter_map(|panel| panel.webview.as_ref());
         let insets = self.webview_panels.insets.iter().filter_map(|inset| inset.webview.as_ref());
         let webviews = panels.chain(insets).chain(self.notebook_views.webviews()).chain(self.extension_editor_webviews()).chain(self.welcome_media_webview());

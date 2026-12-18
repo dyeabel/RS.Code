@@ -40,7 +40,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions. A portable folder now updates itself: the app finds a new release, downloads only the parts that changed (the executable, about 37 MB, and the rest of the app only when VS Code or the extensions changed), checks their SHA-256, and Restart to Update swaps them in while `data` stays. What it replaced is kept until the new version is in, and put back if anything fails; the helper writes `data\update.log`.
 - Copy and paste work in webviews (Claude Code and others), images included.
 - A menu over a webview closes when you click into the webview, as on a click anywhere else.
-- Menus, dialogs, the command palette, tooltips, suggestions and notifications now show over every webview (panels, the extension details page, notebooks, the walkthroughs) instead of hiding them or being hidden.
+- Menus, dialogs, the command palette, tooltips, suggestions and notifications now show over every webview (panels, the extension details page, notebooks, the walkthroughs), their border included, instead of hiding them or being hidden.
 
 **Extensions**
 - Icons that extensions bring in their own icon fonts now show, for example GitLens in the activity bar.

@@ -206,7 +206,7 @@ jobs:
           Windows x64 build of RS.Code, a fork of [RSCode](https://github.com/rokartur/rscode), built from \`${GITHUB_SHA::7}\`.
 
           - **Installer** (\`…-setup.exe\`): installs for the current user into \`%LOCALAPPDATA%\\Programs\\RS.Code\`, adds \`rscode\` to PATH and the Start menu, and updates itself from these releases. Settings live in \`%USERPROFILE%\\.rscode\`.
-          - **Portable** (\`…-portable.zip\`): unpack it anywhere and run \`rscode.exe\`. Settings, extensions and logs stay in the \`data\` folder beside it. To update, unpack the new version and move \`data\` into it.
+          - **Portable** (\`…-portable.zip\`): unpack it anywhere and run \`rscode.exe\`. Settings, extensions and logs stay in the \`data\` folder beside it. From 1.151.0.3-rs.20 on it updates itself: it downloads only the parts that changed (usually the executable, about 37 MB) and Restart to Update installs them, keeping \`data\`. From an older version, unpack this one and move \`data\` into it once.
 
           Both are unsigned, so SmartScreen may warn on the first run.
 

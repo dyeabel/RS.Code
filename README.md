@@ -37,7 +37,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - The Recent list on the Welcome page and Open Recent (Ctrl+R) show a folder's name with its parent path beside it, as in VS Code, instead of the whole path followed by a dot.
 - Background blur (backdrop blur) now draws on Direct3D 11.
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
-- Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions. A portable folder now updates itself: the app finds a new release, downloads only the parts that changed (the executable, about 35 MB, and the rest of the app only when VS Code or the extensions changed), checks their SHA-256, and Restart to Update swaps them in while `data` stays. What it replaced is kept until the new version is in, and put back if anything fails; the helper writes `data\update.log`.
+- Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions. A portable folder now updates itself: the app finds a new release, downloads only the parts that changed (the executable, about 37 MB, and the rest of the app only when VS Code or the extensions changed), checks their SHA-256, and Restart to Update swaps them in while `data` stays. What it replaced is kept until the new version is in, and put back if anything fails; the helper writes `data\update.log`.
 - Copy and paste work in webviews (Claude Code and others), images included.
 - A menu over a webview closes when you click into the webview, as on a click anywhere else.
 - Menus, dialogs, the command palette, tooltips, suggestions and notifications now show over every webview (panels, the extension details page, notebooks, the walkthroughs) instead of hiding them or being hidden.
@@ -93,7 +93,7 @@ The full list is in the [commit history](https://github.com/dyeabel/RS.Code/comm
 Windows x64 builds are on this repository's [Releases](https://github.com/dyeabel/RS.Code/releases) page. GitHub Actions ([fork-release.yml](.github/workflows/fork-release.yml)) builds and publishes them when a release is started by hand.
 
 - **Installer** (`RS.Code-<version>-win32-x64-setup.exe`): installs for the current user into `%LOCALAPPDATA%\Programs\RS.Code`, beside an installed original RSCode. It adds `rscode` to PATH and to the Start menu and updates itself from these releases.
-- **Portable** (`RS.Code-<version>-win32-x64-portable.zip`): unpack it anywhere and run `rscode.exe`. The `data` folder beside it holds the settings, extensions and logs (VS Code's portable mode), so nothing goes into your user profile. From the first version that updates itself (the release after 1.151.0.3 build 17), it downloads and installs its updates itself: Restart to Update. Once, to get there, unpack the new version and move `data` into its folder.
+- **Portable** (`RS.Code-<version>-win32-x64-portable.zip`): unpack it anywhere and run `rscode.exe`. The `data` folder beside it holds the settings, extensions and logs (VS Code's portable mode), so nothing goes into your user profile. From 1.151.0.3-rs.20 on it updates itself: the app downloads the parts of a new release that changed (usually the executable, about 37 MB) and Restart to Update installs them, keeping `data`. From an older version, unpack the new one and move `data` into its folder once.
 
 The builds are unsigned, so SmartScreen may warn on the first run.
 

@@ -1312,8 +1312,6 @@ impl Workbench {
             workbench.store_editor_resolver_cache();
             workbench.store_active_side_bar_container();
             workbench.save_named_layout_on_shutdown();
-            // The storages write from a thread and are not dropped at exit: what was just stored reaches the disk.
-            storage::flush_all();
             async {}
         })
         .detach();
@@ -1326,7 +1324,6 @@ impl Workbench {
             workbench.store_editor_resolver_cache();
             workbench.store_active_side_bar_container();
             workbench.save_named_layout_on_shutdown();
-            storage::flush_all();
         })
         .detach();
         workbench.native_title_bar = workbench.setting("window.titleBarStyle") == "native";

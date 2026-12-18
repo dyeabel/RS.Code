@@ -180,6 +180,25 @@ fn close_save_as(s: &mut Untitled<'_>, destination: Option<PathBuf>) {
 }
 
 #[gpui::test]
+fn close_save_as_preserves_a_dirty_hard_link_destination(cx: &mut TestAppContext) {
+    let mut s = untitled("close-save-hard-link", r#"{ "window.dialogStyle": "custom" }"#, cx);
+    let target = s.dir.join("original.txt");
+    let alias = s.dir.join("alias.txt");
+    std::fs::write(&target, "original").unwrap();
+    std::fs::hard_link(&target, &alias).unwrap();
+    s.workbench.update_in(s.cx, |w, window, cx| {
+        w.skip_dialogs = false;
+        w.open_file(target.clone(), true, window, cx);
+        w.update_model("file", &target, "unsaved changes", false, cx);
+    });
+    s.new_untitled_file(None);
+    s.set_value("Untitled-1", "draft");
+    close_save_as(&mut s, Some(alias));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+    assert!(s.is_dirty("Untitled-1"));
+}
+
+#[gpui::test]
 fn close_save_as_checks_target_and_waits_for_the_standard_participants(cx: &mut TestAppContext) {
     let mut s = untitled("close-save-participants", r#"{ "window.dialogStyle": "custom", "workbench.editor.closeEmptyGroups": false, "editor.formatOnSave": true, "editor.codeActionsOnSave": { "source.organizeImports": "explicit" } }"#, cx);
     let target = s.dir.join("existing.txt");

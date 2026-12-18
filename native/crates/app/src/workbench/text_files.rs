@@ -84,7 +84,7 @@ type Stat = (SystemTime, u64);
 
 #[derive(Default)]
 pub(super) struct TextFiles {
-    stats: HashMap<(String, PathBuf), Stat>,
+    pub(super) stats: HashMap<(String, PathBuf), Stat>,
     pending_files: Vec<Weak<PathBuf>>,
     closing_drafts: Vec<Weak<CloseOrigin>>,
     /// textFileEditorModel.ts `preferredLanguageId`: models whose language was picked, which `files.associations`
@@ -629,10 +629,14 @@ impl Workbench {
     fn close_destination(&self, path: &Path) -> Option<CloseDestination> {
         files::unc::check_unc_access(path).ok()?;
         let real = OnceCell::new();
+        let target_identity = OnceCell::new();
         let uri = crate::uri::Uri::file(&path.to_string_lossy());
         let same_uri = |other: &Path| other == path || uri.is_equal_biased_ignore_path_case(&crate::uri::Uri::file(&other.to_string_lossy()));
         let same_disk = |other: &Path| real.get_or_init(|| save_disk_path(path)).as_ref().is_some_and(|path| {
-            (!unc_save_path(other) || unc_save_path(path)) && save_disk_path(other).as_ref() == Some(path)
+            if unc_save_path(other) && !unc_save_path(path) { return false }
+            let Some(other) = save_disk_path(other) else { return false };
+            other == *path || target_identity.get_or_init(|| hard_link_id(path)).as_ref()
+                .is_some_and(|id| hard_link_id(&other).as_ref() == Some(id))
         });
         let mut compared = HashSet::new();
         let occupied = self.editors.all_editors().any(|editor| {
@@ -1128,6 +1132,22 @@ fn unc_save_path(path: &Path) -> bool {
 fn save_disk_path(path: &Path) -> Option<PathBuf> {
     files::unc::check_unc_access(path).ok()?;
     path.canonicalize().ok().or_else(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)))
+}
+
+// Hard links keep distinct canonical paths. On Unix metadata also works for write-only files.
+#[cfg(unix)]
+fn hard_link_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(path).ok()?;
+    (metadata.nlink() > 1).then(|| (metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn hard_link_id(path: &Path) -> Option<same_file::Handle> {
+    if unc_save_path(path) {
+        files::unc::check_unc_access(path).ok()?;
+    }
+    same_file::Handle::from_path(path).ok()
 }
 
 pub(super) fn saved_now(mut saved: oneshot::Receiver<bool>) -> Option<bool> {

@@ -69,11 +69,12 @@ jobs:
           no-cache: true
       - run: cargo build --release -p app --locked
         working-directory: native
-      # A release names RS.Code's build, the Release workflow's run number, after the upstream version: product.json
-      # `rsBuild` (buildProduct reads PRODUCT), shown as `1.151.0.3-rs.19` (product.rs `with_rs_build`).
+      # A release names RS.Code's build after the upstream version: product.json `rsBuild` (buildProduct reads PRODUCT),
+      # shown as `1.151.0.3-rs.19` (product.rs `with_rs_build`). It is the Release workflow's run number plus the 22
+      # releases made before the repository became a GitHub fork (now dyeabel/RS.Code-old), whose run numbers restarted.
       - if: inputs.release
         run: |
-          echo "PRODUCT={\"rsBuild\": $GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "PRODUCT={\"rsBuild\": $((GITHUB_RUN_NUMBER + 22))}" >> "$GITHUB_ENV"
       # `version` is the version the app shows; `name` names the packages, a pull request's with `-pr.<run>`.
       - id: version
         env:

@@ -640,8 +640,6 @@ fn copy_storage(from: &storage::Storage, folder: &Path) -> std::io::Result<stora
     for (key, value) in from.items() {
         target.set(key, value.clone());
     }
-    // On the disk before the new workspace's extension host opens the file.
-    target.flush();
     Ok(target)
 }
 

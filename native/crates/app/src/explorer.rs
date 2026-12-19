@@ -411,7 +411,10 @@ impl FileTree {
             if items.contains(&item) {
                 continue;
             }
-            let nested = match (respect_multi_selection && !ignore_nested_children, item.parent().filter(|_| !item.is_dir())) {
+            // A workspace root is a folder even when it is gone from the disk (explorerModel.ts roots are directories);
+            // taken for a file, its parent, outside every root, panicked in `filter_key` (rscode#1244).
+            let is_file = !item.is_dir() && !self.is_root(&item);
+            let nested = match (respect_multi_selection && !ignore_nested_children, item.parent().filter(|_| is_file)) {
                 (true, Some(folder)) => self.entries(folder).iter().find(|entry| entry.child.path == item).filter(|_| !self.nest_expanded(&item)).map(|entry| entry.nested.clone()),
                 _ => None,
             };
@@ -1160,6 +1163,20 @@ mod tests {
         let folder = config::workspace::WorkspaceFolder::file(root.clone(), "gone".into());
         let tree = FileTree::new(Workspace { file: Some(root.with_file_name("w.code-workspace")), folders: vec![folder], transient: false }, crate::default_settings());
         assert_eq!(tree.folder_for(&root), root);
+    }
+
+    /// explorerModel.ts roots are `isDirectory`: a click on a root deleted from the disk selects it, and the context
+    /// is the root alone, without the files nested under a file (rscode#1244: it read the root's parent and panicked).
+    #[test]
+    fn a_click_on_a_deleted_root_gives_it_as_the_context() {
+        let dir = std::env::temp_dir().join(format!("explorer-deleted-root-click-test-{}", std::process::id()));
+        let (kept, gone) = (dir.join("kept"), dir.join("gone"));
+        std::fs::create_dir_all(&kept).unwrap();
+        let folders = vec![config::workspace::WorkspaceFolder::file(kept, "kept".into()), config::workspace::WorkspaceFolder::file(gone.clone(), "gone".into())];
+        let mut tree = FileTree::new(Workspace { file: Some(dir.join("w.code-workspace")), folders, transient: false }, crate::default_settings());
+        tree.click_select(&gone, false, false);
+        assert_eq!(tree.context(true, false), vec![gone]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// explorerModel.ts `fetchChildren`: a root of a scheme no file system provider serves fails `fileService.resolve`

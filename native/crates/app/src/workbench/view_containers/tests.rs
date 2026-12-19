@@ -480,6 +480,30 @@ fn run(workbench: &gpui::Entity<Workbench>, cx: &mut gpui::VisualTestContext, co
     cx.update(|window, cx| drop(window.draw(cx)));
 }
 
+/// viewDescriptorService.ts `getViewContainerLocation`: a container an extension declares for the panel and the user
+/// moved to the side bar (`viewContainerLocations`) is laid out and drawn there. The side bar laid out only the
+/// containers declared for it, so drawing the moved one aborted the app at start (`panes`: "a container is laid out
+/// before use").
+#[gpui::test]
+fn a_panel_container_moved_to_the_side_bar_draws_its_panes_there(cx: &mut TestAppContext) {
+    let (workbench, cx, _) = removable_containers(cx);
+    workbench.update(cx, |workbench, cx| {
+        let mut customizations = std::rc::Rc::unwrap_or_clone(workbench.view_customizations());
+        customizations["viewContainerLocations"]["workbench.view.extension.portPanel"] = serde_json::json!(0);
+        workbench.save_view_customizations(&customizations);
+        workbench.side_bar_view = SideBarView::Contributed("workbench.view.extension.portPanel");
+        workbench.set_part_hidden(Part::SideBar, false, cx);
+        cx.notify();
+    });
+    cx.update(|window, cx| drop(window.draw(cx)));
+    workbench.read_with(cx, |workbench, _| {
+        assert_eq!(workbench.container_location("workbench.view.extension.portPanel"), Part::SideBar);
+        assert!(workbench.panes_laid_out(PaneContainer::Contributed("workbench.view.extension.portPanel")));
+    });
+    assert!(cx.debug_bounds("pane-header-portPanel.first").is_some());
+    assert!(cx.debug_bounds("pane-header-portPanel.second").is_some());
+}
+
 /// paneCompositePart.ts `registry.onDidDeregister`: an extension's container that goes while the side bar and the
 /// panel show it (the extension disabled or uninstalled) leaves each part on its default container, Explorer and
 /// Terminal, and viewsService.ts `onDidDeregisterViewContainer` disposes its open command and its views' focus commands.

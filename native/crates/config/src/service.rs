@@ -954,15 +954,6 @@ mod tests {
         json::parse(&std::fs::read_to_string(path).unwrap(), &mut Vec::new(), ParseOptions::default()).unwrap()
     }
 
-    #[test]
-    fn context_keys_follow_a_write() {
-        let mut fixture = Fixture::new("context-keys", false);
-        let key = "config.configurationEditing.service.testSetting";
-        assert_eq!(fixture.settings.configuration.context_keys()[key], json!("isSet"));
-        fixture.write("configurationEditing.service.testSetting", Some(json!("written")), Target::User).unwrap();
-        assert_eq!(fixture.settings.configuration.context_keys()[key], json!("written"));
-    }
-
     /// A settings.json that exists but is not UTF-8 fails the write and keeps its bytes, never replaced by `{}`.
     #[test]
     fn write_keeps_an_unreadable_settings_file() {

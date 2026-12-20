@@ -1,5 +1,5 @@
 //! links.ts, getLinks.ts and links.css: the providers' links of the active model, underlined; with the
-//! multi-cursor modifier's opposite (Cmd with `editor.multiCursorModifier` alt) a link under the pointer turns
+//! multi-cursor modifier's opposite (Cmd, Ctrl off macOS, with `editor.multiCursorModifier` alt) a link under the pointer turns
 //! `editorLink.activeForeground` with a pointer cursor and a click opens it (`ClickLinkGesture`).
 
 use gpui::{Context, HighlightStyle, Hsla, Modifiers, Task, UnderlineStyle, Window, px};
@@ -12,6 +12,7 @@ use super::content_hover::{Anchor, Part, PartContent, Participant};
 use super::opener::{ContributedOpeners, OpenOptions, Target};
 use crate::commands::Outcome;
 use crate::editor::{ContentChanged, LineColumns, OpenEditor, Position, char_column, utf16_column};
+use crate::keybindings::{OS, Os};
 use crate::language_features::Candidate;
 use crate::link_computer::compute_links;
 use crate::notifications::{Notification, Severity};
@@ -223,12 +224,10 @@ impl Workbench {
         }
     }
 
-    /// `hasTriggerModifier`: Cmd when the multi-cursor modifier is Alt, else Alt, and no other modifier counts.
+    /// `hasTriggerModifier`: Cmd (Ctrl off macOS) when the multi-cursor modifier is Alt, else Alt, and no other
+    /// modifier counts.
     fn link_trigger_modifier(&self, modifiers: Modifiers) -> bool {
-        match self.multi_cursor_modifier_is_cmd() {
-            true => modifiers.alt,
-            false => crate::keybindings::ctrl_cmd(modifiers),
-        }
+        self.link_modifiers(modifiers).0
     }
 
     /// `getLinkOccurrence`: the link whose range holds the position, edges included.
@@ -343,14 +342,12 @@ impl Workbench {
         }
         let text = &editor.document().lines[anchor.line];
         let column = utf16_column(text, anchor.start) + 1;
-        let use_meta_key = !self.multi_cursor_modifier_is_cmd();
-        let (key, label) = match (use_meta_key, cfg!(target_os = "macos")) {
-            (true, true) => ("meta.mac", "cmd + click"),
-            (true, false) => ("meta", "ctrl + click"),
-            (false, true) => ("alt.mac", "option + click"),
-            (false, false) => ("alt", "alt + click"),
+        let kb = match (!self.multi_cursor_modifier_is_cmd(), OS == Os::Macintosh) {
+            (true, true) => crate::nls::localize_key(Some("vs/editor/contrib/links/browser/links#links.navigate.kb.meta.mac"), "cmd + click"),
+            (true, false) => crate::nls::localize_key(Some("vs/editor/contrib/links/browser/links#links.navigate.kb.meta"), "ctrl + click"),
+            (false, true) => crate::nls::localize_key(Some("vs/editor/contrib/links/browser/links#links.navigate.kb.alt.mac"), "option + click"),
+            (false, false) => crate::nls::localize_key(Some("vs/editor/contrib/links/browser/links#links.navigate.kb.alt"), "alt + click"),
         };
-        let kb = crate::nls::localize_key(Some(&format!("vs/editor/contrib/links/browser/links#links.navigate.kb.{key}")), label);
         let mut parts = Vec::new();
         for link in &self.links.list {
             let line = anchor.line + 1;
@@ -541,7 +538,7 @@ fn url_text(url: &Value, skip_encoding: bool) -> Option<String> {
 }
 
 /// `MarkdownString.appendText` of one line: `escapeMarkdownSyntaxTokens`, blanks as `&nbsp;`, `>` escaped.
-fn escape_markdown(text: &str) -> String {
+pub(super) fn escape_markdown(text: &str) -> String {
     let mut escaped = String::new();
     let leading_blanks = text.len() - text.trim_start_matches([' ', '\t']).len();
     for (index, character) in text.char_indices() {

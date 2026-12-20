@@ -189,12 +189,14 @@ fn the_action_widget_takes_the_keys_and_hides_on_blur(cx: &mut TestAppContext) {
     answer(&receiver, json!([edit_action("Add a", "a"), edit_action("Remove b", "b")]), cx);
     assert!(workbench.read_with(cx, |workbench, _| workbench.scrollable_drawn("action-widget-list")), "action-widget-list sits in a ScrollableElement");
     cx.simulate_keystrokes("r");
-    workbench.update_in(cx, |workbench, window, _| {
+    workbench.update_in(cx, |workbench, window, cx| {
         assert!(workbench.action_widget_visible());
         assert_eq!(workbench.action_widget_focused_action().map(|action| action["title"].clone()), Some(json!("Remove b")));
         assert_eq!(workbench.editors.active().unwrap().document().lines[0], "let x", "the key does not reach the text");
         let context = workbench.key_context(window);
         assert_eq!((&context["editorFocus"], &context["editorTextFocus"]), (&json!(true), &json!(false)));
+        _ = workbench.execute_command("editor.action.announceCursorPosition", vec![], window, cx);
+        assert_eq!(workbench.accessibility.alert.as_ref().map(|(message, _)| message.as_str()), Some("Line 1, Column 1"));
     });
     cx.simulate_keystrokes("escape");
     workbench.update_in(cx, |workbench, window, cx| {

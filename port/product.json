@@ -10,7 +10,7 @@
 	"updateUrl": "https://github.com/dyeabel/RS.Code/releases",
 	"downloadUrl": "https://github.com/dyeabel/RS.Code/releases/latest",
 	"releaseNotesUrl": "https://github.com/dyeabel/RS.Code/releases",
-	"release": 4,
+	"release": 5,
 	"extensionEnabledApiProposals": {
 		"mrleemurray.theme-2026": [
 			"css"

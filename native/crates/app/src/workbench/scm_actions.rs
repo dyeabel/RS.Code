@@ -425,8 +425,8 @@ impl Workbench {
         self.more_actions_button("scm-title-more", SCM_CHANGES_VIEW, MenuId::ScmTitle, context, args, foreground, cx)
     }
 
-    /// A toolbar's "More Actions..." button of `view`: the menu's actions outside `navigation`, submenus inline
-    /// between separators.
+    /// A toolbar's "More Actions..." button of `view`: the menu's actions outside `navigation`, keeping submenus
+    /// nested.
     pub(super) fn more_actions_button(&self, id: &'static str, view: &'static str, menu: MenuId, context: crate::contextkey::KeyContext, args: Vec<Value>, foreground: Rgba, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let (click_context, click_args) = (context.clone(), args.clone());
         self.icon("ellipsis", 22., 16., foreground)
@@ -451,7 +451,7 @@ impl Workbench {
     }
 
     fn show_more_actions(&mut self, view: &str, menu: MenuId, context: &crate::contextkey::KeyContext, position: gpui::Point<gpui::Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
-        let actions = flatten_submenus(self.menu_actions_outside(menu, "navigation", context));
+        let actions = self.menu_actions_outside(menu, "navigation", context);
         let actions = self.view_secondary_actions(view, actions);
         self.show_context_menu_actions(actions, context, Bounds::new(position, Default::default()), args, window, cx);
     }
@@ -694,28 +694,6 @@ fn history_item_arg(history_item: &HistoryItem) -> Value {
         "timestamp": history_item.timestamp,
         "references": references,
     })
-}
-
-/// Submenus as their actions between separators; a nested submenu (View & Sort's Repositories) stays one.
-fn flatten_submenus(actions: Vec<MenuAction>) -> Vec<MenuAction> {
-    let mut flat: Vec<MenuAction> = Vec::new();
-    for action in actions {
-        match action {
-            MenuAction::Submenu { actions, .. } => {
-                if flat.last().is_some_and(|last| *last != MenuAction::Separator) {
-                    flat.push(MenuAction::Separator);
-                }
-                flat.extend(actions);
-                flat.push(MenuAction::Separator);
-            }
-            MenuAction::Separator if flat.last().is_none_or(|last| *last == MenuAction::Separator) => {}
-            action => flat.push(action),
-        }
-    }
-    if flat.last() == Some(&MenuAction::Separator) {
-        flat.pop();
-    }
-    flat
 }
 
 /// The menu items of scmViewPane.ts, scm.contribution.ts and scmHistoryViewPane.ts: menu, command or submenu, title,

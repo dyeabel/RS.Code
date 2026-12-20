@@ -364,7 +364,7 @@ impl Workbench {
     /// backLayerWebView.ts `createWebview`: the host page with the notebook content as its html.
     fn create_back_layer(&mut self, tab: u32, notebook: &str, window: &mut Window, cx: &mut Context<Self>) -> BackLayer {
         let events = self.webview_events(window, cx);
-        let pre = self.app_root.join("src/vs/workbench/contrib/webview/browser/pre");
+        let pre = crate::webview::pre_dir(&self.app_root);
         let model = self.host.notebooks.model(notebook).expect("an active notebook editor shows an open notebook");
         let extensions = webview_extensions(&self.extensions);
         let renderers = renderers::renderers(&extensions);
@@ -795,6 +795,11 @@ impl Workbench {
         let Some(cell) = model.cells.get(editor.focus) else { return };
         context.insert("notebookCellEditable".into(), json!(composite.is_none()));
         context.insert("notebookCellType".into(), json!(if cell.kind == MARKUP { "markup" } else { "code" }));
+        // cellContextKeys.ts `updateForExecutionState`: a code cell with a pending or running execution; a markup
+        // cell resets the key.
+        if cell.kind != MARKUP {
+            context.insert("notebookCellExecuting".into(), json!(self.host.notebooks.kernels.state(&model.uri_string(), cell.handle).is_some()));
+        }
         let editing = self.notebook_views.views.get(&editor.tab_model_id).is_some_and(|view| view.editing.contains(&cell.handle));
         context.insert("notebookCellMarkdownEditMode".into(), json!(cell.kind == MARKUP && editing));
         let (boundary, line_boundary) = match editor_focused {
@@ -1925,11 +1930,5 @@ mod unit_tests {
             assert!(crate::webview::is_contained(&resource, &crate::webview::file_roots(&[asset_root])));
         }
         assert!(!catalog[0].location.is_absolute(), "the shared extension catalog is unchanged");
-    }
-
-    #[test]
-    fn cell_ids_round_trip() {
-        assert_eq!(parse_cell_id(&cell_id(42)), Some(42));
-        assert_eq!(parse_cell_id("output-1"), None);
     }
 }

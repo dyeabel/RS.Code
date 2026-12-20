@@ -24,9 +24,10 @@ impl Workbench {
         });
     }
 
-    /// The first start with the default user data and no settings of its own offers the import once.
+    /// The first start with the default user data and no settings of its own offers the import once; a portable
+    /// app keeps to its own data folder, so it is not offered there.
     pub(crate) fn offer_settings_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let default_user_data = crate::argv::user_data_dir(&std::env::args().skip(1).collect::<Vec<_>>()).is_none();
+        let default_user_data = crate::argv::user_data_dir(&std::env::args().skip(1).collect::<Vec<_>>()).is_none() && crate::portable::data().is_none();
         let settings_file = self.settings.lock().unwrap().user_files().settings.clone();
         let offered = self.application_storage.lock().unwrap().get(OFFERED_KEY).is_some();
         if !default_user_data || offered || settings_file.exists() || self.skip_dialogs || import_sources().is_empty() {

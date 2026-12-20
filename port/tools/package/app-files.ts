@@ -41,11 +41,14 @@ export async function copyAppFiles(app: string, extensionsDir: string, platform:
 	for (const entry of [
 		'src/vs/platform/accessibilitySignal/browser/media',
 		'src/vs/workbench/contrib/terminal/common/scripts',
-		'src/vs/workbench/contrib/webview/browser/pre',
 		'src/vs/workbench/browser/media/code-icon.svg',
 	]) {
 		cpSync(join(vscodeSrc, entry), join(app, entry), { recursive: true });
 	}
+	// Windows needs the WebView2 paste change applied by build-exthost to its copy of the host page.
+	const pre = 'src/vs/workbench/contrib/webview/browser/pre';
+	const webviewRoot = platform === 'win32' ? join(root, 'out-exthost/build') : vscodeSrc;
+	cpSync(join(webviewRoot, pre), join(app, pre), { recursive: true });
 
 	// Packages keep pnpm's layout: each .pnpm/<id> entry is copied whole with its relative links, and a package a
 	// built-in or the host needs is linked from its node_modules folder to that entry.
@@ -140,6 +143,9 @@ export async function copyAppFiles(app: string, extensionsDir: string, platform:
 	// vscode-languagedetection by the language detection worker.
 	const hostPackages = ['@vscode/proxy-agent', '@vscode/ripgrep-universal', '@vscode/spdlog', 'http-proxy-agent', 'https-proxy-agent', 'kerberos', 'minimist', 'undici', 'vscode-regexpp', '@vscode/codicons', '@vscode/vscode-languagedetection'];
 	install(vscodeSrc, hostPackages, app);
+	// Extensions such as swiftlang.swift-vscode load node-pty from <appRoot>/node_modules, where VS Code ships it; the port
+	// ships its own on Bun's pseudo-terminal (port/node-pty, rscode#1256).
+	cpSync(join(root, 'port/node-pty'), join(app, 'node_modules/node-pty'), { recursive: true, filter: source => !source.endsWith('.test.ts') });
 	// The encoding guess worker (encoding_guess/worker.mjs, embedded in the binary) loads these from the app's
 	// node_modules; upstream's notices come from its build, so their licenses are appended to the shipped copy.
 	const guessPackages = ['jschardet', '@vscode/iconv-lite-umd'];

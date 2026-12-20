@@ -25,10 +25,13 @@ impl DefaultLogLevels {
     }
 }
 
-/// environmentService.argvResource: `<portable>/argv.json` in a portable run, else
+/// environmentService.argvResource: `<portable>/argv.json` in portable mode, else
 /// `<home>/<product dataFolderName>/argv.json`.
 pub fn argv_file(home: &Path) -> PathBuf {
-    crate::portable::data().map_or_else(|| home.join(".rscode/argv.json"), |data| data.join("argv.json"))
+    match crate::portable::data() {
+        Some(portable) => portable.join("argv.json"),
+        None => home.join(".rscode/argv.json"),
+    }
 }
 
 /// mainImpl.ts `configureCommandlineSwitchesSync`: each extension id of argv.json `enable-proposed-api` becomes an

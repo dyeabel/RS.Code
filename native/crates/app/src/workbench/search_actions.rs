@@ -159,6 +159,14 @@ impl Workbench {
             }
             Outcome::done()
         });
+        // searchActionsNav.ts `OpenMatchToSide` (Ctrl+Enter): the focused file or match opens pinned in the group to
+        // the side (`open(element, false, true, true)`), a new one when there is none.
+        self.commands.register("search.action.openResultToSide", |workbench, _, window, cx| {
+            let Some(key) = workbench.search.focused.clone().filter(|key| !matches!(key, RowKey::Folder(_))) else { return Outcome::done() };
+            workbench.activate_column(&json!(super::webview_panels::SIDE_GROUP), None);
+            workbench.open_search_row(&key, false, true, window, cx);
+            Outcome::done()
+        });
         self.commands.register("search.action.remove", |workbench, _, window, cx| {
             if let Some(key) = workbench.search.focused.clone() {
                 workbench.search_row_action(&key, RowAction::Dismiss, window, cx);

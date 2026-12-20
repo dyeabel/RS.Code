@@ -189,6 +189,11 @@ fn the_initial_hint_stays_when_the_terminal_loses_focus(cx: &mut TestAppContext)
     let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
     let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
     let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
+    // The measures below are the 12px terminal font of macOS; elsewhere the default is 14px.
+    workbench.update(cx, |workbench, _| {
+        workbench.pin_editor_font();
+        workbench.update_setting("terminal.integrated.fontSize", serde_json::json!(12));
+    });
     workbench.update_in(cx, |workbench, window, cx| {
         workbench.auxiliary_windows.main_window = Some(window.window_handle());
         workbench.execute_command("workbench.action.createTerminalEditorSameGroup", Vec::new(), window, cx);
@@ -1386,4 +1391,21 @@ fn the_new_terminal_chevron_opens_the_profiles_dropdown(cx: &mut TestAppContext)
         });
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// terminalConfiguration.ts `defaultTerminalFontSize`: Reset Font Zoom goes back to the platform's default size.
+#[gpui::test]
+fn the_terminal_font_zoom_reset_goes_to_the_platform_default_size(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
+    workbench.update(cx, |workbench, _| {
+        // `pin_editor_font` gives the test settings a folder of its own to write to.
+        workbench.pin_editor_font();
+        workbench.update_setting("terminal.integrated.fontSize", serde_json::json!(20));
+    });
+    drop(workbench.update_in(cx, |workbench, window, cx| workbench.execute_command("workbench.action.terminal.fontZoomReset", Vec::new(), window, cx)));
+    cx.run_until_parked();
+    let expected = if cfg!(target_os = "macos") { 12. } else { 14. };
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.setting("terminal.integrated.fontSize").as_f64()), Some(expected));
 }

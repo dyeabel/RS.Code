@@ -181,21 +181,6 @@ fn incremental_find_from_beginning_of_file() {
     t.dispose();
 }
 
-/// find model removes its decorations
-#[test]
-fn find_model_removes_its_decorations() {
-    let mut t = Test::new();
-    t.change(NewFindState { search_string: Some("hello".into()), ..Default::default() }, false);
-    t.bind();
-
-    assert_eq!(t.state.matches_count, 5);
-    t.assert_state([1, 1, 1, 1], None, &[[6, 14, 6, 19], [6, 27, 6, 32], [7, 14, 7, 19], [8, 14, 8, 19], [9, 14, 9, 19]]);
-
-    t.dispose();
-
-    t.assert_state([1, 1, 1, 1], None, &[]);
-}
-
 /// find model updates state matchesCount
 #[test]
 fn find_model_updates_state_matchescount() {

@@ -172,15 +172,6 @@ fn a_subject_draws_its_icons(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("codicon-github").is_some());
 }
 
-/// scmHistory.ts `toHistoryItemHoverContent`: without a tooltip the message as text, with one the tooltip as it comes.
-#[test]
-fn a_history_item_hover_is_its_tooltip_else_its_message() {
-    let commit = HistoryItem { message: "Fix the cursor\n\nIt jumped.".into(), ..item("a", &[]) };
-    assert_eq!(history_item_hover(&commit), HoverContent::Text("Fix the cursor\n\nIt jumped.".into()));
-    let tooltip = json!([{ "value": "$(account) **Ana**" }, { "value": "[abc1234](command:git.viewCommit)", "isTrusted": { "enabledCommands": ["git.viewCommit"] } }]);
-    assert_eq!(history_item_hover(&HistoryItem { tooltip: Some(tooltip.clone()), ..commit }), HoverContent::Markdown(tooltip));
-}
-
 /// scmHistoryViewPane.test.ts "sorts history item changes by path in list mode" (#349929).
 #[test]
 fn sorts_history_item_changes_by_path_in_list_mode() {
@@ -215,4 +206,38 @@ fn scm_graph_localizes_filter_hover_and_change_title_without_translating_refs_or
     assert_eq!(history_item_hover(&commit), HoverContent::Markdown(tooltip));
     let path = json!({ "path": "/repo/All" });
     assert_eq!(change_title(&item(SCM_INCOMING_HISTORY_ITEM_ID, &["abc"]), &path, &path), "All (abc) ↔ All (Zmiany przychodzące)");
+}
+
+/// scmHistory.ts `toHistoryItemHoverContent` with `includeReferences` (scmHistoryViewPane.ts): before the last section,
+/// the commands, a label per reference, in the reference's color on `historyItemHoverLabelForeground`, else on the
+/// default label colors, with its icon and name; a lone tooltip or a commit without references stays as it comes.
+#[test]
+fn a_history_item_hover_shows_the_references_before_the_commands() {
+    let reference = |name: &str, icon: &str, color: Option<ColorId>| HistoryItemRef { id: format!("refs/{name}"), name: name.into(), color, icon: Some(json!({ "id": icon })), ..HistoryItemRef::default() };
+    let tooltip = json!([{ "value": "$(account) **Ana**" }, { "value": "[abc1234](command:git.viewCommit)", "isTrusted": { "enabledCommands": ["git.viewCommit"] } }]);
+    let references = vec![reference("main", "target", Some(HISTORY_ITEM_REF_COLOR)), reference("origin/main", "cloud", Some(HISTORY_ITEM_REMOTE_REF_COLOR)), reference("v0.21.0", "tag", None)];
+    let commit = HistoryItem { tooltip: Some(tooltip.clone()), references, ..item("a", &[]) };
+    let HoverContent::Markdown(Value::Array(sections)) = history_item_hover(&commit) else { panic!("not markdown sections") };
+    let label = |name: &str, icon: &str, foreground: &str, background: &str| {
+        format!("<span title=\"{name}\" style=\"color:var(--vscode-scmGraph-{foreground});background-color:var(--vscode-scmGraph-{background});border-radius:10px;\">&nbsp;$({icon})&nbsp;{name}&nbsp;&nbsp;</span>")
+    };
+    let value = [
+        label("main", "target", "historyItemHoverLabelForeground", "historyItemRefColor"),
+        label("origin/main", "cloud", "historyItemHoverLabelForeground", "historyItemRemoteRefColor"),
+        label("v0.21.0", "tag", "historyItemHoverDefaultLabelForeground", "historyItemHoverDefaultLabelBackground"),
+    ]
+    .concat()
+        + "\n\n---\n\n";
+    assert_eq!(sections, [tooltip[0].clone(), json!({ "value": value, "supportHtml": true, "supportThemeIcons": true, "class": "history-item-hover-references" }), tooltip[1].clone()]);
+
+    // The name is encoded in the title (`$` too) and escaped as text (`MarkdownString.appendText`).
+    let odd = HistoryItem { references: vec![reference("a\"<b>_$(x)", "git-branch", None)], ..commit.clone() };
+    let HoverContent::Markdown(sections) = history_item_hover(&odd) else { panic!("not markdown") };
+    let value = sections[1]["value"].as_str().unwrap();
+    assert!(value.starts_with("<span title=\"a&quot;&lt;b&gt;_&#36;(x)\" "), "{value}");
+    assert!(value.contains("&nbsp;$(git-branch)&nbsp;a\"<b\\>\\_$\\(x\\)&nbsp;&nbsp;</span>"), "{value}");
+
+    assert_eq!(history_item_hover(&HistoryItem { references: Vec::new(), ..commit.clone() }), HoverContent::Markdown(tooltip));
+    let single = json!({ "value": "Fix the cursor" });
+    assert_eq!(history_item_hover(&HistoryItem { tooltip: Some(single.clone()), ..commit }), HoverContent::Markdown(single));
 }

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use config::registry::Registry;
 use config::service::Settings;
-use config::workspace::Workspace;
+use config::workspace::{Workspace, WorkspaceFolder};
 use exthost::scan::scan_extension;
 use gpui::TestAppContext;
 use serde_json::json;
@@ -17,7 +17,7 @@ use crate::theme::load_theme;
 use crate::uri::Uri;
 use crate::workbench::Workbench;
 use crate::workbench::opener::Target;
-use crate::workbench::workspace_editing::{file_folder_to_add, uri_folder_to_add};
+use crate::workbench::workspace_editing::{file_folder_to_add, uri_folder_to_add, workspace_folders_to_remove};
 
 /// mainThreadWorkspace.ts `$getWorkspaceFolderLocations`: once the host asks, each folder's one location (itself)
 /// goes to it, now and after each folder change; a new host asks again.
@@ -835,4 +835,103 @@ fn a_folder_of_another_scheme_is_added_without_a_trailing_separator() {
     let stripped: Vec<(String, Option<String>)> = stripped.into_iter().map(|(folder, name)| (folder.uri().to_string(false), name)).collect();
     let n = Some("n".to_owned());
     assert_eq!(stripped, [("vscode-vfs://github/a".to_owned(), n.clone()), ("vscode-vfs://github/".to_owned(), n.clone()), ("vscode-vfs://github/a".to_owned(), n.clone()), ("memfs:/c%3A/".to_owned(), n.clone()), ("memfs:c%3A/".to_owned(), n)]);
+}
+
+/// `--remove` takes the workspace's own folder, under the name the workspace gave it; a folder it lacks is left out.
+#[test]
+fn a_folder_to_remove_takes_the_name_the_workspace_gave_it() {
+    let existing = [WorkspaceFolder::file(std::path::PathBuf::from("/work/api"), "Backend".to_owned()), WorkspaceFolder::new(Uri::parse("vscode-vfs://github/a/web").unwrap(), "Web".to_owned())];
+    let names = |paths: &[&str], uris: &[&str]| {
+        let paths = paths.iter().map(std::path::PathBuf::from).collect();
+        let uris = uris.iter().map(|uri| Uri::parse(uri).unwrap()).collect();
+        workspace_folders_to_remove(&existing, paths, uris).into_iter().map(|folder| folder.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&["/work/api/"], &[]), ["Backend"]);
+    assert_eq!(names(&[], &["vscode-vfs://github/a/web"]), ["Web"]);
+    assert_eq!(names(&["/work/other"], &[]), Vec::<String>::new());
+}
+
+/// Two folders with one `fsPath` but another authority are two folders: the one named is the one removed, under its own name.
+#[test]
+fn a_folder_to_remove_is_matched_by_uri_not_by_path() {
+    let existing = [WorkspaceFolder::new(Uri::parse("vscode-vfs://other/a/web").unwrap(), "Other".to_owned()), WorkspaceFolder::new(Uri::parse("vscode-vfs://github/a/web").unwrap(), "Web".to_owned())];
+    let removed = workspace_folders_to_remove(&existing, Vec::new(), vec![Uri::parse("vscode-vfs://github/a/web").unwrap()]);
+    let removed: Vec<_> = removed.iter().map(|folder| (folder.name.as_str(), folder.uri().to_string(false))).collect();
+    assert_eq!(removed, [("Web", "vscode-vfs://github/a/web".to_owned())]);
+    assert!(workspace_folders_to_remove(&existing, Vec::new(), vec![Uri::parse("vscode-vfs://third/a/web").unwrap()]).is_empty());
+}
+
+/// rscode#434, rscode#520: `do_enter_workspace` into an untrusted workspace shows the workspace trust startup prompt
+/// (matching initial window start), and picks up newly-persisted trust entries from `shared_storage`.
+#[gpui::test]
+fn entering_an_untrusted_workspace_shows_the_workspace_trust_prompt(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("rscode-enter-untrusted-workspace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for folder in ["user-data/User", "untrusted", "trusted", "extensions"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    let user_data = dir.join("user-data");
+    std::fs::write(user_data.join("User/settings.json"), json!({ "security.workspace.trust.startupPrompt": "once" }).to_string()).unwrap();
+    let untrusted_file = dir.join("untrusted.code-workspace");
+    std::fs::write(&untrusted_file, json!({ "folders": [{ "path": "untrusted" }] }).to_string()).unwrap();
+    let trusted_file = dir.join("trusted.code-workspace");
+    std::fs::write(&trusted_file, json!({ "folders": [{ "path": "trusted" }] }).to_string()).unwrap();
+
+    let shared_storage = Arc::new(Mutex::new(storage::Storage::in_memory()));
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), user_data.join("User"), None)));
+    cx.update(|cx| {
+        cx.set_global(crate::AppState {
+            args: Vec::new(),
+            runtime: exthost::Runtime::Bun,
+            user_data: user_data.clone(),
+            app_root: dir.clone(),
+            builtins: Vec::new(),
+            user_extensions_folder: dir.join("extensions"),
+            shared_storage: shared_storage.clone(),
+        });
+    });
+    let (workbench, cx) = cx.add_window_view(|_, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx);
+        let workspace_storage = workbench.workspace_storage.clone();
+        let startup = crate::workspace_trust::Startup {
+            enabled: true,
+            workspace: None,
+            empty_window_trusted: true,
+            workspace_storage: &mut workspace_storage.lock().unwrap(),
+            user_data: &user_data,
+        };
+        workbench.workspace_trust = crate::workspace_trust::WorkspaceTrust::new(shared_storage.clone(), startup);
+        workbench.shared_storage = shared_storage.clone();
+        workbench
+    });
+    assert!(workbench.read_with(cx, |workbench, _| workbench.workspace_trust.is_trusted()));
+
+    cx.executor().allow_parking();
+    workbench.update_in(cx, |workbench, window, cx| workbench.do_enter_workspace(untrusted_file.clone(), window, cx));
+    cx.run_until_parked();
+    let (trusted, prompt_open, dialogs) = workbench.read_with(cx, |workbench, _| {
+        (workbench.workspace_trust.is_trusted(), workbench.workspace_trust.startup_prompt_open, workbench.dialogs.len())
+    });
+    assert_eq!((trusted, prompt_open, dialogs), (false, true, 1), "entering an untrusted workspace shows the trust modal");
+
+    // Dismiss the prompt ("No, I don't trust") and simulate another window trusting `trusted` + `trusted_file` in shared_storage.
+    workbench.update(cx, |workbench, cx| workbench.close_custom_dialog(1, cx));
+    cx.run_until_parked();
+    let trusted_entries = json!({
+        "uriTrustInfo": [
+            { "uri": Uri::file(&dir.join("trusted").to_string_lossy()).to_json(), "trusted": true },
+            { "uri": Uri::file(&trusted_file.to_string_lossy()).to_json(), "trusted": true }
+        ]
+    });
+    shared_storage.lock().unwrap().set(crate::workspace_trust::STORAGE_KEY, trusted_entries.to_string());
+
+    workbench.update_in(cx, |workbench, window, cx| workbench.do_enter_workspace(trusted_file.clone(), window, cx));
+    cx.run_until_parked();
+    let (trusted, prompt_open, dialogs) = workbench.read_with(cx, |workbench, _| {
+        (workbench.workspace_trust.is_trusted(), workbench.workspace_trust.startup_prompt_open, workbench.dialogs.len())
+    });
+    assert_eq!((trusted, prompt_open, dialogs), (true, false, 0), "newly persisted shared_storage trust entries are recognized");
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -27,7 +27,7 @@ RSCode is VS Code 1.150.0 rebuilt as a native app in Rust on [GPUI](https://www.
 
 ## What this fork changes
 
-The fork's branch is based on the original's `main`, last merged at RSCode 1.151.0.4 (VS Code 1.151.0). Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
+The fork's branch is based on the original's `main`, last merged at RSCode 1.151.0.5 (VS Code 1.151.0). Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
 
 **Windows**
 - Fixed the extension host, webviews and extensions not working on Windows.
@@ -37,7 +37,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - The Recent list on the Welcome page and Open Recent (Ctrl+R) show a folder's name with its parent path beside it, as in VS Code, instead of the whole path followed by a dot.
 - Background blur (backdrop blur) now draws on Direct3D 11.
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
-- Portable mode: a `data` folder beside `rscode.exe` holds the settings and extensions. A portable folder now updates itself: the app finds a new release, downloads only the parts that changed (the executable, about 37 MB, and the rest of the app only when VS Code or the extensions changed), checks their SHA-256, and Restart to Update swaps them in while `data` stays. What it replaced is kept until the new version is in, and put back if anything fails; the helper writes `data\update.log`.
+- A portable folder (a `data` folder beside `rscode.exe`, the original's portable mode) updates itself: the app finds a new release, downloads only the parts that changed (the executable, about 37 MB, and the rest of the app only when VS Code or the extensions changed), checks their SHA-256, and Restart to Update swaps them in while `data` stays. What it replaced is kept until the new version is in, and put back if anything fails; the helper writes `data\update.log`.
 - Copy and paste work in webviews (Claude Code and others), images included.
 - A menu over a webview closes when you click into the webview, as on a click anywhere else.
 - Menus, dialogs, the command palette, tooltips, suggestions and notifications now show over every webview (panels, the extension details page, notebooks, the walkthroughs), their border included, instead of hiding them or being hidden.
@@ -52,19 +52,16 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - An extension uninstalled while it runs stays listed with a Restart Extensions button until the restart.
 
 **Editor and workbench**
-- Restored `editor.scrollBeyondLastLine` and `editor.fontLigatures`.
+- Restored `editor.fontLigatures`.
 - The cursor stops blinking while the window is inactive.
-- Emoji in extension decorations are no longer cut off (#526).
 - Reverting a hunk between the diff panes always writes into the modified file (#531).
-- A long modified line in the diff editor stays scrolled right past a short original one (#477).
-- The commit hover in the Source Control graph shows colored insertions and deletions and branch and tag labels (#454).
-- Long file names in the Explorer and the Source Control changes list are shortened, so the status letters stay in one column.
+- Long file names in the Explorer are shortened, and a Source Control change's action buttons take no room until the row is hovered or selected, so the status letters stay in one column.
 - The empty editor shows the fork icon as its watermark.
-- In a narrow window the menus that do not fit go into a "…" button, or all of them into the ☰ button, and the command center moves aside and narrows instead of overlapping the title bar.
+- In a narrow window the menus that do not fit go into a "…" button, or all of them into the ☰ button.
 - With the activity bar at the top or bottom, clicking the active view's icon keeps the side bar open, as in VS Code.
 - Ctrl+J moves focus into the panel and back to the editor (#474).
 - The setting inputs in the Settings editor can be clicked and edited.
-- Added context menus on view headers and in the Problems panel.
+- Added a context menu in the Problems panel.
 - Large files no longer freeze the window while you type. Word suggestions and links are computed off the main thread, and the outline and minimap section headers are built faster. A JSON file minified onto one long line used to hang the app.
 - A very long line (a minified file) draws and scrolls smoothly: the minimap, the line layout and the syntax colors no longer walk the whole line several times every frame.
 - Opening a large file is faster.
@@ -74,14 +71,13 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - Typing in a minified file (one very long line) stays fast: the word under the cursor, its other occurrences, the matching bracket and the selection sent to extensions only read the text around the cursor, and auto-indent skips such a line as VS Code does. Once the line is tokenized, the indentation rules check its start alone: `^` and `$` in a language's patterns anchor the whole text, as in VS Code, instead of each of the line's offsets.
 - On a minified file's line, a typed key no longer lays out the whole line again and an arrow key no longer copies it: an ASCII line without tabs, most code included, keeps no per-char layout, and Left and Right read only the chars next to the cursor.
 - Typing and arrow keys on a minified file's line stay fast. The word under the cursor, the status bar's column, the replaced text and a change's offset are found without walking the line or the file from its start, and an edit changes its line in place. Word highlights stop at 999 occurrences, as VS Code's `findMatches` does, and auto-indent leaves alone a line past 20,000 chars, which has no tokens.
-- A minified file of non-ASCII text full of links (a 27 MB JSON line with 42,000 URLs) no longer hangs the window or keeps the CPU busy for good. The links found, their underlines and the Unicode highlight marks take their columns in one walk of the line, where each counted from the line's start, and as in VS Code no decoration is drawn past the "Show more" cut. The text given to screen readers is trimmed to 500 chars around the selection as VS Code trims it unless screen reader mode is on, and is built again only when the text or the selection changes. A pointer move no longer measures the whole line under it. A line without tabs keeps no per-char layout even past ASCII, so that file takes 455 MB instead of 1.1 GB.
+- A minified file of non-ASCII text full of links (a 27 MB JSON line with 42,000 URLs) no longer hangs the window or keeps the CPU busy for good. The links found, their underlines and the Unicode highlight marks take their columns in one walk of the line, where each counted from the line's start, and as in VS Code no decoration is drawn past the "Show more" cut. The text given to screen readers is trimmed to 500 chars around the selection as VS Code trims it unless screen reader mode is on, and is built again only when the text or the selection changes. A pointer move no longer measures the whole line under it. A line without tabs keeps no per-char layout even past ASCII, so that file takes 455 MB instead of 1.1 GB. Such a line is not shaped glyph by glyph either (the original shapes non-ASCII lines for exact cursor positions): it keeps the columns' widths.
 - A color the theme does not define is looked up once per key, not through several hundred comparisons each time a frame asks for it.
 - Word-based suggestions in a large file keep the words of each chunk of lines. A key no longer copies the whole file on the main thread and scans it all again in the background: only the chunks edited since the last request are read again.
 - Less work after each edit and on every frame in large files: the unicode and unusual line terminator checks, the indent guides and the color decorators no longer copy or rescan the document needlessly, and the extension page no longer rebuilds its theme and styles on each redraw. After an edit, the indent guides are worked out again only from the last non-blank line above it to the first one below it. The unicode highlights are kept per chunk of lines, so an edit reads its own chunk again rather than the whole file, and the unusual line terminator check reads the lines only after LS or PS was read or typed, as VS Code's `mightContainUnusualLineTerminators` does. The default color decorators find a file's colors in one pass with patterns compiled once, where each color counted the lines from the file's start again.
 - Less work each time the side bar draws: the views' shown and hidden state is parsed once per stored value instead of every frame, view ids are looked up without a global lock, and one listing of the Explorer reads each expanded folder's modification time once instead of twice.
 - Each redraw gathers the context keys once per part instead of once per menu, toolbar and title, parses each `when` clause once instead of every frame, and sorts menu items without allocating.
-- Taken early from open pull requests of the original: a nested config file no longer crashes on open (#821); faster splices of deferred draws (#981); no quick diff refresh loop (#1006); double click in the tab bar opens an untitled file (#911); editor navigation commands (#995); no crash on a click on a deleted workspace folder (#1250) or at start with a container moved to the side bar (#1184); file icons matched by name on Windows (#1249); local file URIs copied on Windows (#1163); the Git graph's history on Windows (#1160); inline completions without a copy of the document (#1190); lighter search results (#1248). The others it took early are in the original now.
-- Page Up and Page Down (also with Shift) move the cursor a page in the editor; the commands were missing.
+- Taken early from open pull requests of the original: editor navigation commands (#995); no crash on a click on a deleted workspace folder (#1250); file icons matched by name on Windows (#1249); lighter search results (#1248). The others it took early are in the original now.
 - Notifications have a solid, frosted background instead of a see-through one.
 
 The full list is in the [commit history](https://github.com/dyeabel/RS.Code/commits/main).
@@ -123,3 +119,10 @@ This fork keeps its own workflows only. [PR build](.github/workflows/fork-pr-bui
 [Apache-2.0](LICENSE.txt), as in the original. The port is by Artur Rok ([rokartur/rscode](https://github.com/rokartur/rscode)), and this fork's changes are under the same license. It is derived from VS Code by Microsoft, whose MIT notice [NOTICE.txt](NOTICE.txt) keeps. Third-party notices: VS Code's `ThirdPartyNotices.txt` in `upstream/`, which the packaged app ships with the licenses of the packages it adds.
 
 <sub>Not affiliated with Microsoft. Visual Studio Code is a trademark of Microsoft.</sub>
+
+<a href="https://www.star-history.com/?repos=rokartur%2Frscode&amp;type=date&amp;legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rokartur/rscode&amp;type=date&amp;legend=top-left&amp;theme=dark">
+    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rokartur/rscode&amp;type=date&amp;legend=top-left">
+  </picture>
+</a>

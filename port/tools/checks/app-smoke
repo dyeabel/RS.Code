@@ -46,7 +46,7 @@ found=$(code_cli --locate-shell-integration-path bash --locate-shell-integration
 # missing package from npm instead. A server that loads exits 1 with no output at the end of stdin; 124 is a hang.
 for lang in html css json; do
   server=$APP/Contents/Resources/app/extensions/$lang-language-features/server/out/node/${lang}ServerMain.js
-  out=$(timeout 5 "$APP/Contents/MacOS/bun" --no-install "$server" --stdio </dev/null 2>&1)
+  out=$(timeout 5 "$APP/Contents/Resources/bun" --no-install "$server" --stdio </dev/null 2>&1)
   [[ $? != 124 && -z $out ]] || { echo "$lang language server did not load: $out"; code=1; }
 done
 

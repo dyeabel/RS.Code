@@ -37,6 +37,7 @@ test('downloads and checksums stay outside the chart and the changelog uses the 
 	expect(notes).toContain('## Full changelog since 1.151.0.1');
 	expect(notes).toContain('/compare/v1.151.0.1...v1.151.0.3');
 	expect(notes).toContain('/download/v1.151.0.3/RSCode-1.151.0.3-win32-x64.zip');
+	expect(notes).toContain('/download/v1.151.0.3/RSCodeSystemSetup-x64-1.151.0.3.exe) | — |');
 	expect(notes).toContain('<summary>SHA-256 checksums</summary>');
 	expect(svg).not.toContain('SHA-256');
 	expect(svg).toContain('First window (s)');

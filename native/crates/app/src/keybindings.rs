@@ -29,6 +29,20 @@ pub enum Os {
     Linux,
 }
 
+/// The modifier `ctrlCmd` names on `os`: Cmd on macOS, Ctrl elsewhere. GPUI's `platform` is the Super or Windows key there.
+pub fn ctrl_cmd(os: Os, modifiers: gpui::Modifiers) -> bool {
+    match os {
+        Os::Macintosh => modifiers.platform,
+        Os::Windows | Os::Linux => modifiers.control,
+    }
+}
+
+/// The key `ctrl_cmd` answers to on this build's OS, held alone.
+#[cfg(test)]
+pub fn ctrl_cmd_key() -> gpui::Modifiers {
+    if OS == Os::Macintosh { gpui::Modifiers::command() } else { gpui::Modifiers::control() }
+}
+
 /// platform.ts `OS`: this build's, Linux for every OS that is neither macOS nor Windows.
 pub const OS: Os = if cfg!(target_os = "macos") {
     Os::Macintosh
@@ -334,17 +348,6 @@ pub fn with_modifiers(pressed: [bool; 4], labels: [&str; 4], separator: &str, ke
 
 const US_SHIFTED_SYMBOLS: &str = "~!@#$%^&*()_+{}|:\"<>?";
 const US_UNSHIFTED_SYMBOLS: &str = "`1234567890-=[]\\;',./";
-
-/// `KeyMod.CtrlCmd` held: Cmd on macOS, Ctrl on Windows and Linux.
-pub fn ctrl_cmd(modifiers: gpui::Modifiers) -> bool {
-    if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control }
-}
-
-/// The modifiers of a `KeyMod.CtrlCmd` press alone.
-#[cfg(test)]
-pub fn ctrl_cmd_modifiers() -> gpui::Modifiers {
-    if cfg!(target_os = "macos") { gpui::Modifiers { platform: true, ..Default::default() } } else { gpui::Modifiers { control: true, ..Default::default() } }
-}
 
 /// `KeyMod.WinCtrl` held: Ctrl on macOS, the Windows or Super key elsewhere.
 pub fn win_ctrl(modifiers: gpui::Modifiers) -> bool {

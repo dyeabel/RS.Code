@@ -123,7 +123,7 @@ jobs:
           echo "zip=native/target/$zip" >> "$GITHUB_OUTPUT"
           echo "core=native/target/RS.Code-$NAME-win32-x64-core.zip" >> "$GITHUB_OUTPUT"
           echo "app=native/target/RS.Code-$NAME-win32-x64-app.zip" >> "$GITHUB_OUTPUT"
-      # After the portable zip: user-setup writes `target: "user"` into the folder's product.json.
+      # user-setup gives the installer its own product.json with `target: "user"`; the package folder stays as it is.
       - name: user setup
         env:
           TAG: ${{ steps.version.outputs.tag }}

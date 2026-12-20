@@ -20,7 +20,7 @@ use objc2_foundation::{NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObjec
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKScriptMessage, WKScriptMessageHandler, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{BRIDGE_SCRIPT, HTTP_LOOPBACK_ONLY_RULES, MESSAGE_HANDLER, Resources, Response, Webview, is_host_page};
+use super::{BRIDGE_SCRIPT, HOST_SCHEME, HTTP_LOOPBACK_ONLY_RULES, MESSAGE_HANDLER, Resources, Response, Webview, is_host_page};
 
 /// The native view of a webview, which `place` shows.
 pub type View = Retained<WKWebView>;
@@ -30,6 +30,9 @@ pub(super) struct Native {
     /// The view as an element of GPUI's content (`Native::element`): GPUI frames, shows and hides it, gives it the
     /// keyboard while its focus handle is focused, and leaves the cursor to it while the pointer is over it.
     element: Option<NativeView>,
+    /// The window the element shows in. An element only resolves in the window that made it, so the element is
+    /// remade (`Native::reattach`) when the webview's editor body is drawn in another.
+    window: Option<gpui::AnyWindowHandle>,
 }
 
 /// WebKit needs AppKit's main thread, which unit tests do not run on.
@@ -42,7 +45,7 @@ impl Native {
         let view = web_view(resources, url);
         view.setHidden(true);
         gpui_view(window).addSubview(&view);
-        Native { view, element: None }
+        Native { view, element: None, window: None }
     }
 
     /// A webview GPUI draws as an element of the window's content, where elements painted after it cover it and the
@@ -50,15 +53,16 @@ impl Native {
     /// arrow there: GPUI's cursor rect covers the whole window.
     pub(super) fn element(window: &mut Window, cx: &mut App, resources: Rc<Resources>, url: String) -> Self {
         let view = web_view(resources, url);
+        let handle = Window::window_handle(window);
         // SAFETY: `view` is a live WKWebView, an NSView, made above and in no view hierarchy. GPUI retains it until the
         // last clone of the element drops; this file leaves its frame, hidden state and superview to GPUI then (`hide`,
         // `release_keyboard`, `Drop`).
         match unsafe { NativeView::new(NonNull::from(&*view).cast(), window, cx) } {
-            Ok(element) => Native { view, element: Some(element) },
+            Ok(element) => Native { view, element: Some(element), window: Some(handle) },
             Err(_) => {
                 view.setHidden(true);
                 gpui_view(window).addSubview(&view);
-                Native { view, element: None }
+                Native { view, element: None, window: None }
             }
         }
     }
@@ -66,6 +70,39 @@ impl Native {
     /// The element that shows the view, for a webview made by `element`.
     pub(super) fn native_element(&self) -> Option<NativeView> {
         self.element.clone()
+    }
+
+    /// `webviewEditor.ts` `claimWebview` for an element: the editor group the webview's panel moved to lives in
+    /// another window, and a GPUI element only resolves in the window that made it. The element is rebuilt for
+    /// `window` around the same WKWebView, so the panel's body draws the webview in the window it moved to.
+    pub(super) fn reattach(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        let handle = Window::window_handle(window);
+        if self.window.is_none() || (self.window == Some(handle) && self.element.is_some()) {
+            return true;
+        }
+        // An old frame can still hold an element clone. Keep the window recorded until GPUI detaches
+        // the view so hide, release_keyboard and Drop leave it alone while another frame owns it.
+        self.element = None;
+        // SAFETY: self retains the WKWebView and this call runs on the AppKit main thread.
+        if unsafe { self.view.superview() }.is_some() {
+            window.request_animation_frame();
+            return false;
+        }
+        // SAFETY: self retains this WKWebView (an NSView) and it has no superview, checked above on
+        // the main thread. GPUI controls its frame, visibility and superview until the last clone drops.
+        match unsafe { NativeView::new(NonNull::from(&*self.view).cast(), window, cx) } {
+            Ok(element) => {
+                self.element = Some(element);
+                self.window = Some(handle);
+            }
+            Err(_) => {
+                // As `element`'s fallback: the placed path shows the view.
+                self.view.setHidden(true);
+                gpui_view(window).addSubview(&self.view);
+                self.window = None;
+            }
+        }
+        true
     }
 
     /// The focus handle that gives the view the keyboard, for a webview made by `element`.
@@ -79,7 +116,7 @@ impl Native {
 
     pub(super) fn hide(&self) {
         // GPUI hides an element's view in a frame that does not paint it.
-        if self.element.is_some() || self.view.isHidden() {
+        if self.window.is_some() || self.view.isHidden() {
             return;
         }
         self.release_keyboard();
@@ -119,7 +156,7 @@ impl Native {
     /// Gives the keyboard back to GPUI's view, the view's superview. An element's view has it while its focus handle
     /// is focused, so GPUI moves it.
     pub(super) fn release_keyboard(&self) {
-        if self.element.is_some() {
+        if self.window.is_some() {
             return;
         }
         // SAFETY: the view is alive; its superview is GPUI's view or none.
@@ -173,11 +210,17 @@ fn web_view(resources: Rc<Resources>, url: String) -> View {
     // SAFETY: `mtm` proves the main thread, where WebKit objects are made.
     let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
     let handler = SchemeHandler::new(mtm, SchemeState { resources: resources.clone(), tasks: RefCell::default(), session: OnceLock::new() });
-    // SAFETY: allow_https_scheme_handler ran, so WebKit takes a handler for https instead of raising; the configuration retains `handler`.
-    unsafe { configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*handler)), &NSString::from_str("https")) };
-    // SAFETY: WKProcessPoolPrivate.h, macOS 10.13+. HTTP_LOOPBACK_ONLY_RULES keep http to loopback.
+    // SAFETY: allow_https_scheme_handler ran, so WebKit takes a handler for https instead of raising; `HOST_SCHEME` is a
+    // custom scheme WebKit does not claim. The configuration retains `handler`.
+    unsafe {
+        configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*handler)), &NSString::from_str(HOST_SCHEME));
+        configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*handler)), &NSString::from_str("https"));
+    }
+    // SAFETY: WKProcessPoolPrivate.h, macOS 10.13+. `HOST_SCHEME` is the desktop webview origin; HTTP_LOOPBACK_ONLY_RULES
+    // keep http to loopback.
     unsafe {
         let pool: *mut objc2::runtime::AnyObject = msg_send![&*configuration, processPool];
+        let _: () = msg_send![pool, _registerURLSchemeAsSecure: &*NSString::from_str(HOST_SCHEME)];
         let _: () = msg_send![pool, _registerURLSchemeAsSecure: &*NSString::from_str("http")];
     }
     // A frame goes fullscreen only with its `allow=fullscreen` (`WebviewOptions.allowFullscreen`, index.html), as in
@@ -186,7 +229,7 @@ fn web_view(resources: Rc<Resources>, url: String) -> View {
     unsafe { configuration.preferences().setElementFullscreenEnabled(true) };
     // SAFETY: a getter on the configuration made above, on the main thread.
     let content = unsafe { configuration.userContentController() };
-    let origin = url::Url::parse(&url).expect("host page URL").origin();
+    let origin = url::Url::parse(&url).expect("host page URL");
     let bridge = MessageHandler::new(mtm, resources, origin);
     // SAFETY: main thread; the controller retains `bridge` and the script, and MESSAGE_HANDLER is added once per configuration.
     unsafe {
@@ -244,7 +287,7 @@ impl Drop for Native {
         // SAFETY: removing a handler name is valid whether or not it is still registered.
         unsafe { content.removeScriptMessageHandlerForName(&NSString::from_str(MESSAGE_HANDLER)) };
         // GPUI detaches an element's view as the element drops, after this.
-        if self.element.is_none() {
+        if self.window.is_none() {
             self.release_keyboard();
             self.view.removeFromSuperview();
         }
@@ -438,11 +481,11 @@ define_class!(
 
 struct MessageState {
     resources: Rc<Resources>,
-    origin: url::Origin,
+    origin: url::Url,
 }
 
 impl MessageHandler {
-    fn new(mtm: MainThreadMarker, resources: Rc<Resources>, origin: url::Origin) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, resources: Rc<Resources>, origin: url::Url) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MessageState { resources, origin });
         // SAFETY: `init` of NSObject on the object allocated above, whose ivars are set.
         unsafe { msg_send![super(this), init] }
@@ -491,6 +534,7 @@ impl SchemeHandler {
         // SAFETY: WebKit passes a valid task, on the main thread.
         let request = unsafe { task.request() };
         let Some(url) = request.URL() else { return respond(task, (404, Vec::new(), Vec::new())) };
+        let scheme = url.scheme().map(|scheme| scheme.to_string().to_ascii_lowercase()).unwrap_or_default();
         let host = url.host().map(|host| host.to_string().to_ascii_lowercase()).unwrap_or_default();
         let path = url.path().map(|path| path.to_string()).unwrap_or_default();
         let query = url.query().map(|query| crate::uri::percent_decode(&query.to_string())).unwrap_or_default();
@@ -503,7 +547,7 @@ impl SchemeHandler {
             let Some(task) = this.ivars().tasks.borrow_mut().remove(&key) else { return };
             respond(&task, response);
         };
-        if !state.resources.serve(&host, &path, &query, range, answer) {
+        if !state.resources.serve(&scheme, &host, &path, &query, range, answer) {
             self.fetch(task, key);
         }
     }

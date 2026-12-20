@@ -45,10 +45,8 @@ pub struct MenubarFocus {
     /// go into the overflow menu (menubar.ts `updateOverflowAction`).
     pub bar_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub center_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Where the command center's box and the title bar's right toolbar were drawn last, which the center stays
-    /// between (`Workbench::title_center_place`).
+    /// Where the command center's box was drawn last, which the quick input opens over (`quick_input_default_left`).
     pub command_center_bounds: Rc<Cell<Bounds<Pixels>>>,
-    pub right_bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl MenubarFocus {
@@ -146,7 +144,7 @@ impl Workbench {
     pub(in crate::workbench) fn set_menubar_unfocused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hidden = match menubar_visibility(&self.setting("window.menuBarVisibility")) {
             "toggle" | "hidden" => true,
-            "classic" => window.is_fullscreen(),
+            "classic" => crate::full_screen::is_full_screen(window),
             _ => false,
         };
         self.set_menubar_state(if hidden { MenubarState::Hidden } else { MenubarState::Visible }, window, cx);

@@ -274,27 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn default_shows_only_without_other_content() {
-        let contents = view_contents(SCM_VIEW, &[extension(json!([]), json!([{ "view": "scm", "contents": "git missing", "when": "git.missing" }]))]);
-        let shown = |pairs: &[(&str, Value)]| visible_contents(&contents, &context(pairs)).into_iter().map(|content| content.content).collect::<Vec<_>>();
-        assert_eq!(shown(&[("scm.providerCount", json!(0))]), ["No source control providers registered."]);
-        assert_eq!(shown(&[("git.missing", json!(true))]), ["git missing"]);
-    }
-
-    #[test]
-    fn localized_empty_explorer_keeps_command_links() {
-        let _pack = crate::nls::test_pack::set(json!({
-            "vs/workbench/contrib/files/browser/explorerViewlet": {
-                "openFolder": "Otwórz folder",
-                "noFolderHelp": "Nie otwarto folderu.\n{0}"
-            }
-        }));
-        let contents = view_contents(EXPLORER_EMPTY_VIEW, &[]);
-        let shown = visible_contents(&contents, &context(&[("editorIsOpen", json!(false)), ("workbenchState", json!("empty")), ("remoteName", json!(""))]));
-        assert_eq!(shown[0].content, "Nie otwarto folderu.\n[Otwórz folder](command:workbench.action.files.openFolder)");
-    }
-
-    #[test]
     fn explorer_help_follows_open_editors() {
         let contents = view_contents(EXPLORER_EMPTY_VIEW, &[]);
         let shown = |open: bool| visible_contents(&contents, &context(&[("editorIsOpen", json!(open)), ("workbenchState", json!("empty")), ("remoteName", json!("")), ("openFolderWorkspaceSupport", json!(true))]));

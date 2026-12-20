@@ -387,7 +387,7 @@ impl Workbench {
             .child(div().flex_none().ml(px(4.)).flex().gap(px(4.)).children(badges))
             .child(self.hover_target(
                 gpui::SharedString::from(format!("scm-history-item-hover-{handle}-{}", history_item.id)),
-                history_item_hover(history_item),
+                HoverContent::ScmHistoryItem(index),
                 HoverOptions::history_item(),
             ))
     }
@@ -774,45 +774,59 @@ fn outdated_hover() -> HoverContent {
     HoverContent::Markdown(json!({ "value": value, "supportThemeIcons": true }))
 }
 
-/// scmHistory.ts `toHistoryItemHoverContent` with `includeReferences`: the message, or the tooltip the provider gives
-/// (git's hover.ts `getHistoryItemHover`: author, message, short stats, commands, each section trusted by itself), its
-/// sections with the references as colored labels before the last one, the commands.
-fn history_item_hover(item: &HistoryItem) -> HoverContent {
-    match &item.tooltip {
-        Some(Value::Array(sections)) if !item.references.is_empty() => {
-            let mut sections = sections.clone();
-            sections.insert(sections.len().saturating_sub(1), references_markdown(&item.references));
-            HoverContent::Markdown(Value::Array(sections))
-        }
-        Some(tooltip) => HoverContent::Markdown(tooltip.clone()),
-        None => HoverContent::Text(item.message.clone()),
+/// scmHistory.ts `toHistoryItemHoverContent` with `includeReferences` (scmHistoryViewPane.ts): the message, or the tooltip
+/// the provider gives (git's hover.ts `getHistoryItemHover`: author, message, short stats, commands, each section trusted
+/// by itself). Into an array tooltip it injects the references, as the extension does not know the colors the graph
+/// gives them, before the last section, which holds the commands: per reference a `<span>` in the reference's color
+/// (else the default label colors) with its icon and name, then a rule.
+pub(super) fn history_item_hover(item: &HistoryItem) -> HoverContent {
+    let Some(tooltip) = &item.tooltip else { return HoverContent::Text(item.message.clone()) };
+    let Value::Array(sections) = tooltip else { return HoverContent::Markdown(tooltip.clone()) };
+    if item.references.is_empty() {
+        return HoverContent::Markdown(tooltip.clone());
     }
-}
-
-/// The references section of `toHistoryItemHoverContent`: per reference a span in its color (the default label colors
-/// without one) with its icon and name, then a rule.
-fn references_markdown(references: &[HistoryItemRef]) -> Value {
-    let css = |id: &str| format!("var(--vscode-{})", id.replace('.', "-"));
     let mut value = String::new();
-    for reference in references {
-        let (foreground, background) = match reference.color {
-            Some(color) => (css("scmGraph.historyItemHoverLabelForeground"), css(color)),
-            None => (css("scmGraph.historyItemHoverDefaultLabelForeground"), css("scmGraph.historyItemHoverDefaultLabelBackground")),
-        };
+    for reference in &item.references {
         let icon = theme_icon(reference).unwrap_or_default();
-        let title = reference.name.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;").replace('$', "&#36;");
+        let (foreground, background) = match reference.color {
+            Some(color) => ("scmGraph.historyItemHoverLabelForeground", color),
+            None => ("scmGraph.historyItemHoverDefaultLabelForeground", "scmGraph.historyItemHoverDefaultLabelBackground"),
+        };
+        // Long names are truncated (scm.css), so the full name is the title; `$` is encoded so that the theme icon
+        // rendering does not rewrite `$(…)` inside the attribute.
+        let title = html_attribute_encode(&reference.name).replace('$', "&#36;");
+        let (foreground, background) = (css_variable(foreground), css_variable(background));
         value.push_str(&format!("<span title=\"{title}\" style=\"color:{foreground};background-color:{background};border-radius:10px;\">&nbsp;$({icon})&nbsp;"));
-        // MarkdownString.appendText: the name is text, its markdown characters escaped.
-        for c in reference.name.chars() {
-            if "\\`*_{}[]()#+-!~$".contains(c) {
-                value.push('\\');
-            }
-            value.push(c);
-        }
+        value.push_str(&super::links::escape_markdown(&reference.name));
         value.push_str("&nbsp;&nbsp;</span>");
     }
     value.push_str("\n\n---\n\n");
-    serde_json::json!({ "value": value, "supportHtml": true, "supportThemeIcons": true })
+    let references = json!({ "value": value, "supportHtml": true, "supportThemeIcons": true, "class": super::hover::HISTORY_ITEM_HOVER_REFERENCES });
+    let mut sections = sections.clone();
+    // `splice(length - 1, 0, …)`: an empty array takes it at 0.
+    sections.insert(sections.len().saturating_sub(1), references);
+    HoverContent::Markdown(Value::Array(sections))
+}
+
+/// colorRegistry.ts `asCssVariable`: `var(--vscode-` and the color id with its dots as dashes.
+fn css_variable(color: ColorId) -> String {
+    format!("var(--vscode-{})", color.replace('.', "-"))
+}
+
+/// strings.ts `htmlAttributeEncodeValue`.
+fn html_attribute_encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for char in value.chars() {
+        match char {
+            '<' => encoded.push_str("&lt;"),
+            '>' => encoded.push_str("&gt;"),
+            '"' => encoded.push_str("&quot;"),
+            '\'' => encoded.push_str("&apos;"),
+            '&' => encoded.push_str("&amp;"),
+            _ => encoded.push(char),
+        }
+    }
+    encoded
 }
 
 #[cfg(test)]

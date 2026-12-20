@@ -564,6 +564,11 @@ impl Theme {
         matches!(self.custom_colors.get(key), Some(Some(_)))
     }
 
+    /// colorExtensionPoint.ts: reloads the `contributes.colors` defaults from the running extensions.
+    pub fn set_extension_colors(&mut self, extensions: &[ScannedExtension]) {
+        self.extension_colors = Arc::new(extension_colors(extensions));
+    }
+
     /// `ColorThemeData.setCustomColors` and `setCustomTokenColors`: the settings' values, then those of every
     /// `[theme id]` block matching this theme, with the token rules appended after the theme's own.
     pub fn set_customizations(&mut self, colors: &Value, token_colors: &Value) {

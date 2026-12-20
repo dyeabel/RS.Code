@@ -878,8 +878,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let root = if cfg!(windows) { dir.clone() } else { dir.canonicalize().unwrap() };
         let file = root.join("a.txt");
-        std::fs::write(&file, "one
-TWO").unwrap();
+        std::fs::write(&file, "one\nTWO").unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
         let settings = std::sync::Arc::new(std::sync::Mutex::new(config::service::Settings::load(
             config::registry::Registry::with_extensions(&[]),
@@ -912,8 +911,7 @@ TWO").unwrap();
         let initial_resolves: Vec<_> = receiver.try_iter().filter(|message| message.method == "resolveTextContent").collect();
         assert_eq!(initial_resolves.len(), 1);
         for message in initial_resolves {
-            message.reply.unwrap().send(Ok(json!("one
-two"))).unwrap();
+            message.reply.unwrap().send(Ok(json!("one\ntwo"))).unwrap();
         }
         cx.run_until_parked();
 
@@ -936,13 +934,63 @@ two"))).unwrap();
             drop(workbench.handle_scm_request("$updateSourceControl", &[json!(1), json!({ "quickDiffLabel": "SVN Base" })], window, cx));
             workbench.update_quick_diff(cx);
         });
-        for message in receiver.try_iter() {
-            if message.method == "$provideOriginalResource" {
-                message.reply.unwrap().send(Ok(original.clone())).unwrap();
-            }
+        let metadata_queries: Vec<_> = receiver.try_iter().filter(|message| message.method == "$provideOriginalResource").collect();
+        assert_eq!(metadata_queries.len(), 1);
+        for message in metadata_queries {
+            message.reply.unwrap().send(Ok(original.clone())).unwrap();
         }
         cx.run_until_parked();
         assert!(receiver.try_iter().all(|message| message.method != "resolveTextContent"));
+
+        // `$spliceResourceStates` must bump generation so a file that previously had no original resource re-queries and picks up its quick diff.
+        let untracked = root.join("b.txt");
+        std::fs::write(&untracked, "alpha\nBETA").unwrap();
+        let untracked_original = json!({ "scheme": "svn", "path": untracked.to_string_lossy() });
+        let gen_before_splice = workbench.update_in(cx, |workbench, window, cx| {
+            workbench.open_file(untracked.clone(), true, window, cx);
+            workbench.update_quick_diff(cx);
+            workbench.quick_diffs.generation
+        });
+        let initial_untracked_queries: Vec<_> = receiver.try_iter().filter(|message| message.method == "$provideOriginalResource").collect();
+        assert_eq!(initial_untracked_queries.len(), 1);
+        for message in initial_untracked_queries {
+            message.reply.unwrap().send(Ok(Value::Null)).unwrap();
+        }
+        cx.run_until_parked();
+        let has_changes_before_splice = workbench.update_in(cx, |workbench, _, cx| {
+            workbench.update_quick_diff(cx);
+            workbench.quick_diff_line_changes(workbench.editors.active().unwrap()).is_some()
+        });
+        assert!(!has_changes_before_splice);
+
+        let gen_after_splice = workbench.update_in(cx, |workbench, window, cx| {
+            drop(workbench.handle_scm_request(
+                "$spliceResourceStates",
+                &[json!(1), json!([[0, [[0, 0, []]]]])],
+                window,
+                cx,
+            ));
+            workbench.update_quick_diff(cx);
+            workbench.quick_diffs.generation
+        });
+        assert!(gen_after_splice > gen_before_splice);
+        let splice_queries: Vec<_> = receiver.try_iter().filter(|message| message.method == "$provideOriginalResource").collect();
+        assert_eq!(splice_queries.len(), 1);
+        for message in splice_queries {
+            message.reply.unwrap().send(Ok(untracked_original.clone())).unwrap();
+        }
+        cx.run_until_parked();
+        let splice_resolves: Vec<_> = receiver.try_iter().filter(|message| message.method == "resolveTextContent").collect();
+        assert_eq!(splice_resolves.len(), 1);
+        for message in splice_resolves {
+            message.reply.unwrap().send(Ok(json!("alpha\nbeta"))).unwrap();
+        }
+        cx.run_until_parked();
+        let changes_after_splice = workbench.update_in(cx, |workbench, _, cx| {
+            workbench.update_quick_diff(cx);
+            workbench.quick_diff_line_changes(workbench.editors.active().unwrap()).map(|changes| changes.iter().map(|change| change.start).collect::<Vec<_>>())
+        });
+        assert_eq!(changes_after_splice, Some(vec![2]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

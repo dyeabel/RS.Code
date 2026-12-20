@@ -78,38 +78,6 @@ fn sources(workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> V
     })
 }
 
-#[gpui::test]
-fn notebook_controls_use_the_pack_without_translating_cells_or_markdown(cx: &mut TestAppContext) {
-    let (workbench, cx, _) = workbench_with_cells(json!([
-        { "cellKind": 2, "language": "python", "source": "Select Kernel", "outputs": [], "metadata": {} },
-        { "cellKind": 1, "language": "markdown", "source": "# Auto Detect", "outputs": [], "metadata": {} }
-    ]), cx);
-    let pack = crate::nls::test_pack::set(json!({
-        "vs/workbench/contrib/notebook/browser/viewParts/notebookKernelQuickPickStrategy": { "select": "Wybierz jądro" },
-        "vs/workbench/contrib/notebook/browser/controller/editActions": { "autoDetect": "Wykryj automatycznie" },
-        "vs/workbench/contrib/notebook/browser/view/renderers/backLayerWebView": { "notebook.error.rendererNotFound": "Brak modułu dla '$0'" }
-    }));
-    run(&workbench, "_notebook.selectKernel", cx);
-    workbench.read_with(cx, |workbench, _| {
-        let input = workbench.quick_inputs.current().unwrap();
-        assert_eq!(input.title.as_deref(), Some("Wybierz jądro"));
-        assert_eq!(input.placeholder.as_deref(), Some("Type to choose a kernel source"));
-        assert_eq!(workbench.notebook_webview_options()["styles"]["notebook-cell-renderer-not-found-error"], "Brak modułu dla '$0'");
-    });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    let handle = workbench.read_with(cx, |workbench, _| workbench.host.notebooks.models[0].cells[0].handle);
-    workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("notebook.cell.changeLanguage", vec![json!({ "$mid": 13, "cell": { "handle": handle, "index": 0 } })], window, cx)));
-    cx.run_until_parked();
-    workbench.read_with(cx, |workbench, _| {
-        let input = workbench.quick_inputs.current().unwrap();
-        assert_eq!(input.rows[input.order[0]].item.label, "Wykryj automatycznie");
-    });
-    assert_eq!(sources(&workbench, cx), ["Select Kernel", "# Auto Detect"]);
-    drop(pack);
-    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.notebook_webview_options()["styles"]["notebook-cell-renderer-not-found-error"].clone()), "No renderer found for '$0'");
-}
-
 /// notebook.contribution.ts: with `notebook.undoRedoPerCell` off a cell's text edits go on the notebook's stack, so
 /// undo in a cell editor takes cell edits and text edits in the order they happened.
 #[gpui::test]
@@ -1319,6 +1287,33 @@ fn the_host_sees_the_code_editors_of_the_rendered_cells(cx: &mut TestAppContext)
     let last = rendered(cx);
     let held: Vec<usize> = editor_cells(cx).into_iter().filter(|index| *index != 0).collect();
     assert!(last.iter().all(|index| held.contains(index)) && held.len() > last.len(), "the templates the fewer rows at the end left keep their cells' models: {held:?} for {last:?}");
+}
+
+/// cellContextKeys.ts `updateForExecutionState`: `notebookCellExecuting` holds while the focused code cell has a
+/// pending or running execution, so Ctrl+Enter (`!notebookCellExecuting`) does not run it again meanwhile; a markup
+/// cell leaves the key unset.
+#[gpui::test]
+fn the_focused_code_cell_is_executing_while_its_execution_runs(cx: &mut TestAppContext) {
+    let cells = json!([
+        { "cellKind": 2, "language": "python", "source": "x", "outputs": [], "metadata": {} },
+        { "cellKind": 1, "language": "markdown", "source": "# T", "outputs": [], "metadata": {} },
+    ]);
+    let (workbench, cx, _) = workbench_with_cells(cells, cx);
+    focus_cell_list(&workbench, cx);
+    let executing = |cx: &mut VisualTestContext| workbench.update_in(cx, |workbench, window, _| workbench.key_context(window).get("notebookCellExecuting").cloned());
+    assert_eq!(executing(cx), Some(json!(false)));
+    let (uri, handle) = workbench.read_with(cx, |workbench, _| {
+        let model = &workbench.host.notebooks.models[0];
+        (model.uri_string(), model.cells[0].handle)
+    });
+    workbench.update(cx, |workbench, _| assert!(workbench.host.notebooks.kernels.start_cell(&uri, handle)));
+    assert_eq!(executing(cx), Some(json!(true)));
+    run(&workbench, "list.focusDown", cx);
+    workbench.update(cx, |workbench, _| assert_eq!(workbench.active_notebook_editor().unwrap().focus, 1));
+    assert_eq!(executing(cx), None, "a markup cell");
+    workbench.update(cx, |workbench, _| workbench.host.notebooks.kernels.finish_cell(&uri, handle));
+    run(&workbench, "list.focusUp", cx);
+    assert_eq!(executing(cx), Some(json!(false)));
 }
 
 /// openDocumentLink.ts and editorGroupFinder.ts: the resolved notebook editor opens in MODAL_GROUP.

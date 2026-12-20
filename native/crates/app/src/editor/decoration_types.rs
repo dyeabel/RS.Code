@@ -7,8 +7,11 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 use super::Position;
+use super::emoji_columns;
 use super::folding::tracked;
+use super::full_width_columns;
 use super::injected_text::{InjectedText, InjectionOwner};
+use super::minimap::is_full_width_character;
 
 /// A CSS value an extension gives: a string, or a `ThemeColor` id where a color goes.
 #[derive(Clone, Debug, PartialEq)]
@@ -693,6 +696,24 @@ impl ContentStyle {
         }
     }
 
+    /// The columns its text draws in, in typical half-width columns: one per char, but a grapheme cluster drawn wide
+    /// takes the width the UI thread measured for it, and the marks of a cluster take none of their own. The column
+    /// grid, and what it still clips, is port/notes.md "Decoration content width" (rscode#526).
+    fn text_columns(&self) -> f32 {
+        let text = self.text();
+        // ASCII labels need no grapheme segmentation.
+        if text.is_ascii() {
+            return text.len() as f32;
+        }
+        let mut columns = 0.;
+        let mut start = 0;
+        for end in icu_segmenter::GraphemeClusterSegmenter::new().segment_str(&text).skip(1) {
+            columns += cluster_columns(&text[start..end]);
+            start = end;
+        }
+        columns
+    }
+
     /// The box of its text in an editor font of `font_size` with chars `char_width` wide.
     pub fn layout(&self, font_size: f32, char_width: f32) -> ContentBox {
         let own_font_size = match self.font_size.map(|size| size.px(font_size, char_width, font_size)) {
@@ -711,29 +732,29 @@ impl ContentStyle {
         let width = match sized(self.width) {
             Some(width) if self.border_box => width.max(frame),
             Some(width) => width + frame,
-            None => self.text().chars().map(content_char_columns).sum::<f32>() * own_char_width + frame,
+            None => self.text_columns() * own_char_width + frame,
         };
         ContentBox { margin_left: margin[3], margin_right: margin[1], width, height: sized(self.height), font_size: own_font_size, char_width: own_char_width, padding }
     }
 }
 
-/// The columns a char of `before`/`after` content takes, which the browser sizes by the shaped text (#526): full-width
-/// chars and emoji (the wide `Emoji_Presentation` ones of the BMP, every char past it) as wide as the font's full-width
-/// char, joiners and variation selectors none, the rest one.
-fn content_char_columns(c: char) -> f32 {
-    let wide_emoji = matches!(
-        c as u32,
-        0x231A..=0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615 | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1
-            | 0x26AA..=0x26AB | 0x26BD..=0x26BE | 0x26C4..=0x26C5 | 0x26CE | 0x26D4 | 0x26EA | 0x26F2..=0x26F3 | 0x26F5 | 0x26FA | 0x26FD
-            | 0x2705 | 0x270A..=0x270B | 0x2728 | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27B0 | 0x27BF
-            | 0x2B1B..=0x2B1C | 0x2B50 | 0x2B55
-    );
-    match c as u32 {
-        0x200B..=0x200D | 0xFE00..=0xFE0F | 0x20E3 => 0.,
-        code if wide_emoji || code > 0xFFFF || crate::editor::minimap::is_full_width_character(code) => crate::editor::full_width_columns(),
-        _ => 1.,
+/// The columns a grapheme cluster of a content text is drawn in: an emoji takes the emoji font's advance, an
+/// upstream full-width char (`strings.isFullWidthCharacter`) the editor font's full-width one, every other cluster
+/// one column, its combining marks and joiners drawing inside it.
+fn cluster_columns(cluster: &str) -> f32 {
+    let base = cluster.chars().next().expect("a grapheme has a char");
+    // An emoji variation selector anywhere in the cluster asks for emoji presentation (UTS #51), a keycap included.
+    if icu_properties::CodePointSetData::new::<icu_properties::props::EmojiPresentation>().contains(base) || cluster.contains(EMOJI_VARIATION_SELECTOR) {
+        return emoji_columns();
     }
+    if is_full_width_character(base as u32) {
+        return full_width_columns();
+    }
+    1.
 }
+
+/// U+FE0F, the variation selector that asks for a char's emoji form.
+const EMOJI_VARIATION_SELECTOR: char = '\u{FE0F}';
 
 /// `box-shadow: inset 2px 0 #f00`: the offsets and the color of the first inset shadow.
 fn inset_shadow(css: &str) -> Option<(CssLength, CssLength, CssValue)> {
@@ -782,11 +803,28 @@ pub struct TextDecoration {
     /// The `IMarkdownString`s of `hoverMessage`.
     pub hover_message: Vec<Value>,
     pub stickiness: Stickiness,
+    pub is_whole_line: bool,
 }
 
 impl TextDecoration {
     pub fn new(key: impl Into<String>, start: Position, end: Position) -> Self {
-        TextDecoration { key: key.into(), start, end, render_options: None, hover_message: Vec::new(), stickiness: Stickiness::default() }
+        TextDecoration { key: key.into(), start, end, render_options: None, hover_message: Vec::new(), stickiness: Stickiness::default(), is_whole_line: false }
+    }
+
+    /// Where `before` (`side == 0`) or `after` (`side == 1`) sits in the model: inlineDecorations.ts
+    /// `_getOrCreateViewModelDecoration` expands `isWholeLine` to column 0 of `start.line` through the end of
+    /// `end.line`.
+    pub fn content_position(&self, side: usize, lines: &[String]) -> Position {
+        if self.is_whole_line {
+            match side {
+                0 => Position::new(self.start.line, 0),
+                _ => Position::new(self.end.line, lines.get(self.end.line).map_or(self.end.column, |line| line.chars().count())),
+            }
+        } else if side == 0 {
+            self.start
+        } else {
+            self.end
+        }
     }
 
     /// The decoration is a tracked range of the model: it moves through the replace of `start..end` by text ending
@@ -821,7 +859,7 @@ pub fn decorations_from_options(key: &str, options: &Value) -> Vec<TextDecoratio
         .flatten()
         .filter_map(|option| {
             let range = &option["range"];
-            let position = |line: &str, column: &str| Some(host_position(range[line].as_u64()? as usize, range[column].as_u64()? as usize));
+            let position = |line: &str, column: &str| Some(host_position(host_coord(&range[line])?, host_coord(&range[column])?));
             let mut decoration = TextDecoration::new(key, position("startLineNumber", "startColumn")?, position("endLineNumber", "endColumn")?);
             decoration.render_options = InstanceRenderOptions::from_options(&option["renderOptions"]).map(Box::new);
             decoration.hover_message = match &option["hoverMessage"] {
@@ -837,8 +875,23 @@ pub fn decorations_from_options(key: &str, options: &Value) -> Vec<TextDecoratio
 
 /// `$trySetDecorationsFast(id, key, ranges)`: four 1-based numbers per range.
 pub fn decorations_from_numbers(key: &str, numbers: &Value) -> Vec<TextDecoration> {
-    let numbers: Vec<usize> = numbers.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|number| number as usize).collect();
+    let numbers: Vec<usize> = numbers.as_array().into_iter().flatten().filter_map(host_coord).collect();
     numbers.chunks_exact(4).map(|range| TextDecoration::new(key, host_position(range[0], range[1]), host_position(range[2], range[3]))).collect()
+}
+
+/// A 1-based line or column coordinate from JSON: non-negative integers and finite floats (such as JS
+/// `Number.MAX_VALUE`, used by extensions to mean end of line), floored and saturated to `usize::MAX`
+/// (textModel.ts `_validateRangeRelaxedNoAllocations`).
+fn host_coord(value: &Value) -> Option<usize> {
+    if let Some(number) = value.as_u64() {
+        return Some(usize::try_from(number).unwrap_or(usize::MAX));
+    }
+    let number = value.as_f64()?;
+    if !number.is_finite() || number < 0.0 {
+        return None;
+    }
+    let floored = number.floor();
+    if floored >= usize::MAX as f64 { Some(usize::MAX) } else { Some(floored as usize) }
 }
 
 /// A 1-based position of the host, its column in UTF-16 units; a line below 1 is the model's start
@@ -852,14 +905,14 @@ fn host_position(line: usize, column: usize) -> Position {
 
 /// Puts each `before` and `after` injected text at its decoration's start and end, which their own stickiness
 /// would not keep.
-pub(super) fn place_decoration_content(decorations: &[TextDecoration], injected_text: &mut [InjectedText]) {
+pub(super) fn place_decoration_content(decorations: &[TextDecoration], lines: &[String], injected_text: &mut [InjectedText]) {
     if decorations.is_empty() {
         return;
     }
     let mut moved = false;
     for injection in injected_text.iter_mut().filter(|injection| injection.owner == InjectionOwner::DecorationContent) {
         let Some(decoration) = decorations.get(injection.id / 2) else { continue };
-        let position = if injection.id % 2 == 0 { decoration.start } else { decoration.end };
+        let position = decoration.content_position(injection.id % 2, lines);
         moved |= injection.position != position;
         injection.position = position;
     }
@@ -898,7 +951,7 @@ impl super::OpenEditor {
         for decoration in &mut self.text_decorations {
             decoration.track(start, end, new_end);
         }
-        place_decoration_content(&self.text_decorations, &mut self.injected_text);
+        place_decoration_content(&self.text_decorations, &self.model.borrow().document.lines, &mut self.injected_text);
     }
 }
 
@@ -989,6 +1042,34 @@ mod tests {
         assert_eq!((content.margin_left, content.width), (30., 8. * 6. + 4. + 2.));
     }
 
+    /// rscode#526: Dependi's `✅` and `❌ 4.19.0` were clipped on the right, the box counting an emoji as one
+    /// column; it is drawn in the columns the UI thread measured for an emoji, as a CJK char is in its own.
+    #[test]
+    fn an_emoji_content_text_takes_the_columns_it_is_drawn_in() {
+        // The measured widths, as `EditorMetrics::measure` sets them: an emoji of 2.5 half-width columns, a
+        // full-width char of 1.5, so a 6px grid draws them 15px and 9px wide.
+        crate::editor::set_emoji_columns(2.5);
+        crate::editor::set_full_width_columns(1.5);
+        let content = |text: &str| ContentStyle::resolve(DecorationType::new(&json!({ "after": { "contentText": text } }), 0).style(false).after.as_ref().unwrap().declarations.iter());
+        assert_eq!(content("\u{2705}").layout(10., 6.).width, 15.);
+        assert_eq!(content("\u{274C} 4.19.0").layout(10., 6.).width, 15. + 7. * 6.);
+        assert_eq!(content("🇺🇸🇩🇪").layout(10., 6.).width, 30.);
+        assert_eq!(content("🀄🃏🆎").layout(10., 6.).width, 45.);
+        // A cluster is drawn once: the variation selector of `⚠️`, the joiners and marks of a family, the skin tone
+        // of a hand, and the `1` of a keycap, add nothing of their own.
+        assert_eq!(content("\u{26A0}\u{FE0F}").layout(10., 6.).width, 15.);
+        assert_eq!(content("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}").layout(10., 6.).width, 15.);
+        assert_eq!(content("\u{1F44D}\u{1F3FD}").layout(10., 6.).width, 15.);
+        assert_eq!(content("1\u{FE0F}\u{20E3}").layout(10., 6.).width, 15.);
+        // A full-width char takes the editor font's full-width advance, as the editor's own text does.
+        assert_eq!(content("\u{732B}a").layout(10., 6.).width, 9. + 6.);
+        // A text dingbat stays one column wide, and plain text keeps the width it had.
+        assert_eq!(content("\u{2713} ok").layout(10., 6.).width, 4. * 6.);
+        assert_eq!(content("ab \u{2190}").layout(10., 6.).width, 4. * 6.);
+        crate::editor::set_emoji_columns(2.);
+        crate::editor::set_full_width_columns(2.);
+    }
+
     /// The pseudo element exists when `getCSSTextForModelDecorationContentClassName` writes a `content`, so for an
     /// empty `contentText` and not for a `width` alone, which takes room only as an inline block.
     #[test]
@@ -1001,17 +1082,6 @@ mod tests {
         // `display: inline-block` comes with a `width` option, not with a `width` appended to `textDecoration`.
         assert_eq!(content(json!({ "contentText": "ab", "width": "5ch" })).layout(10., 6.).width, 30.);
         assert_eq!(content(json!({ "contentText": "ab", "textDecoration": "none; width: 5ch" })).layout(10., 6.).width, 12.);
-    }
-
-    /// #526: an emoji or a full-width char of the content takes the font's full width, a variation selector none.
-    #[test]
-    fn wide_chars_of_a_content_take_their_drawn_width() {
-        let content = |text: &str| ContentStyle::resolve(DecorationType::new(&json!({ "after": { "contentText": text } }), 0).style(true).after.as_ref().unwrap().declarations.iter());
-        let full = crate::editor::full_width_columns() * 6.;
-        assert_eq!(content("\u{2705}").layout(10., 6.).width, full);
-        assert_eq!(content("\u{274C} 4.19.0").layout(10., 6.).width, full + 7. * 6.);
-        assert_eq!(content("\u{2764}\u{FE0F}\u{1F600}").layout(10., 6.).width, 6. + full);
-        assert_eq!(content("\u{2713}").layout(10., 6.).width, 6.);
     }
 
     /// The range's `textDecoration` goes into the inline class rule as it is, before `color` and `opacity`.
@@ -1130,5 +1200,26 @@ mod tests {
         let mut decoration = TextDecoration::new("k", at(2), at(3));
         decoration.track(at(0), at(3), at(1));
         assert_eq!((decoration.start, decoration.end), (at(1), at(1)));
+    }
+
+    /// Extensions such as GitLens pass JS `Number.MAX_VALUE` (`f64::MAX`) for end-of-line columns; non-negative
+    /// finite floats saturate to `usize::MAX` instead of dropping the decoration, while negative and non-number
+    /// values are still rejected.
+    #[test]
+    fn large_float_range_coordinates_saturate_instead_of_dropping() {
+        let options = decorations_from_options(
+            "k",
+            &json!([
+                { "range": { "startLineNumber": 2, "startColumn": f64::MAX, "endLineNumber": 2, "endColumn": f64::MAX } },
+                { "range": { "startLineNumber": 1, "startColumn": -1, "endLineNumber": 1, "endColumn": 2 } },
+                { "range": { "startLineNumber": 1, "startColumn": "bad", "endLineNumber": 1, "endColumn": 2 } },
+            ]),
+        );
+        assert_eq!(options.len(), 1);
+        assert_eq!((options[0].start, options[0].end), (Position::new(1, usize::MAX - 1), Position::new(1, usize::MAX - 1)));
+
+        let fast = decorations_from_numbers("k", &json!([2, f64::MAX, 2, f64::MAX]));
+        assert_eq!(fast.len(), 1);
+        assert_eq!((fast[0].start, fast[0].end), (Position::new(1, usize::MAX - 1), Position::new(1, usize::MAX - 1)));
     }
 }

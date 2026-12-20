@@ -933,5 +933,5 @@ fn entering_an_untrusted_workspace_shows_the_workspace_trust_prompt(cx: &mut Tes
         (workbench.workspace_trust.is_trusted(), workbench.workspace_trust.startup_prompt_open, workbench.dialogs.len())
     });
     assert_eq!((trusted, prompt_open, dialogs), (true, false, 0), "newly persisted shared_storage trust entries are recognized");
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }

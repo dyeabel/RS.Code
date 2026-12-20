@@ -93,7 +93,7 @@ fn saving_a_file_during_a_backup_discards_the_in_flight_write(cx: &mut TestAppCo
     let dir = scratch();
     let (workbench, cx) = open(cx, &dir, "{}");
     type_x(&workbench, cx);
-    let key = ("file".to_owned(), dir.join("folder/a.txt"));
+    let key = ("file".to_owned(), dir.join("folder").join("a.txt"));
     // Pause after the snapshot is taken so saving can finish before the writer publishes it.
     let (snapshot, operation) = workbench.update(cx, |workbench, _| workbench.start_text_backup(&key).unwrap());
     backups::write(&snapshot.home, &snapshot.resource, "", None, b"previous").unwrap();
@@ -115,7 +115,7 @@ fn saving_after_backup_publication_discards_it_before_completion(cx: &mut TestAp
     let dir = scratch();
     let (workbench, cx) = open(cx, &dir, "{}");
     type_x(&workbench, cx);
-    let key = ("file".to_owned(), dir.join("folder/a.txt"));
+    let key = ("file".to_owned(), dir.join("folder").join("a.txt"));
     let (snapshot, operation) = workbench.update(cx, |workbench, _| workbench.start_text_backup(&key).unwrap());
     assert!(snapshot.write(&key.1));
     let backup = backups::resolve(&backups_of(&workbench, cx)[0]).unwrap();

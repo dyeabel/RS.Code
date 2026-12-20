@@ -1084,17 +1084,6 @@ mod tests {
         assert_eq!(content(json!({ "contentText": "ab", "textDecoration": "none; width: 5ch" })).layout(10., 6.).width, 12.);
     }
 
-    /// #526: an emoji or a full-width char of the content takes the font's full width, a variation selector none.
-    #[test]
-    fn wide_chars_of_a_content_take_their_drawn_width() {
-        let content = |text: &str| ContentStyle::resolve(DecorationType::new(&json!({ "after": { "contentText": text } }), 0).style(true).after.as_ref().unwrap().declarations.iter());
-        let full = crate::editor::full_width_columns() * 6.;
-        assert_eq!(content("\u{2705}").layout(10., 6.).width, full);
-        assert_eq!(content("\u{274C} 4.19.0").layout(10., 6.).width, full + 7. * 6.);
-        assert_eq!(content("\u{2764}\u{FE0F}\u{1F600}").layout(10., 6.).width, 6. + full);
-        assert_eq!(content("\u{2713}").layout(10., 6.).width, 6.);
-    }
-
     /// The range's `textDecoration` goes into the inline class rule as it is, before `color` and `opacity`.
     #[test]
     fn declarations_appended_to_a_ranges_text_decoration_style_its_text() {

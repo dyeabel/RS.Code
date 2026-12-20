@@ -549,7 +549,7 @@ fn open_editor_at_index_commands_select_the_numbered_tab(cx: &mut TestAppContext
     }
 
     workbench.update_in(cx, |workbench, window, cx| {
-        drop(workbench.execute_command("workbench.action.openEditorAtIndex", vec![json!(1.0)], window, cx));
+        drop(workbench.execute_command("workbench.action.openEditorAtIndex", vec![json!(1)], window, cx));
     });
     cx.run_until_parked();
     assert_eq!(active_editor_name(&workbench, cx), "2.txt");

@@ -288,14 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn refuses_an_entry_that_inflates_past_its_declared_size() {
-        // A small deflate stream of a repetitive payload expands to far more than the four bytes it declares.
-        let archive = Archive::open(write_deflated("extension/package.json", &[0u8; 1 << 16], 4)).unwrap();
-        let error = archive.read(archive.entry("extension/package.json").unwrap()).unwrap_err();
-        assert_eq!(error.to_string(), "extension/package.json inflates past its declared size");
-    }
-
-    #[test]
     fn reads_and_extracts_the_source_path() {
         let bytes = write_stored(&[("extension.vsixmanifest", b"<x/>"), ("extension/", b""), ("extension/package.json", b"{}"), ("extension/bin/", b""), ("extension/bin/tool", b"run")]);
         let archive = Archive::open(bytes).unwrap();

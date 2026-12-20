@@ -121,7 +121,10 @@ fn the_title_bar_menus_toggle_the_command_center_and_the_layout_controls(cx: &mu
     workbench.update(cx, |workbench, _| workbench.extension_development = true);
     assert_eq!(workbench.read_with(cx, |workbench, _| workbench.window_title()), "[Extension Development Host] notes.txt");
     workbench.update(cx, |workbench, _| workbench.extension_development = false);
-    right_click(title, cx);
+    // titlebarpart.css `.has-center`: the plain title sits in the flex center between the growing left and right
+    // areas, so the menu bar's minimum width can push it off the window's exact center; click the title itself.
+    let plain_title = cx.debug_bounds("window-title").expect("the window title is drawn");
+    right_click(plain_title.center(), cx);
     let titles = menu_titles(&workbench, cx);
     assert_eq!(titles[0], "notes.txt");
     assert_eq!(titles[path_items + 1..], ["Command Center", "Layout Controls [x]"]);
@@ -352,5 +355,32 @@ fn the_editor_actions_toggle_restores_the_hidden_location(cx: &mut TestAppContex
     assert_eq!(toggle(cx), json!("default"), "without tabs the stored location comes back");
     set("workbench.editor.showTabs", json!("multiple"), cx);
     assert!(!menu(cx).iter().any(|title| title.starts_with("Editor Actions")), "tabs with the default location hold the actions");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// titlebarpart.css `.has-center`: in a narrow window the command center shrinks between the menu bar and the
+/// actions instead of overlapping the last menus, as it did when the center was absolutely centered.
+#[gpui::test]
+fn the_command_center_clears_the_menu_bar_in_a_narrow_window(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-title-bar-narrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), dir.join("User"), None)));
+    let (_workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx));
+    cx.simulate_resize(gpui::size(px(760.), px(600.)));
+    cx.run_until_parked();
+    let center = cx.debug_bounds("command-center-center").expect("the command center is drawn");
+    let back = cx.debug_bounds("workbench.action.navigateBack").expect("the back button is drawn");
+    assert!(back.right() <= center.left(), "back {back:?} center {center:?}");
+    // The custom menu bar's last title before Help is Terminal (menubar-6); macOS has the native menu instead.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let terminal = cx.debug_bounds("menubar-6").expect("the Terminal menu is drawn");
+        assert!(terminal.right() <= back.left(), "terminal {terminal:?} back {back:?} center {center:?}");
+    }
+    assert!(center.right() <= px(760.), "center {center:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }

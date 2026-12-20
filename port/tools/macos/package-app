@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
-// Packages RSCode.app (milestone 19): the release binary and bun in Contents/MacOS; product.json and the
-// app files (port/tools/package/app-files.ts) in Contents/Resources/app;
-// Info.plist with the reference's document types and the rscode URL protocol; then codesign with the hardened
+// Packages RSCode.app with rscode in Contents/MacOS, Bun in Contents/Resources and the app files in Contents/Resources/app.
+// Info.plist with the reference's document types, the display version and the rscode URL protocol; then codesign with the hardened
 // runtime and `spctl -a`. Run on the Studio after a release build and port/tools/build/build-exthost:
 //   port/tools/infra/studio 'port/tools/macos/package-app'    env IDENTITY="Developer ID Application: ..." (default ad-hoc "-";
 //   a Developer ID signs in the GUI session), NOTARIZE=1 (notarize and staple), VSCODE_GPUI_EXTENSIONS (default the reference's extensions), OUT (default native/target/RSCode.app),
@@ -54,14 +53,15 @@ async function prepare() {
 		throw new Error(`out-exthost is older than ${newerInputs.join(', ')}: run port/tools/build/build-exthost`);
 	}
 	const product = await buildProduct();
-	const version = product.version;
 
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(join(contents, 'MacOS'), { recursive: true });
 	mkdirSync(app, { recursive: true });
 
 	cpSync(arch === hostArch ? 'native/target/release/rscode' : `native/target/${rustTarget}/release/rscode`, join(contents, 'MacOS/rscode'));
-	cpSync(arch === hostArch ? realpathSync(Bun.which('bun')!) : await downloadBun(), join(contents, 'MacOS/bun'));
+	// bun lives in Resources, not MacOS: LaunchServices registers every Mach-O in Contents/MacOS as the
+	// bundle's executable and gives the extension host a second app registration and a bouncing Dock icon.
+	cpSync(arch === hostArch ? realpathSync(Bun.which('bun')!) : await downloadBun(), join(contents, 'Resources/bun'));
 	// gulpfile.vscode.ts: the shell command's script, with the app binary for Electron's (cli.rs takes the CLI part).
 	const shellCommand = readFileSync(join(vscodeSrc, 'resources/darwin/bin/code.sh'), 'utf8').replaceAll('@@APPNAME@@', product.applicationName).replaceAll('@@NAME@@', 'rscode');
 	mkdirSync(join(app, 'bin'));
@@ -104,8 +104,9 @@ async function prepare() {
 		CFBundleIdentifier: product.darwinBundleIdentifier,
 		CFBundleInfoDictionaryVersion: '6.0',
 		CFBundlePackageType: 'APPL',
-		CFBundleShortVersionString: version,
-		CFBundleVersion: version,
+		// Display version (1.151.0.4), as the zip and tag: Homebrew and Mole compare it (issue 1269).
+		CFBundleShortVersionString: displayVersion(product),
+		CFBundleVersion: displayVersion(product),
 		CFBundleDocumentTypes: reference.CFBundleDocumentTypes,
 		CFBundleURLTypes: [{ CFBundleTypeRole: 'Viewer', CFBundleURLName: product.nameLong, CFBundleURLSchemes: [product.urlProtocol] }],
 		LSApplicationCategoryType: 'public.app-category.developer-tools',
@@ -181,7 +182,7 @@ const timestamp = identity === '-' ? '--timestamp=none' : '--timestamp';
 const keychain = identity === '-' ? '' : `--keychain ${shellQuote(signingKeychain ?? join(process.env.HOME!, 'Library/Keychains/login.keychain-db'))}`;
 const sign = (paths: string[], withEntitlements: boolean) =>
 	`codesign --force ${timestamp} --options runtime ${keychain} --sign ${shellQuote(identity)} ${withEntitlements ? `--entitlements ${shellQuote(entitlements)}` : ''} ${paths.map(shellQuote).join(' ')}`;
-const commands = [...(binaries.length ? [sign(binaries, false)] : []), sign([join(contents, 'MacOS/bun')], true), sign([out], true)];
+const commands = [...(binaries.length ? [sign(binaries, false)] : []), sign([join(contents, 'Resources/bun')], true), sign([out], true)];
 const signed = signingKeychain || identity === '-' ? await Bun.$`bash -ec ${commands.join('\n')}`.nothrow() : await inGuiSession('sign', commands);
 rmSync(entitlements);
 if (signed.exitCode !== 0) {

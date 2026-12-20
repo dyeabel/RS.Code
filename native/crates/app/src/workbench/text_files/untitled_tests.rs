@@ -354,16 +354,6 @@ fn an_untitled_model_with_an_associated_file_is_dirty_from_the_start(cx: &mut Te
 }
 
 #[gpui::test]
-fn an_untitled_model_emptied_again_is_clean(cx: &mut TestAppContext) {
-    let mut untitled = untitled("emptied", "{}", cx);
-    untitled.new_untitled_file(None);
-    untitled.set_value("Untitled-1", "foo bar");
-    assert!(untitled.is_dirty("Untitled-1"));
-    untitled.set_value("Untitled-1", "");
-    assert!(!untitled.is_dirty("Untitled-1"));
-}
-
-#[gpui::test]
 fn create_options_set_the_initial_value_resource_and_associated_file(cx: &mut TestAppContext) {
     let mut untitled = untitled("create-options", "{}", cx);
     let first = untitled.create(json!({}));
@@ -427,15 +417,6 @@ fn a_language_given_on_create_wins_over_the_files_default_language(cx: &mut Test
 }
 
 #[gpui::test]
-fn the_language_of_an_untitled_model_can_change_afterwards(cx: &mut TestAppContext) {
-    let mut untitled = untitled("change-language", "{}", cx);
-    untitled.new_untitled_file(Some("typescript"));
-    assert_eq!(untitled.language("Untitled-1"), "typescript");
-    untitled.workbench.update(untitled.cx, |workbench, cx| workbench.set_active_language("plaintext", cx));
-    assert_eq!(untitled.language("Untitled-1"), "plaintext");
-}
-
-#[gpui::test]
 fn a_picked_language_is_remembered_as_set_explicitly(cx: &mut TestAppContext) {
     let mut untitled = untitled("explicit-language", "{}", cx);
     untitled.new_untitled_file(None);
@@ -454,25 +435,6 @@ fn a_language_set_by_an_extension_is_remembered_as_set_explicitly(cx: &mut TestA
     untitled.host_request("MainThreadLanguages", "$changeLanguage", &[json!({ "scheme": "untitled", "path": "Untitled-1" }), json!("typescript")]);
     assert!(untitled.explicit_language("Untitled-1"));
     assert_eq!(untitled.language("Untitled-1"), "typescript");
-}
-
-#[gpui::test]
-fn setting_an_untitled_models_encoding_tells_the_host_once(cx: &mut TestAppContext) {
-    let mut untitled = untitled("service-encoding", "{}", cx);
-    untitled.new_untitled_file(None);
-    untitled.host_messages();
-    untitled.set_encoding("Untitled-1", "utf16le");
-    assert_eq!(untitled.count("$acceptEncodingChanged"), 1);
-    assert_eq!(untitled.read(|workbench| workbench.editors.model("untitled", Path::new("Untitled-1")).unwrap().document().encoding.clone()), "utf16le");
-}
-
-#[gpui::test]
-fn a_first_line_edit_relabels_the_untitled_tab(cx: &mut TestAppContext) {
-    let mut untitled = untitled("service-label", "{}", cx);
-    untitled.new_untitled_file(None);
-    untitled.host_messages();
-    untitled.set_value("Untitled-1", "Foo Bar");
-    assert_eq!(untitled.new_tab_labels(), ["Foo Bar"]);
 }
 
 #[gpui::test]

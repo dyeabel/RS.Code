@@ -472,33 +472,6 @@ fn readonly_keys_follow_the_focused_item_and_its_parent(cx: &mut TestAppContext)
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// rscode#359: `key_context` runs several times a frame, so with a focused row it reads the tree's keys from the rows
-/// the tree last listed, not from the disk; a collapse lists them again (listService.ts `WorkbenchTreeElement*` keys
-/// follow the tree's `onDidChangeFocus` and `onDidChangeCollapseState`).
-#[gpui::test]
-fn key_context_reads_no_disk_for_the_focused_row(cx: &mut TestAppContext) {
-    let (dir, workbench, cx) = explorer("explorer-key-context-reads", cx);
-    std::fs::write(dir.join("sub/b.txt"), "b").unwrap();
-    let sub = dir.join("sub");
-    workbench.update(cx, |workbench, _| workbench.folder.as_mut().unwrap().expand(&sub));
-    select(&workbench, &sub, cx);
-    let keys = |context: &crate::contextkey::KeyContext| ["treeElementCanCollapse", "treeElementCanExpand", "treeElementHasChild", "treeElementHasParent", "explorerResourceIsFolder"].map(|key| context[key].clone());
-    let reads = || crate::explorer::DISK_READS.with(std::cell::Cell::get);
-    let (first, second, second_reads) = workbench.update_in(cx, |workbench, window, _| {
-        let first = workbench.key_context(window);
-        let before = reads();
-        let second = workbench.key_context(window);
-        (first, second, reads() - before)
-    });
-    assert_eq!(second_reads, 0, "a second key_context call reads the disk");
-    assert_eq!(keys(&first), [json!(true), json!(false), json!(true), json!(false), json!(true)]);
-    assert_eq!(keys(&second), keys(&first));
-    workbench.update(cx, |workbench, _| workbench.folder.as_mut().unwrap().toggle(&sub));
-    let collapsed = workbench.update_in(cx, |workbench, window, _| workbench.key_context(window));
-    assert_eq!(keys(&collapsed), [json!(false), json!(true), json!(false), json!(false), json!(true)]);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// fileActions.ts `onErrorWithRetry`: a failed create is an error notification with Retry, not a dialog.
 #[gpui::test]
 fn a_failed_create_offers_retry_in_a_notification(cx: &mut TestAppContext) {

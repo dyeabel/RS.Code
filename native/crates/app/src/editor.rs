@@ -34,6 +34,7 @@ mod comment;
 pub(crate) mod cursor;
 pub mod drag_and_drop;
 mod edit;
+mod utf16_offsets;
 #[cfg(test)]
 pub(crate) use edit::tests::editor as test_editor;
 pub mod edit_stack;
@@ -670,6 +671,11 @@ fn overflowing_char_count(count: usize) -> String {
     }
 }
 
+/// Whether `line` holds only tabs and printable ASCII bytes, whose drawn width matches `column_x` 1:1.
+pub fn is_basic_ascii_line(line: &str) -> bool {
+    line.is_ascii() && line.bytes().all(|byte| byte == b'\t' || (0x20..=0x7E).contains(&byte))
+}
+
 /// The visible column of char `column` (`visibleColumn` of `_renderLine`): tabs expanded to the next tab stop.
 pub fn visible_column(line: &str, column: usize, tab_size: usize) -> usize {
     line.chars().take(column).fold(0, |visible, c| visible + char_columns(c, visible, tab_size))
@@ -727,10 +733,6 @@ pub(crate) fn chars_before(text: &str, byte: usize) -> usize {
     if prefix.is_ascii() { byte } else { prefix.chars().count() }
 }
 
-/// Fork: `text.encode_utf16().count()`, an ASCII text read as bytes.
-pub(crate) fn utf16_len(text: &str) -> usize {
-    if text.is_ascii() { text.len() } else { text.encode_utf16().count() }
-}
 
 /// Fork: the columns of one line asked for in increasing order, each answer walking on from the last one instead of
 /// from the line's start, so that a line's links or highlights cost one walk of it: a 27 MB minified JSON line held
@@ -796,6 +798,16 @@ pub fn is_bidi_format_character(c: char) -> bool {
     matches!(c as u32, 0x202A..=0x202E | 0x2066..=0x2069 | 0x200E..=0x200F | 0x061C)
 }
 
+/// Arabic/Hebrew RTL ranges whose shaped visual glyph X runs opposite to logical char offsets.
+pub fn is_rtl_char(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Whether `line` uses shaped cluster layout: non-ASCII LTR scripts only (RTL lines stay on logical columns until BiDi layout is supported).
+pub fn needs_shaping_text(line: &str) -> bool {
+    !is_basic_ascii_line(line) && !line.chars().any(is_rtl_char)
+}
+
 /// The format characters a font draws without an advance: the zero width space, non-joiner and joiner, and the word
 /// joiner. `_renderLine` counts each as a column for the tab stops; the caret's x is the drawn one, as in the DOM.
 fn is_zero_width_character(c: char) -> bool {
@@ -835,6 +847,24 @@ pub fn full_width_columns() -> f32 {
 
 pub fn set_full_width_columns(columns: f32) {
     FULL_WIDTH_COLUMNS.set(columns);
+}
+
+thread_local! {
+    /// The columns an emoji is drawn in, its advance in the fallback emoji font over the editor font's half-width
+    /// one, as the UI thread measured it (`EditorMetrics::measure`): two columns until it is measured, and never
+    /// under two, so a system without an emoji font keeps the width a terminal grid gives. An emoji font is
+    /// monospaced, so one emoji measures them all. Only a decoration's content box reads this
+    /// (`decoration_types::ContentStyle::text_columns`); the editor's own text keeps upstream's column math, where
+    /// `char_columns` already gives two columns to every char above U+FFFF, emoji among them.
+    static EMOJI_COLUMNS: Cell<f32> = const { Cell::new(2.) };
+}
+
+pub fn emoji_columns() -> f32 {
+    EMOJI_COLUMNS.get()
+}
+
+pub fn set_emoji_columns(columns: f32) {
+    EMOJI_COLUMNS.set(columns.max(2.));
 }
 
 /// The char index nearest to x `target` in columns, for a click on the text. The left one on a tie, as
@@ -921,6 +951,8 @@ pub fn push_drawn_char(out: &mut String, c: char, visible: usize, tab_size: usiz
 /// its indent guides, its marker decorations. Every editor of the resource shares it.
 pub struct TextModel {
     pub document: TextDocument,
+    /// Updated with `document.lines` by `OpenEditor::replace`.
+    utf16_offsets: utf16_offsets::Utf16Offsets,
     /// `getVersionId`: 1 when opened, one more per content change.
     pub version_id: u32,
     pub(crate) history: History,
@@ -957,8 +989,6 @@ pub struct TextModel {
     pub might_contain_unusual_line_terminators: bool,
     /// Fork: the unicode highlights of the text by chunk of lines, keyed by the options they were found with.
     pub unicode_chunks: RefCell<line_chunks::LineChunks<unicode_highlighter::ChunkMarks>>,
-    /// Fork: the UTF-16 length of each chunk of lines with their EOLs, for a change's `rangeOffset`.
-    pub line_offsets: RefCell<line_chunks::LineChunks<usize>>,
 }
 
 /// One model shared by the editors of its resource in every group.
@@ -973,6 +1003,8 @@ pub struct OpenEditor {
     pub sticky: bool,
     /// The `$model<N>` id the text model gets, so the extension host sees a new editor per opened model.
     pub model_id: u32,
+    /// Activation order across all groups (`editorsObserver.ts`), independent of tab and group order.
+    pub last_active: u64,
     /// The cursors' selections, the primary one first (`CursorCollection`).
     pub selections: Vec<Selection>,
     pub cursor_changed: bool,
@@ -1031,6 +1063,8 @@ pub struct OpenEditor {
     /// cursor.ts `_autoClosedActions`.
     auto_closed: Vec<auto_closing::AutoClosedAction>,
     pub word_wrap: word_wrap::WordWrap,
+    /// Cached shaped model boundary coordinates (in columns) for visible non-ASCII lines.
+    pub(super) shaped_lines: RefCell<injected_text::ShapedLineCache>,
     /// The text this editor injects between the model's chars (inlay hints, color boxes), by position.
     pub injected_text: Vec<injected_text::InjectedText>,
     /// The `cursorStyle` and `lineNumbers` an extension set with `TextEditor.options` (`codeEditor.updateOptions`),
@@ -1070,10 +1104,25 @@ impl TextModel {
         self.guides = indent_guides(&self.document.lines, indentation.tab_size, indentation.indent_size(), self.document.off_side);
     }
 
+    fn offset_at(&self, position: Position) -> usize {
+        self.utf16_offsets.line_start(position.line, self.document.eol.len()) + utf16_column(&self.document.lines[position.line], position.column)
+    }
+
+    fn position_at(&self, offset: usize) -> Position {
+        let (line, column) = self.utf16_offsets.line_and_column(offset, self.document.eol.len());
+        Position::new(line, char_column(&self.document.lines[line], column))
+    }
+
     /// `BoundModelReferenceCollection.add` with `getValueLength`.
     pub fn add_host_reference(&mut self, opened: Instant) {
         self.host_reference = Some(opened);
         self.host_reference_length = self.document.lines.iter().map(String::len).sum::<usize>() + self.document.lines.len().saturating_sub(1) * self.document.eol.len();
+    }
+
+    /// The replaces made since `version`, as (start, end, new end), or `None` when the log no longer reaches back.
+    pub(crate) fn edits_since(&self, version: u32) -> Option<impl Iterator<Item = (Position, Position, Position)> + '_> {
+        let logged = version == self.version_id || self.edits.first().is_some_and(|(first, ..)| *first <= version);
+        logged.then(|| self.edits.iter().filter(move |(edit_version, ..)| *edit_version >= version).map(|&(_, start, end, new_end, _)| (start, end, new_end)))
     }
 }
 
@@ -1082,7 +1131,8 @@ impl OpenEditor {
         let indentation = document.indentation;
         let guides = indent_guides(&document.lines, indentation.tab_size, indentation.indent_size(), document.off_side);
         let might_contain_unusual_line_terminators = unusual_line_terminators::has_unusual_line_terminators(&document.lines);
-        let model = TextModel { document, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default(), word_index: Default::default(), might_contain_unusual_line_terminators, unicode_chunks: Default::default(), line_offsets: Default::default() };
+        let utf16_offsets = utf16_offsets::Utf16Offsets::new(&document.lines);
+        let model = TextModel { document, utf16_offsets, version_id: 1, history: History::default(), undo_redo, initial_undo_redo_snapshot: None, guides, host_reference: None, host_reference_length: 0, associated_file: false, preferred_name: None, markers: Vec::new(), markers_truncated: false, edits: Vec::new(), custom_document_dirty: false, semantic_tokens: Default::default(), word_index: Default::default(), might_contain_unusual_line_terminators, unicode_chunks: Default::default() };
         Self::of_model(Rc::new(RefCell::new(model)), preview, model_id)
     }
 
@@ -1092,7 +1142,7 @@ impl OpenEditor {
             let model = model.borrow();
             (model.version_id, word_wrap::WordWrap::new(&model.document.lines, model.document.too_large_for_tokenization))
         };
-        let mut editor = OpenEditor { seen_version, model, preview, sticky: false, model_id, selections: vec![Selection::default()], cursor_changed: false, last_added: 0, leftovers: Vec::new(), past_injections: None, column_select: None, selection_start: None, smart_select: None, cursor_states: Default::default(), highlights: Vec::new(), word_query: None, value_set_replacement: None, selection_anchor: None, folding: FoldingModel::default(), syntax_folding: false, folded_imports: false, folding_stale: false, sticky_model: Default::default(), folding_limit: folding::MAX_FOLDING_REGIONS_FOR_INDENT, folding_limited: None, sticky_outline: None, scroll: Scroll::default(), max_line_width: 0., view_zones: Vec::new(), snippet_session: None, auto_closed: Vec::new(), word_wrap, text_decorations: Vec::new(), injected_text: Vec::new(), cursor_style_override: None, line_numbers_override: None, peek_preview: None, line_chars: Default::default(), long_line_layouts: Default::default(), utf16_column: Default::default() };
+        let mut editor = OpenEditor { seen_version, model, preview, sticky: false, model_id, last_active: 0, selections: vec![Selection::default()], cursor_changed: false, last_added: 0, leftovers: Vec::new(), past_injections: None, column_select: None, selection_start: None, smart_select: None, cursor_states: Default::default(), highlights: Vec::new(), word_query: None, value_set_replacement: None, selection_anchor: None, folding: FoldingModel::default(), syntax_folding: false, folded_imports: false, folding_stale: false, sticky_model: Default::default(), folding_limit: folding::MAX_FOLDING_REGIONS_FOR_INDENT, folding_limited: None, sticky_outline: None, scroll: Scroll::default(), max_line_width: 0., view_zones: Vec::new(), snippet_session: None, auto_closed: Vec::new(), word_wrap, shaped_lines: RefCell::default(), text_decorations: Vec::new(), injected_text: Vec::new(), cursor_style_override: None, line_numbers_override: None, peek_preview: None, line_chars: Default::default(), long_line_layouts: Default::default(), utf16_column: Default::default() };
         editor.refresh_highlights();
         editor.refresh_folding_ranges();
         editor
@@ -1291,6 +1341,9 @@ pub struct EditorGroup {
     pub view_states: view_state::ViewStates,
     /// The locked groups (editorGroupModel.ts `locked`).
     pub locked: HashSet<u32>,
+    /// The last EDITOR_OPEN (group, tab) since the workbench synchronized the editors.
+    pub opened_editor: Option<(u32, u32)>,
+    activation_order: u64,
     /// The group whose first editor just opened, which `workbench.editor.autoLockGroups` may lock.
     pub opened_first_editor: Option<u32>,
     /// `workbench.editor.enablePreview` is off: editorGroupView.ts `openEditor` pins every editor it opens.
@@ -1628,7 +1681,8 @@ impl EditorGroup {
     /// `replaceEditors`: the editor at `index` shows `model`, in the old editor's place in the tabs and the recency order.
     pub fn replace_model(&mut self, index: usize, model: SharedModel) {
         self.next_model_id += 1;
-        let editor = OpenEditor::of_model(model, self.editors[index].preview, self.next_model_id);
+        let mut editor = OpenEditor::of_model(model, self.editors[index].preview, self.next_model_id);
+        editor.last_active = self.editors[index].last_active;
         let (old, new) = (self.editors[index].model_id, editor.model_id);
         let shown = self.recent.first().copied();
         self.recent.iter_mut().filter(|id| **id == old).for_each(|id| *id = new);
@@ -1820,9 +1874,12 @@ impl EditorGroup {
         self.next_group_id += 1;
         let id = self.next_group_id;
         let mut group = GroupState { id, editors: Vec::new(), recent: Vec::new(), viewport: self.viewport, unicode_banner_closed: false, diff_part_width: Rc::default() };
-        if let Some(copy) = copy_active.then(|| self.copy_active()).flatten() {
+        if let Some(mut copy) = copy_active.then(|| self.copy_active()).flatten() {
             let source = self.active_tab().expect("copied from the active tab").model_id;
             self.copy_side_by_side(source, copy.model_id);
+            self.activation_order += 1;
+            copy.last_active = self.activation_order;
+            self.opened_editor = Some((id, copy.model_id));
             group.recent.push(copy.model_id);
             group.editors.push(copy);
             self.opened_first_editor = Some(id);
@@ -2048,6 +2105,9 @@ impl EditorGroup {
             }
         };
         self.activate(index);
+        if !is_panel_group(self.id) && !self.is_side_group(self.id) {
+            self.opened_editor = Some((self.id, self.editors[index].model_id));
+        }
         if self.editors.len() == 1 {
             self.opened_first_editor = Some(self.id);
         }
@@ -2070,12 +2130,37 @@ impl EditorGroup {
         let index = self.open_index(false);
         let id = editor.model_id;
         self.editors.insert(index, editor);
+        self.opened_editor = Some((self.id, id));
         if self.recent.is_empty() {
             self.activate(index);
             self.opened_first_editor = Some(self.id);
         } else {
             self.recent.insert(1, id);
+            self.mark_recent(index);
         }
+    }
+
+    /// Group activation also promotes its selected editor. Observe it at the workbench notification,
+    /// not in `activate_group`, since drawing an inactive group temporarily swaps it in too.
+    pub fn record_active_tab(&mut self) {
+        if let Some(index) = self.active_index() {
+            self.mark_recent(index);
+        }
+    }
+
+    /// Replay the restored group's editors oldest first, keeping the order from its own `mru`.
+    pub fn restore_group_recency(&mut self) {
+        let mut tabs: Vec<_> = self.editors.iter_mut().collect();
+        tabs.sort_unstable_by_key(|tab| tab.last_active);
+        for tab in tabs {
+            self.activation_order += 1;
+            tab.last_active = self.activation_order;
+        }
+    }
+
+    fn mark_recent(&mut self, index: usize) {
+        self.activation_order += 1;
+        self.editors[index].last_active = self.activation_order;
     }
 
     /// editorGroupModel.ts `setEditorActive`: an editor the group does not have changes nothing. A click or key can
@@ -2086,6 +2171,7 @@ impl EditorGroup {
         let shown = self.recent.first().copied();
         self.recent.retain(|recent| *recent != id);
         self.recent.insert(0, id);
+        self.mark_recent(index);
         self.shown_model_changed(shown);
     }
 
@@ -2118,8 +2204,16 @@ impl EditorGroup {
         }
         let uri = editor.document().uri_string();
         if let Some(state) = self.view_states.load(&uri) {
-            editor.restore_view_state(&state, self.viewport);
+            // The group's viewport may still hold the previous editor's `scrollBeyondLastLine`; clamp with this one's.
+            let viewport = Viewport { scroll_beyond_last_line: self.scroll_beyond_last_line(editor), ..self.viewport };
+            editor.restore_view_state(&state, viewport);
         }
+    }
+
+    /// `editor.scrollBeyondLastLine` for `editor` (with its language block); file restore has no forced-off kinds.
+    fn scroll_beyond_last_line(&self, editor: &OpenEditor) -> bool {
+        let Some(settings) = &self.disposed.settings else { return true };
+        crate::workbench::editor_options::SCROLL_BEYOND_LAST_LINE.read(&settings.lock().unwrap(), editor)
     }
 
     /// An index without a tab is ignored, as `activate` does.

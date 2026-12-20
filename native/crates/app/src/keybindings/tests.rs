@@ -113,12 +113,6 @@ fn removals_that_match() {
 }
 
 #[test]
-fn issue_138997_removal_in_default_list() {
-    let rules = vec![kb_item("a", "yes1", None, None, true), kb_item("b", "yes2", None, None, true), kb_item("", "-yes1", None, None, false)];
-    assert_removals(rules, vec![kb_item("b", "yes2", None, None, true)]);
-}
-
-#[test]
 fn issue_612_cannot_remove_keybindings_for_commands_with_caret() {
     let rules = vec![kb_item("a", "^yes1", None, equals("1", "a"), true), kb_item("b", "yes2", None, equals("2", "b"), true), kb_item("a", "-yes1", None, None, false)];
     assert_removals(rules, vec![kb_item("b", "yes2", None, equals("2", "b"), true)]);

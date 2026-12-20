@@ -139,9 +139,12 @@ fn the_more_actions_menu_shows_view_and_sort(cx: &mut TestAppContext) {
         workbench.update_in(cx, |workbench, window, _| {
             let mut context = workbench.key_context(window);
             workbench.scm_view_context(&mut context);
-            let actions = super::flatten_submenus(workbench.menu_actions_outside(MenuId::ScmTitle, "navigation", &context));
-            actions.into_iter().filter_map(|action| match action {
-                MenuAction::Command { id, checked, enabled, .. } => Some((id, checked, enabled)),
+            let actions = workbench.menu_actions_outside(MenuId::ScmTitle, "navigation", &context);
+            let [MenuAction::Submenu { title, actions, .. }] = &actions[..] else { panic!("View & Sort stays a submenu: {actions:?}") };
+            assert_eq!(title, "View & Sort");
+            assert!(matches!(&actions[0], MenuAction::Submenu { title, .. } if title == "Repositories"), "{actions:?}");
+            actions.iter().filter_map(|action| match action {
+                MenuAction::Command { id, checked, enabled, .. } => Some((id.clone(), *checked, *enabled)),
                 _ => None,
             }).collect::<Vec<_>>()
         })
@@ -176,6 +179,48 @@ fn the_more_actions_menu_shows_view_and_sort(cx: &mut TestAppContext) {
     assert_eq!(context["scmViewAreAllRepositoriesCollapsed"], json!(true));
 }
 
+/// menus.ts `SCMTitleMenu.updateTitleActions`: `getActionBarActions` keeps `scm/title` submenus nested rather than
+/// flattening them into the top-level "More Actions..." menu.
+#[gpui::test]
+fn contributed_scm_title_submenus_stay_nested_in_more_actions(cx: &mut TestAppContext) {
+    use crate::menus::{Entry, MenuItem};
+    use crate::workbench::view_panes::SCM_CHANGES_VIEW;
+    let (workbench, _receiver, cx) = workbench_in("scm-title-submenus", cx);
+    request(&workbench, cx, "$registerSourceControl", register(0, "/w/repo"));
+    workbench.update_in(cx, |workbench, window, cx| {
+        let commit_submenu = MenuId::Api(100);
+        let stash_submenu = MenuId::Api(101);
+        let item = |menu, entry, title: &str, group: &str| MenuItem { menu, entry, title: title.into(), group: group.into(), order: 0., when: None };
+        workbench.menus.push(item(MenuId::ScmTitle, Entry::Submenu { submenu: commit_submenu, toggled: None }, "Commit", "2_commit"));
+        workbench.menus.push(item(commit_submenu, Entry::Command { id: "git.commit".into(), precondition: None, toggled: None, alt: None }, "Commit", ""));
+        workbench.menus.push(item(MenuId::ScmTitle, Entry::Submenu { submenu: stash_submenu, toggled: None }, "Stash", "6_stash"));
+        workbench.menus.push(item(stash_submenu, Entry::Command { id: "git.stash".into(), precondition: None, toggled: None, alt: None }, "Stash", ""));
+
+        let mut context = workbench.key_context(window);
+        workbench.scm_view_context(&mut context);
+        workbench.show_more_actions(SCM_CHANGES_VIEW, MenuId::ScmTitle, &context, gpui::point(gpui::px(10.), gpui::px(10.)), Vec::new(), window, cx);
+    });
+    workbench.read_with(cx, |workbench, _| {
+        let actions = &workbench.context_menu.as_ref().expect("the more actions menu opens").levels[0].actions;
+        let submenu_titles: Vec<&str> = actions
+            .iter()
+            .filter_map(|action| match action {
+                MenuAction::Submenu { title, .. } => Some(title.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(submenu_titles.contains(&"View & Sort"), "View & Sort stays a submenu: {actions:?}");
+        assert!(submenu_titles.contains(&"Commit"), "Commit stays a submenu: {actions:?}");
+        assert!(submenu_titles.contains(&"Stash"), "Stash stays a submenu: {actions:?}");
+        let stash = actions.iter().find_map(|action| match action {
+            MenuAction::Submenu { title, actions, .. } if title == "Stash" => Some(actions),
+            _ => None,
+        });
+        assert!(stash.is_some_and(|items| items.iter().any(|item| matches!(item, MenuAction::Command { id, .. } if id == "git.stash"))), "Stash submenu holds git.stash: {stash:?}");
+        assert!(!actions.iter().any(|action| matches!(action, MenuAction::Command { id, .. } if id == "git.stash")), "git.stash must not be flattened into the top-level menu: {actions:?}");
+    });
+}
+
 /// panecomposite.ts `getSecondaryActions`: Changes alone in Source Control (Graph hidden) puts the Views submenu and
 /// a separator before its own "..." actions.
 #[gpui::test]
@@ -205,7 +250,7 @@ fn a_merged_changes_view_shows_the_views_submenu_in_its_more_actions(cx: &mut Te
     assert_eq!(title, "Views");
     assert!(actions.iter().any(|action| matches!(action, MenuAction::Command { title, enabled: true, checked: false, .. } if title == "Graph")), "{actions:?}");
     assert!(matches!(menu[1], MenuAction::Separator));
-    assert!(matches!(&menu[2], MenuAction::Command { id, .. } if id == "workbench.scm.action.setListViewMode"), "{menu:?}");
+    assert!(matches!(&menu[2], MenuAction::Submenu { title, .. } if title == "View & Sort"), "{menu:?}");
 }
 
 /// menuEntryActionViewItem.ts `SubmenuEntryActionViewItem`: a submenu in an inline group draws its icon, which opens

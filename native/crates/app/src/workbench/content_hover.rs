@@ -285,9 +285,10 @@ impl Workbench {
         let show = match settings.enabled.as_str() {
             "on" => true,
             "off" => false,
-            // isTriggerModifierPressed: the modifier `editor.multiCursorModifier` leaves free.
+            // hoverUtils.ts `isTriggerModifierPressed`: the modifier `editor.multiCursorModifier` leaves free, Ctrl or Cmd
+            // on every OS.
             _ => match self.editor_option(editor, &MULTI_CURSOR_MODIFIER) == "alt" {
-                true => crate::keybindings::ctrl_cmd(mouse.modifiers),
+                true => mouse.modifiers.control || mouse.modifiers.platform,
                 false => mouse.modifiers.alt,
             },
         };
@@ -1109,13 +1110,52 @@ fn marker_parts(editor: &OpenEditor, anchor: Anchor) -> Vec<Part> {
 /// contentHoverWidgetWrapper.ts `_findHoverAnchorCandidates` for a mouse target: the char under the mouse, or the
 /// end of the line when the mouse is less than half a char past it (mouseTarget.ts `createMouseTargetFromHitTestPosition`).
 pub(super) fn anchor_at(editor: &OpenEditor, line: usize, visible: f32) -> Option<Anchor> {
+    let empty = |column| Anchor { model_id: editor.model_id, line, start: column, end: column };
+    let cached = editor.cached_text_x(line);
     let document = editor.document();
     let text = document.lines.get(line)?;
-    let (start, end) = anchor_columns(text, document.indentation.tab_size, visible)?;
-    Some(Anchor { model_id: editor.model_id, line, start, end })
+    let tab_size = document.indentation.tab_size;
+    if cached.is_none() && text.is_ascii() {
+        if text.is_empty() {
+            return (visible < 0.5).then(|| empty(0));
+        }
+        let (mut vis, mut x) = (0, 0.);
+        for (index, byte) in text.bytes().enumerate() {
+            let c = byte as char;
+            x += char_advance(c, vis, tab_size);
+            vis += char_columns(c, vis, tab_size);
+            if visible < x {
+                return Some(Anchor { model_id: editor.model_id, line, start: index, end: index + 1 });
+            }
+        }
+        return (visible - x < 0.5).then(|| empty(text.len()));
+    }
+    // Fork: an unshaped line (a long one is never shaped) in one walk that stops at the mouse, its chars not copied.
+    if cached.is_none() {
+        let (start, end) = anchor_columns(text, tab_size, visible)?;
+        return Some(Anchor { model_id: editor.model_id, line, start, end });
+    }
+    drop(document);
+    let layout = editor.model_text_layout(line);
+    let document = editor.document();
+    let chars: Vec<char> = document.lines[line].chars().collect();
+    let count = chars.len();
+    let width = layout.width();
+    if visible >= width {
+        return (visible - width < 0.5).then(|| empty(count));
+    }
+    let mut offset = 0;
+    while offset < count {
+        let end = offset + crate::editor::graphemes::next_layout_cluster_len(&chars, offset);
+        if visible < layout.text_x_at(end) {
+            return Some(Anchor { model_id: editor.model_id, line, start: offset, end });
+        }
+        offset = end;
+    }
+    Some(empty(count))
 }
 
-/// `anchor_at` in one line: the char columns under the mouse, an empty range at the line's end.
+/// `anchor_at` in one unshaped line: the char columns under the mouse, an empty range at the line's end.
 /// Fork: one walk that stops at the mouse. The line's width (`column_x` of its end) decides only a mouse past the end,
 /// and the x walked so far is under it: once the mouse is left of that x, the char found answers. Every pointer move
 /// walked the whole line twice, 300 ms on a 27 MB minified line.

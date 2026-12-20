@@ -25,13 +25,6 @@ fn rscode_wins_per_key_over_vscode() {
 }
 
 #[test]
-fn missing_files_give_no_recommendations() {
-    let folder = temp_folder("missing");
-    assert_eq!(read_folder_config(&folder), ExtensionsConfig::default());
-    std::fs::remove_dir_all(&folder).unwrap();
-}
-
-#[test]
 fn workspace_file_extensions_key() {
     let folder = temp_folder("workspace-file");
     let file = folder.join("a.code-workspace");

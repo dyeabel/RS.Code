@@ -639,9 +639,16 @@ async fn download_portable_parts(this: &WeakEntity<UpdateService>, update: &Upda
     Ok(staging.to_owned())
 }
 
-/// The last `Content-Length` of curl's header dump (each redirect adds a response).
+/// Only the last complete, successful response can give the download size while curl is writing headers.
 fn content_length(headers: &str) -> Option<u64> {
-    headers.lines().filter_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))).last()?.1.trim().parse().ok()
+    let complete = headers.strip_suffix("\r\n\r\n").or_else(|| headers.strip_suffix("\n\n"))?;
+    let mut response = complete.strip_prefix("HTTP/")?.rsplit("\nHTTP/").next()?.lines();
+    let status = response.next()?.split_ascii_whitespace().nth(1)?.parse::<u16>().ok()?;
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let (_, value) = response.take_while(|line| !line.is_empty()).filter_map(|line| line.split_once(':')).filter(|(name, _)| name.eq_ignore_ascii_case("content-length")).last()?;
+    value.trim().parse().ok()
 }
 
 #[cfg(test)]

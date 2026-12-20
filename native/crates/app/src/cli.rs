@@ -30,7 +30,7 @@ pub fn version_message() -> String {
     argv::build_version_message(Some(&product::display_version()), product::get("commit").as_str())
 }
 
-pub fn main(process_args: Vec<String>, user_data: &Path, working_dir: &Path, app_root: &Path) -> i32 {
+pub fn main(process_args: Vec<String>, working_dir: &Path, app_root: &Path) -> i32 {
     let args = process_args.get(2..).unwrap_or_default();
     let (parsed, warnings) = match argv::parse_and_validate(args) {
         Ok(parsed) => parsed,
@@ -74,8 +74,11 @@ pub fn main(process_args: Vec<String>, user_data: &Path, working_dir: &Path, app
         };
     }
     if crate::cli_process::handles(&parsed) {
-        let run = crate::scan_system_extensions(app_root).and_then(|system| crate::cli_process::run(&parsed, user_data, working_dir, &system, &mut std::io::stdout()));
-        return match run {
+        let run = || {
+            let user_data = crate::prepare_user_data(parsed.non_empty_string("user-data-dir"))?;
+            crate::cli_process::run(&parsed, &user_data, working_dir, &crate::scan_system_extensions(app_root)?, &mut std::io::stdout())
+        };
+        return match run() {
             Ok(()) => 0,
             Err(error) => {
                 eprintln!("{error:#}");
@@ -84,6 +87,15 @@ pub fn main(process_args: Vec<String>, user_data: &Path, working_dir: &Path, app
         };
     }
     let mut argv = args.to_vec();
+    if parsed.flag("transient") {
+        match add_transient_dirs(&mut argv) {
+            Ok(paths) => println!("State is temporarily stored. Relaunch this state with: {executable}{paths}"),
+            Err(error) => {
+                eprintln!("Could not create transient state: {error}");
+                return 1;
+            }
+        }
+    }
     let reads_stdin = parsed.positional.iter().any(|arg| arg == "-");
     argv.retain(|arg| arg != "-");
     let mut stdin_file = None;
@@ -204,6 +216,23 @@ fn wait_until_deleted(marker: Option<&Path>, child: &mut std::process::Child) {
 fn random_path(prefix: &str, length: usize) -> PathBuf {
     let name = crate::local_history::random_name(length);
     std::env::temp_dir().join(if prefix.is_empty() { name } else { format!("{prefix}-{name}") })
+}
+
+/// cli.ts: a fresh, reusable state, not a profile in the regular data directory.
+fn add_transient_dirs(argv: &mut Vec<String>) -> std::io::Result<String> {
+    let root = random_path("vscode", 8);
+    let mut relaunch = String::new();
+    for (flag, leaf) in [("--user-data-dir", "data"), ("--extensions-dir", "extensions"), ("--shared-data-dir", "shared")] {
+        let path = root.join(leaf);
+        let path = path.to_str().ok_or_else(|| std::io::Error::other("non-UTF-8 temporary directory"))?;
+        argv::add_arg(argv, &[flag, path]);
+        relaunch.push_str(&format!(" {flag} \"{path}\""));
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&root)?;
+    #[cfg(windows)]
+    std::fs::create_dir(&root)?;
+    Ok(relaunch)
 }
 
 /// stdin.ts `createStdInFile` and wait.ts `createWaitMarkerFileSync`: mode 0600 (vscode-remote-release 9048), and a
@@ -420,6 +449,22 @@ mod tests {
     }
 
     #[test]
+    fn transient_paths_override_explicit_dirs_without_consuming_filenames() {
+        let mut args = ["--extensions-dir", "old", "--", "--shared-data-dir"].map(String::from).to_vec();
+        let relaunch = super::add_transient_dirs(&mut args).unwrap();
+        let parsed = crate::argv::parse_and_validate(&args).unwrap().0;
+        let data = Path::new(parsed.string("user-data-dir").unwrap());
+        let root = data.parent().unwrap();
+        assert_eq!(parsed.positional, ["--shared-data-dir"]);
+        for (flag, leaf) in [("user-data-dir", "data"), ("extensions-dir", "extensions"), ("shared-data-dir", "shared")] {
+            let path = root.join(leaf);
+            assert_eq!(parsed.string(flag), path.to_str());
+            assert!(relaunch.contains(&format!(" --{flag} \"{}\"", path.display())));
+        }
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn terminal_encodings_map_to_iconv_lite_names() {
         assert_eq!(super::to_iconv_lite_encoding(""), "utf8");
         assert_eq!(super::to_iconv_lite_encoding("UTF-8\n"), "utf8");
@@ -447,8 +492,8 @@ mod tests {
         let entries = serde_json::json!([{ "identifier": { "id": "port.sample" }, "version": "1.0.0", "relativeLocation": "port.sample-1.0.0" }]);
         std::fs::write(extensions.join("extensions.json"), entries.to_string()).unwrap();
 
-        let args = ["rscode", "cli.js", "--uninstall-extension", "port.sample"].map(String::from).to_vec();
-        assert_eq!(super::main(args, &root, &root, Path::new(env!("VSCODE_SRC"))), 0);
+        let args = ["rscode", "cli.js", "--user-data-dir", root.to_str().unwrap(), "--uninstall-extension", "port.sample"].map(String::from).to_vec();
+        assert_eq!(super::main(args, &root, Path::new(env!("VSCODE_SRC"))), 0);
 
         let profile = std::fs::read_to_string(extensions.join("extensions.json")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();

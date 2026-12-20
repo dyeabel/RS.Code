@@ -154,6 +154,9 @@ impl Workbench {
         self.folding_providers = Default::default();
         self.scm_extension_host_stopping();
         self.scm.model = Default::default();
+        self.sync_scm_repository_menus();
+        self.refresh_scm_status_entries();
+        self.update_scm_graph(cx);
         self.webview_views = Default::default();
         self.urls.handlers.clear();
         self.urls.openers.clear();
@@ -229,6 +232,7 @@ impl Workbench {
         host.untitled_names_from_content = self.host.untitled_names_from_content;
         host.search_tabs = std::mem::take(&mut self.host.search_tabs);
         host.terminal_tabs = std::mem::take(&mut self.host.terminal_tabs);
+        host.walkthrough_tabs = std::mem::take(&mut self.host.walkthrough_tabs);
         self.host = host;
         self.send_host_changes();
         let development = self.development_without_tests();

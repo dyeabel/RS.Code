@@ -51,18 +51,73 @@ fn theme_icons_split_the_text() {
     assert!(!is_empty(&json!([{ "value": "x" }])));
 }
 
-/// markdownRenderer.ts `allowedMarkdownHtmlAttributes`: with `supportHtml` a span keeps a `color`, `background-color`
-/// and `border-radius` style (git's colored short stats, the graph hover's reference labels); any other style, and
-/// every span without `supportHtml`, renders its text plain.
+fn styled(value: &str, is_trusted: &Value, support_html: bool) -> Vec<(String, HtmlStyle)> {
+    let parsed = parse(&MarkdownString { value, is_trusted, support_theme_icons: false, support_html });
+    let inline = paragraph(&parsed[0]);
+    inline.spans.iter().map(|span| (inline.text[span.range.clone()].to_owned(), span.html.clone())).collect()
+}
+
+fn color(color: &str) -> HtmlStyle {
+    HtmlStyle { color: Some(color.to_owned()), ..HtmlStyle::default() }
+}
+
+/// markdownRenderer.ts `allowedMarkdownHtmlAttributes`: a span keeps its `style` only when the whole value is color,
+/// background-color, display:inline-block and border-radius in that order, each optional, colors as `#hex` or
+/// `var(--vscode-…)`.
 #[test]
-fn a_span_style_colors_its_text_with_support_html() {
-    let value = r#"1 file changed,&nbsp;<span style="color:var(--vscode-scmGraph-historyItemHoverAdditionsForeground);">2 insertions(+)</span> <span style="color:red;">x</span> <span style="color:#fff;background-color:#123;border-radius:10px;">main</span>"#;
-    let parsed = parse(&MarkdownString { value, is_trusted: &Value::Null, support_theme_icons: false, support_html: true });
-    let [Block::Paragraph(inline)] = &parsed[..] else { panic!("{parsed:?}") };
-    let colored: Vec<_> = inline.spans.iter().filter(|span| span.color.is_some() || span.background.is_some()).map(|span| (&inline.text[span.range.clone()], span.color.as_deref(), span.background.as_deref())).collect();
-    assert_eq!(colored, [("2 insertions(+)", Some("var(--vscode-scmGraph-historyItemHoverAdditionsForeground)"), None), ("main", Some("#fff"), Some("#123"))]);
-    assert_eq!(inline.text, "1 file changed,\u{a0}2 insertions(+) x main");
-    let plain = parse(&MarkdownString { value, is_trusted: &Value::Null, support_theme_icons: false, support_html: false });
-    let [Block::Paragraph(inline)] = &plain[..] else { panic!("{plain:?}") };
-    assert!(inline.spans.iter().all(|span| span.color.is_none()));
+fn a_span_keeps_only_the_styles_the_sanitizer_allows() {
+    let style = |attribute: &str| {
+        let value = format!("<span style=\"{attribute}\">x</span>");
+        styled(&value, &Value::Null, true)[0].1.clone()
+    };
+    assert_eq!(style("color:#81b88b;"), color("#81b88b"));
+    assert_eq!(style("color:var(--vscode-scmGraph-historyItemHoverAdditionsForeground);"), color("var(--vscode-scmGraph-historyItemHoverAdditionsForeground)"));
+    let label = HtmlStyle { color: Some("var(--vscode-panel-background)".into()), background_color: Some("#007ACC".into()), inline_block: true, border_radius: Some(10.) };
+    assert_eq!(style("color:var(--vscode-panel-background);background-color:#007ACC;display:inline-block;border-radius:10px;"), label);
+    assert_eq!(style("background-color:var(--vscode-badge-background);border-radius:10px;"), HtmlStyle { background_color: Some("var(--vscode-badge-background)".into()), border_radius: Some(10.), ..HtmlStyle::default() });
+    for rejected in ["color: #fff;", "color:red;", "color:#fff", "color:#;", "color:var(--vscode-);", "color:var(--other-color);", "background-color:#fff;color:#000;", "border-radius:10%;", "border-radius:px;", "font-weight:bold;", "color:#fff;font-weight:bold;"] {
+        assert_eq!(style(rejected), HtmlStyle::default(), "{rejected}");
+    }
+    // Single quotes and other attributes around it, as scmHistory.ts writes its labels.
+    let value = "<span title=\"main\" style='color:#fff;'>x</span>";
+    assert_eq!(styled(value, &Value::Null, true)[0].1, color("#fff"));
+}
+
+/// `renderer.html` without `supportHtml` keeps `<span …>` and `</span>` of a trusted string only; with it every span
+/// counts. Nested spans take the innermost color, and a span left open ends with its paragraph.
+#[test]
+fn html_spans_count_with_support_html_or_in_trusted_strings() {
+    let value = "a <span style=\"color:#00ff00;\">b <span style=\"color:#ff0000;\">c</span> d</span> e";
+    let colors = |spans: Vec<(String, HtmlStyle)>| spans.into_iter().map(|(text, style)| (text, style.color)).collect::<Vec<_>>();
+    let expected = [("a ", None), ("b ", Some("#00ff00")), ("c", Some("#ff0000")), (" d", Some("#00ff00")), (" e", None)].map(|(text, color)| (text.to_owned(), color.map(str::to_owned)));
+    assert_eq!(colors(styled(value, &Value::Null, true)), expected);
+    assert_eq!(colors(styled(value, &Value::Bool(true), false)), expected);
+    assert_eq!(colors(styled(value, &json!({ "enabledCommands": [] }), false)), expected);
+    // Untrusted without supportHtml: the tags render nothing, their text stays.
+    let plain = expected.clone().map(|(text, _)| (text, None));
+    assert_eq!(colors(styled(value, &Value::Null, false)), plain);
+    assert_eq!(colors(styled(value, &Value::Bool(false), false)), plain);
+    // Other tags render nothing either way; an unclosed span does not reach the next paragraph.
+    let parsed = parse(&MarkdownString { value: "<b>x</b> <span style=\"color:#fff;\">y\n\nz", is_trusted: &Value::Null, support_theme_icons: false, support_html: true });
+    let first = paragraph(&parsed[0]);
+    let colors: Vec<_> = first.spans.iter().map(|span| (&first.text[span.range.clone()], span.html.color.as_deref())).collect();
+    assert_eq!(colors, [("x", None), (" ", None), ("y", Some("#fff"))]);
+    assert_eq!(paragraph(&parsed[1]).spans[0].html, HtmlStyle::default());
+}
+
+/// Each `<span>` with a background is a box of its own, numbered in the order the spans open, even next to one of the
+/// same style; text in a span without a background inside it stays in its box. Spans the renderer drops make none.
+#[test]
+fn each_span_with_a_background_is_a_box() {
+    let label = "<span style=\"color:#fff;background-color:#007acc;border-radius:10px;\">";
+    let value = format!("{label}a <span style=\"color:#000;\">b</span></span>{label}c</span> d <span style=\"color:#fff;\">e</span>");
+    let boxes = |is_trusted: &Value, support_html: bool| {
+        let parsed = parse(&MarkdownString { value: &value, is_trusted, support_theme_icons: false, support_html });
+        let inline = paragraph(&parsed[0]);
+        inline.spans.iter().map(|span| (inline.text[span.range.clone()].to_owned(), span.html_box)).collect::<Vec<_>>()
+    };
+    let expected = [("a ", 1), ("b", 1), ("c", 3), (" d ", 0), ("e", 0)].map(|(text, number)| (text.to_owned(), number));
+    assert_eq!(boxes(&Value::Null, true), expected);
+    assert_eq!(boxes(&Value::Bool(true), false), expected);
+    assert!(boxes(&Value::Null, false).iter().all(|(_, number)| *number == 0));
 }

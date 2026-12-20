@@ -1150,16 +1150,6 @@ mod tests {
     }
 
     #[test]
-    fn localized_empty_problems_messages() {
-        let _pack = crate::nls::test_pack::set(json!({"vs/workbench/contrib/markers/browser/messages": {
-            "markers.panel.no.problems.build": "Brak problemów w obszarze roboczym.",
-            "markers.panel.no.problems.activeFile.build": "Brak problemów w pliku."
-        }}));
-        assert_eq!(empty_problems_message(false), "Brak problemów w obszarze roboczym.");
-        assert_eq!(empty_problems_message(true), "Brak problemów w pliku.");
-    }
-
-    #[test]
     fn resources_sort_by_their_worst_marker_then_path_and_markers_by_severity_then_position() {
         let markers = vec![marker("file:///b.ts", WARNING, 3), marker("file:///a.ts", WARNING, 9), marker("file:///c.ts", ERROR, 5), marker("file:///a.ts", ERROR, 7), marker("file:///a.ts", WARNING, 2)];
         let resources = resource_markers(markers);

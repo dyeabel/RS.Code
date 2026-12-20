@@ -892,3 +892,37 @@ fn terminal_output_keeps_the_editor_s_hover(cx: &mut TestAppContext) {
     assert!(workbench.read_with(cx, |workbench, _| workbench.content_hover.shown.is_some()), "the output leaves the hover");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// contentHoverWidget.ts: a tall hover placed above a line uses its clamped rendered height to compute `top`,
+/// so its bottom edge sits flush against the anchored line instead of floating above it.
+#[gpui::test]
+fn a_tall_hover_above_a_line_sits_flush_with_the_line(cx: &mut TestAppContext) {
+    let (workbench, cx, dir, _messages) = open_text(cx, "above-flush", &"line\n".repeat(40));
+    let paragraphs: Vec<String> = (1..=30).map(|n| format!("paragraph {n} {}", "lorem ipsum ".repeat(6))).collect();
+    let markdown = paragraphs.join("\n\n");
+    let anchor_line = 20;
+    workbench.update(cx, |workbench, cx| {
+        let model_id = workbench.editors.active().unwrap().model_id;
+        let (start, end) = (Position::new(anchor_line, 0), Position::new(anchor_line, 4));
+        let part = Part { participant: Participant::Markdown, ordinal: 0, start, end, content: PartContent::Markdown(vec![json!({ "value": markdown })]), source: None, copy_content: None };
+        let anchor = Anchor { model_id, line: anchor_line, start: 0, end: 4 };
+        workbench.set_content_hover_result(Some(Shown { anchor, parts: vec![part], complete: true, keyboard: true, initial_mouse: None, closest_distance: None, scroll: (0., 0.) }), cx);
+    });
+    for _ in 0..4 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("content-hover-sash-n").is_some() && cx.debug_bounds("content-hover-sash-s").is_none(), "above the line: north sash only");
+    let hover = cx.debug_bounds("content-hover").expect("the hover draws");
+    let (anchor_y, content_height) = workbench.read_with(cx, |workbench, _| {
+        let editor = workbench.editors.active().unwrap();
+        let view_line = editor.position_view_line(Position::new(anchor_line, 0), false);
+        let anchor_top = editor.line_top(view_line, workbench.editors.viewport) - editor.scroll.top;
+        let text_area = workbench.text_area_bounds.get();
+        (text_area.origin.y + anchor_top, workbench.content_hover.content_height.get())
+    });
+    let rendered_height = f32::from(hover.size.height);
+    assert!(content_height > rendered_height + 50., "hover content ({content_height}) must exceed its clamped height ({rendered_height})");
+    assert!((f32::from(hover.bottom()) - anchor_y).abs() <= 1., "hover bottom ({}) should sit flush against anchor_y ({anchor_y})", f32::from(hover.bottom()));
+    let _ = std::fs::remove_dir_all(dir);
+}

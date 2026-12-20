@@ -214,7 +214,7 @@ impl Workbench {
                 continue;
             }
             let (styles, tokens_css, theme_styles, events, pre) = prepared.get_or_insert_with(|| {
-                (self.extension_markdown_styles(), self.tokens_css(), self.webview_theme_styles(), self.webview_events(window, cx), self.app_root.join("src/vs/workbench/contrib/webview/browser/pre"))
+                (self.extension_markdown_styles(), self.tokens_css(), self.webview_theme_styles(), self.webview_events(window, cx), webview::pre_dir(&self.app_root))
             });
             let id = format!("extension-editor-{}", editor.id.to_lowercase());
             let sanitizer = if is_builtin(&self.extensions_viewlet.installed, &editor.id) { &BUILTIN_README_SANITIZER } else { &README_SANITIZER };

@@ -1618,8 +1618,16 @@ impl Workbench {
         context.insert("terminalTextSelected".into(), json!(selected));
         context.insert("terminalTextSelectedInFocused".into(), json!(focused && selected));
         context.insert("terminalSplitPaneActive".into(), json!(focused && view.groups.get(view.active_group).is_some_and(|group| group.instances.len() > 1)));
-        let alt_buffer = view.active_instance_id().and_then(|id| view.instance(id)).is_some_and(|instance| instance.term.mode().contains(TermMode::ALT_SCREEN));
+        let active = view.active_instance_id().and_then(|id| view.instance(id));
+        let alt_buffer = active.is_some_and(|instance| instance.term.mode().contains(TermMode::ALT_SCREEN));
         context.insert("terminalAltBufferActive".into(), json!(alt_buffer));
+        // terminalInstance.ts `_setShellIntegrationContextKey`, reset on blur: the focused terminal's shell
+        // integration status is `VSCode`.
+        context.insert("terminalShellIntegrationEnabled".into(), json!(focused && active.is_some_and(|instance| instance.shell_integration.vscode)));
+        // terminalInstance.ts `setShellType`: the detected shell, reset while unknown; the port's is the active terminal's.
+        if let Some(shell_type) = active.and_then(|instance| instance.shell_type) {
+            context.insert("terminalShellType".into(), json!(shell_type));
+        }
         context.insert("terminal.active".into(), json!(true));
         self.terminal_suggest_context(context);
         if self.terminal_view_visible() {

@@ -314,8 +314,16 @@ function launch(run: { app: string; data: string; log: string }) {
 	return child;
 }
 
+// The bundle's product.json, not its Info.plist: the plist carries the display version (1.148.0.1) for macOS update
+// checkers, and the scenarios below tell the packages apart by VS Code's version.
 function version(app: string) {
-	return Bun.spawnSync(['plutil', '-extract', 'CFBundleShortVersionString', 'raw', join(app, 'Contents/Info.plist')]).stdout.toString().trim();
+	const file = join(app, 'Contents/Resources/app/product.json');
+	try {
+		return JSON.parse(readFileSync(file, 'utf8')).version;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+		throw error;
+	}
 }
 
 async function processesOf(data: string) {

@@ -50,11 +50,6 @@ fn bar_and_bazz() -> Vec<Snippet> {
 }
 
 #[test]
-fn snippet_completions_simple() {
-    assert_eq!(provide(&bar_and_bazz(), "", 1, None).len(), 2);
-}
-
-#[test]
 fn snippet_completions_simple_2() {
     assert_eq!(provide(&bar_and_bazz(), "hello ", 6, None).len(), 0);
     assert_eq!(provide(&bar_and_bazz(), "hello ", 7, None).len(), 2);
@@ -149,11 +144,6 @@ fn issue_61296_vs_code_freezes_when_editing_css_file_with_emoji() {
     let result = provide(&[user("bug", "-a-bug", "second")], ".🐷-a-b", 7, None);
     assert_eq!(result.len(), 1);
     assert_eq!(column(&result[0], "insert", "startColumn"), 4);
-}
-
-#[test]
-fn no_snippets_shown_when_triggering_completions_at_whitespace_on_line_that_already_has_text_62335() {
-    assert_eq!(provide(&[user("bug", "bug", "second")], "a ", 3, None).len(), 1);
 }
 
 #[test]

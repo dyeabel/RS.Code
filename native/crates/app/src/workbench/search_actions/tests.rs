@@ -197,6 +197,28 @@ fn opening_a_result_selects_the_match_in_the_editor(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// searchActionsNav.ts `OpenMatchToSide` (Ctrl+Enter on every platform): the focused match opens in a new group to
+/// the side, selected, and that group's editor has the focus.
+#[gpui::test]
+fn ctrl_enter_opens_a_result_to_the_side(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = search("search-open-side", cx);
+    run(&workbench, "workbench.action.findInFiles", vec![json!({ "query": "beta", "triggerSearch": true })], cx);
+    run(&workbench, "search.action.focusSearchList", Vec::new(), cx);
+    cx.simulate_keystrokes("down ctrl-enter");
+    cx.run_until_parked();
+    let (groups, active, path, selection) = workbench.update_in(cx, |workbench, window, _| {
+        let order = workbench.groups_in_grid_order();
+        let editor = workbench.editors.active().unwrap();
+        let selection = editor.selection();
+        assert!(workbench.editor_focus.is_focused(window), "the opened editor has the focus");
+        (order.len(), order.iter().position(|group| *group == workbench.editors.id).unwrap(), editor.document().path.clone(), (selection.start().line, selection.start().column, selection.end().column))
+    });
+    assert_eq!((groups, active), (2, 1), "a new group to the side, active");
+    assert_eq!(path, dir.join("a.txt"));
+    assert_eq!(selection, (0, 6, 10));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[gpui::test]
 fn opening_a_result_with_a_replace_string_shows_the_replace_preview(cx: &mut TestAppContext) {
     let (dir, workbench, cx) = search("search-replace-preview", cx);

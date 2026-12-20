@@ -64,6 +64,8 @@ mod backup_tracker;
 mod banner;
 mod dialogs;
 mod lifecycle;
+#[cfg(target_os = "macos")]
+pub(crate) use lifecycle::watch_macos_quit;
 mod editor_commands;
 mod editor_menus;
 mod add_tab;
@@ -136,6 +138,7 @@ pub mod walkthrough_part;
 mod hover;
 pub(crate) mod host_requests;
 mod input_box_view;
+mod input_snippet;
 mod keybindings_editor_view;
 mod keyboard;
 mod markdown_document;
@@ -174,6 +177,7 @@ mod notebook_outline;
 mod notebook_status_bar;
 mod notebooks;
 pub(crate) use notebooks::notebook_cells;
+pub(crate) use backup_tracker::{backup_folders_in_use, empty_window_backup_folder};
 mod notifications_view;
 mod panel;
 mod part_grid;
@@ -195,6 +199,12 @@ mod terminal_contrib;
 mod terminal_find;
 mod terminal_links;
 mod terminal_suggest;
+mod editor_navigation;
+mod editor_moves;
+#[cfg(test)]
+mod command_coverage;
+#[cfg(test)]
+mod context_key_coverage;
 mod editor_quick_access;
 mod terminal_quick_access;
 mod terminal_history;
@@ -429,7 +439,7 @@ pub struct Workbench {
     title_bar_press: title_bar_style::TitleBarPress,
     /// `window.titleBarStyle` is `native` when the app started: a change applies after a restart (relauncher.rs), so
     /// the windows keep this one until then.
-    native_title_bar: bool,
+    pub(crate) native_title_bar: bool,
     /// `window.controlsStyle` is `hidden` when the app started, which applies after a restart too.
     window_controls_hidden: bool,
     /// The update service's last state (update.ts `UpdateContribution.state`).
@@ -455,6 +465,7 @@ pub struct Workbench {
     code_editors: code_editors::CodeEditors,
     cursor_blink: std::cell::RefCell<editor_view::cursor_blink::CursorBlink>,
     unicode_highlight: unicode_highlight::UnicodeHighlight,
+    find_soon: model_events::FindSoon,
     unusual_line_terminators: unusual_line_terminators::UnusualLineTerminators,
     auto_save: auto_save::AutoSave,
     text_files: text_files::TextFiles,
@@ -938,6 +949,7 @@ impl Workbench {
             code_editors: Default::default(),
             cursor_blink: Default::default(),
             unicode_highlight: Default::default(),
+            find_soon: Default::default(),
             unusual_line_terminators: Default::default(),
             auto_save: Default::default(),
             text_files: Default::default(),
@@ -1175,6 +1187,8 @@ impl Workbench {
         workbench.register_centered_layout_actions();
         workbench.register_editor_group_actions();
         workbench.register_editor_quick_access_commands();
+        workbench.register_editor_navigation_actions();
+        workbench.register_editor_move_actions();
         workbench.register_editor_menu_commands();
         workbench.register_webview_actions();
         workbench.register_history_actions();
@@ -1429,6 +1443,10 @@ impl Workbench {
         if std::mem::take(&mut self.editors.closed_last_editor) {
             self.close_group_if_empty(self.editors.id);
         }
+        self.editors.record_active_tab();
+        if let Some(opened) = self.editors.opened_editor.take() {
+            self.ensure_editor_limit(Some(opened));
+        }
         self.editors.columns = if self.editors.has_several_groups() { self.groups_in_grid_order() } else { Vec::new() };
         for closed in std::mem::take(&mut self.editors.closed) {
             self.remember_closed_editor(closed);
@@ -1445,6 +1463,7 @@ impl Workbench {
         self.drop_closed_search_editors();
         self.drop_closed_playground();
         self.sync_terminal_editors(terminal, cx);
+        self.sync_walkthrough_tabs();
         self.sync_preferences_editors(cx);
         self.load_search_editor_widget();
         self.find_editor_changed();
@@ -1511,6 +1530,8 @@ impl Workbench {
     fn navigation_button(&self, icon: &'static str, title: &'static str, command: &'static str, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         self.icon(icon, 22., 16., self.navigation_icon_color(enabled))
             .id(command)
+            .debug_selector(move || command.to_owned())
+            .flex_shrink_0()
             .rounded(px(4.))
             .when(enabled, |button| {
                 button.cursor_pointer().hover(|button| button.bg(self.color("toolbar.hoverBackground"))).on_click(cx.listener(move |workbench, _, window, cx| {
@@ -1541,24 +1562,6 @@ impl Workbench {
         }
     }
 
-    /// titlebarpart.css: the center sits in the middle of the bar but between the left part (the app icon and at
-    /// least the menu bar's hamburger) and the right toolbar, 10px from each; where it does not fit there it moves
-    /// off the middle, then its command center narrows. The center's left edge and width, from the parts' places in
-    /// the last frame (none before the first), and the command center's width.
-    fn title_center_place(&self, viewport_width: f32) -> (Option<(f32, f32)>, f32) {
-        let full = command_center_full_width(viewport_width);
-        let (title, command_center, right) = (self.menubar_focus.center_bounds.get(), self.menubar_focus.command_center_bounds.get(), self.menubar_focus.right_bounds.get());
-        if title.size.width <= px(0.) || right.size.width <= px(0.) {
-            return (None, full);
-        }
-        // The navigation buttons beside the command center keep their width.
-        let others = f32::from(title.size.width - command_center.size.width).max(0.);
-        let left_part = if OS == Os::Macintosh { 70. } else { 35. + 38. };
-        let (start, end) = (left_part + 10., f32::from(right.origin.x) - 10.);
-        let (left, width) = title_center_span(viewport_width, others + full, start, end);
-        (Some((left, width)), (full - (others + full - width)).max(0.))
-    }
-
     fn title_bar(&self, viewport_width: f32, window: &Window, editor_window: Option<auxiliary_windows::EditorWindowTitle>, cx: &mut Context<Self>) -> Div {
         let active = window.is_window_active();
         let auxiliary = editor_window.is_some();
@@ -1580,23 +1583,21 @@ impl Workbench {
         // overlay (`native`) and the custom controls (`custom`) both draw minimize, maximize and close; the port draws
         // its own for both.
         let linux_controls = draws_frame
-            && !window.is_fullscreen()
+            && !crate::full_screen::is_full_screen(window)
             && (self.native_title_bar || !self.window_controls_hidden);
         let layout_control_enabled = self.setting("workbench.layoutControl.enabled") != Value::Bool(false);
         let disabled = self.color("disabledForeground");
-        let (center_place, command_center_width) = match command_center_visible {
-            true => self.title_center_place(viewport_width),
-            false => (None, command_center_full_width(viewport_width)),
-        };
         let command_center = div()
             .id("command-center-center")
+            .debug_selector(|| "command-center-center".into())
             .flex()
             .items_center()
-            // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css), narrower where
-            // the bar has less.
-            .w(px(command_center_width))
-            // The quick input opens over it: hidden meanwhile, so no edge of it shows beside the widget.
-            .when(self.quick_inputs.current().is_some(), |center| center.invisible())
+            // .command-center-center is 38vw wide, at most 600px, plus its border (titlebarpart.css); it shrinks
+            // between the menu bar and the actions instead of overlapping them in a narrow window.
+            .w(px((viewport_width * 0.38).min(600.) + 2.))
+            .flex_shrink(1.)
+            .min_w_0()
+            .overflow_hidden()
             .relative()
             .child(output_view::bounds_tracker(self.menubar_focus.command_center_bounds.clone()))
             .cursor_pointer()
@@ -1613,13 +1614,12 @@ impl Workbench {
             // share the width (`flex: 1`) around commandCenterControl.ts's `circleSmallFilled` spacer.
             .map(|center| match self.command_center_debug_actions(window, cx) {
                 Some(actions) => center
-                    .w(px(viewport_width * 0.38 + 2. + 24.))
+                    .w(px((viewport_width * 0.38).min(600.) + 2. + 24.))
                     .pl(px(12.))
                     .pr(px(12.))
                     .child(actions.flex_1().min_w_0().overflow_hidden())
                     .child(div().debug_selector(|| "command-center-spacer".into()).px(px(8.)).opacity(0.5).child(self.icon("circle-small-filled", 16., 16., self.color("commandCenter.foreground"))))
                     .child(div().debug_selector(|| "command-center-label".into()).flex_1().min_w_0().child(div().pl(px(8.)).child(self.command_center_label()))),
-                // A narrowed command center cuts its label off.
                 None => center.child(div().debug_selector(|| "command-center-label".into()).min_w_0().overflow_hidden().whitespace_nowrap().child(self.command_center_label())),
             })
             .child(self.hover_target("command-center", HoverContent::Text(self.command_center_tooltip()), HoverOptions::instant()))
@@ -1638,7 +1638,7 @@ impl Workbench {
         // commandCenterControl.ts: the center is a nested toolbar, a tab stop of its own after the navigation buttons'.
         let title_item = |bar: &'static str, key: &str, item: Stateful<Div>, cx: &gpui::App| self.action_bar_item_with_tab_stop(bar, key, key == "center", item, cx).into_any_element();
         let title_bar_toolbar = |bar: &'static str, toolbar: Div, cx: &mut Context<Self>| self.action_bar(bar, false, toolbar, cx);
-        let title = div().id("window-title").flex().items_center().map(|title| match command_center_visible {
+        let title = div().id("window-title").flex().items_center().min_w_0().max_w_full().map(|title| match command_center_visible {
             // commandCenterControl.ts: the navigation buttons and the center are `MenuId.CommandCenter`'s toolbar.
             true => {
                 let mut items = Vec::new();
@@ -1649,7 +1649,7 @@ impl Workbench {
                     items.push(title_item(command_center_bar, "forward", forward, cx));
                 }
                 items.push(title_item(command_center_bar, "center", command_center, cx));
-                title.child(title_bar_toolbar(command_center_bar, div().flex().items_center().children(items), cx)).child(div().w(px(6.)))
+                title.child(title_bar_toolbar(command_center_bar, div().flex().items_center().min_w_0().children(items), cx)).child(div().w(px(6.)).flex_shrink_0())
             }
             false if native_title => title,
             false => title.text_size(px(12.)).text_color(foreground).debug_selector(|| "window-title".into()).child(self.window_title()),
@@ -1682,11 +1682,9 @@ impl Workbench {
             false => (6.5 - lift + 0.5, 22.),
         };
         // titlebarpart.css `.mac .titlebar-container`: line-height 22px.
-        let center = div().absolute().top(px(top)).h(px(line)).flex().justify_center().items_center().line_height(px(22.)).opacity(opacity).child(title);
-        let center = match center_place {
-            Some((left, width)) => center.left(px(left)).w(px(width)).overflow_hidden(),
-            None => center.w_full(),
-        };
+        // titlebarpart.css `.has-center`: the left and right areas grow equally around the center, whose
+        // `min-width: 0` and 10px margins keep it clear of the menu bar and the actions as the window narrows.
+        let center = div().mt(px(top)).mx(px(10.)).h(px(line)).flex().flex_shrink(1.).min_w_0().justify_center().items_center().line_height(px(22.)).opacity(opacity).child(title);
         // titlebarPart.ts `createActionToolBarMenus`: the editor actions and a separator before the layout actions, whose
         // Customize Layout moves into the overflow then (layoutActions.ts `EditorActionsInTitleBar`).
         let editor_actions = !auxiliary && self.title_bar_has_editor_actions();
@@ -1802,18 +1800,25 @@ impl Workbench {
             actions.push(title_item(actions_bar, "more", more, cx));
         }
         let right = div()
-            .absolute()
-            .child(output_view::bounds_tracker(self.menubar_focus.right_bounds.clone()))
-            .top(px(7.5 - lift))
+            .flex_grow(1.)
+            .flex_basis(px(0.))
+            .pt(px(7.5 - lift))
             // On Windows and in a frameless Linux window the toolbar ends at the window controls.
-            .right(px(if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. }))
+            .pr(px(if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. }))
             .opacity(opacity)
             .flex()
-            .gap(px(4.))
-            .when(OS == Os::Windows, |right| right.occlude())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(!compact, |right| right.children(self.update_title_bar_entry(update_bar, !auxiliary, cx)))
-            .child(title_bar_toolbar(actions_bar, div().flex().gap(px(4.)).children(actions), cx));
+            .justify_end()
+            // Only the actions themselves are no-drag (titlebarpart.css `.titlebar-right` contents); the empty
+            // growing area left of them stays part of the bar's drag region.
+            .child(
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .when(OS == Os::Windows, |actions| actions.occlude())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when(!compact, |actions| actions.children(self.update_title_bar_entry(update_bar, !auxiliary, cx)))
+                    .child(title_bar_toolbar(actions_bar, div().flex().gap(px(4.)).children(actions), cx)),
+            );
         // titlebarPart.ts `updateStyles`: an auxiliary title bar keeps `titleBar.border` under the modern UI.
         let border = self.theme.color("titleBar.border").filter(|_| auxiliary);
         div()
@@ -1821,12 +1826,17 @@ impl Workbench {
             .relative()
             .h(px(height))
             .flex_none()
+            .flex()
             .when_some(background, |bar, background| bar.bg(background))
             .when_some(border, |bar, border| bar.border_b_1().border_color(border))
+            // titlebarPart.ts `createContentArea` off macOS: the app icon and the custom menu bar (`title_bar_left`)
+            // in the growing left area; on macOS an empty area of the same weight keeps the center centered.
+            .map(|bar| match OS != Os::Macintosh {
+                true => bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),
+                false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),
+            })
             .child(center)
             .child(right)
-            // titlebarPart.ts `createContentArea` off macOS: the app icon and the custom menu bar (`title_bar_left`).
-            .when(OS != Os::Macintosh, |bar| bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).absolute().left_0().top_0().h_full().opacity(opacity)))
             // titlebarPart.ts on Windows: the window controls at the right, and the rest of the bar Windows' caption,
             // which moves, snaps and maximizes the window.
             .when(OS == Os::Windows, |bar| {
@@ -1844,7 +1854,7 @@ impl Workbench {
             })
             // Linux: only a frameless window drags (Electron's app region does nothing under the desktop's title
             // bar), and not in full screen, where it has no frame.
-            .when(draws_frame && !window.is_fullscreen(), |bar| title_bar_style::drag_region(bar, &self.title_bar_press))
+            .when(draws_frame && !crate::full_screen::is_full_screen(window), |bar| title_bar_style::drag_region(bar, &self.title_bar_press))
             .on_mouse_down(MouseButton::Right, cx.listener(|workbench, event: &MouseDownEvent, window, cx| workbench.show_title_bar_context_menu(MenuId::TitleBarContext, event.position, window, cx)))
     }
 
@@ -2514,7 +2524,7 @@ impl Workbench {
     /// window-facing bottom corners are concentric with the window's: the window radius less its border and the bar's
     /// insets, `cornerRadius.small` at least.
     fn status_bar_edge_corners(&self, matches_shell: bool, window: &Window) -> Option<EdgeCorners> {
-        if !cfg!(target_os = "macos") || window.is_fullscreen() || self.compact_activity_bar_location().is_none() {
+        if !cfg!(target_os = "macos") || crate::full_screen::is_full_screen(window) || self.compact_activity_bar_location().is_none() {
             return None;
         }
         let border = if self.theme.color("window.activeBorder").is_some() { 1. } else { 0. };
@@ -2660,13 +2670,6 @@ mod editing_frame_time;
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-
-    /// titlebarpart.css: the center stays in the middle while it fits, moves off it, then narrows.
-    #[test]
-    fn the_title_bar_center_keeps_between_the_left_part_and_the_toolbar() {
-        let span = |viewport: f32| super::title_center_span(viewport, 400., 83., viewport - 260.);
-        assert_eq!([span(1600.), span(900.), span(600.)], [(600., 400.), (240., 400.), (83., 257.)]);
-    }
 
     use config::workspace::Workspace;
     use exthost::scan::scan_extension;
@@ -3364,15 +3367,3 @@ mod tests {
     }
 }
 
-/// The title bar center's left edge and width: `wanted` wide in the middle of a `viewport` wide bar, moved and then
-/// narrowed to stay within `start..end`.
-fn title_center_span(viewport: f32, wanted: f32, start: f32, end: f32) -> (f32, f32) {
-    let width = wanted.min(end - start).max(0.);
-    let left = ((viewport - width) / 2.).min(end - width).max(start);
-    (left, width)
-}
-
-/// titlebarpart.css `.command-center-center`: 38vw wide, at most 600px, plus its 1px border on each side.
-fn command_center_full_width(viewport: f32) -> f32 {
-    (viewport * 0.38).min(600.) + 2.
-}

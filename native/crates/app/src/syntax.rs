@@ -1179,8 +1179,10 @@ mod tests {
     }
 
     /// Typing latency on a 52k-line TypeScript file (textModel.ts repeated): the median per edit of one typed char
-    /// then the tokens of 60 visible lines, the bracket match, the section headers and the unicode highlights, at lines
-    /// 100, 25000 and 49000; the gate is a p95 under 16 ms per edit. Also the gates of port/notes.md "Scheduling differences".
+    /// then the tokens of 60 visible lines, the bracket match, and the section headers and unicode highlights moved
+    /// with the edit, at lines 100, 25000 and 49000; the gate is a p95 under 16 ms per edit. The headers and highlights
+    /// are found again once the edits stop (250 ms later in the workbench), gated under 16 ms too. Also the gates of
+    /// port/notes.md "Scheduling differences".
     /// Run in release: `cargo gc test --release -p app -- --ignored typing_latency_on_a_large_file --nocapture`.
     #[test]
     #[ignore]
@@ -1218,17 +1220,30 @@ mod tests {
                 document.tokens.highlights(&theme, &languages, lines, index, 4);
             }
             document.tokens.bracket_match(&theme, &languages, lines, (line, column));
-            // The workbench's section headers (minimap_view.rs `section_headers`) and unicode highlights of each model version.
+        };
+        // The workbench's section headers (minimap_view.rs `found_section_headers`) and unicode highlights
+        // (unicode_highlight.rs `unicode_highlights`): found when the edits stop, moved with each edit until then.
+        let find = |editor: &crate::editor::OpenEditor| {
+            let document = editor.document();
+            let lines = &document.lines;
             let find = crate::editor::section_headers::FindOptions {
                 region_start: document.folding_markers.as_deref(),
                 mark_regex: Some(crate::editor::section_headers::MARK_SECTION_HEADER_REGEX),
                 block_comment: document.block_comment.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
             };
-            for header in crate::editor::section_headers::find_section_headers(lines, &find).iter().filter(|header| header.should_be_in_comments) {
+            let headers = crate::editor::section_headers::find_section_headers(lines, &find);
+            for header in headers.iter().filter(|header| header.should_be_in_comments) {
                 document.tokens.stored_token_type_at(lines, header.start.line, 0);
             }
-            crate::editor::unicode_highlighter::compute_unicode_highlights(lines, 0, &unicode_options);
+            (editor.text_model().version_id, headers, crate::editor::unicode_highlighter::compute_unicode_highlights(lines, 0, &unicode_options))
         };
+        let follow = |editor: &crate::editor::OpenEditor, found: &mut (u32, Vec<crate::editor::section_headers::SectionHeader>, crate::editor::unicode_highlighter::UnicodeHighlights)| {
+            let model = editor.text_model();
+            found.1 = crate::editor::section_headers::moved_section_headers(&found.1, &model, found.0).unwrap();
+            found.2 = found.2.moved(&model, found.0).unwrap();
+            found.0 = model.version_id;
+        };
+        let mut finds = Vec::new();
         let background = |editor: &mut crate::editor::OpenEditor| {
             let mut document = editor.document_mut();
             let document = &mut *document;
@@ -1245,17 +1260,22 @@ mod tests {
         for line in [100, 25_000, 49_000] {
             editor.move_to(crate::editor::Position::new(line, 0), false);
             frame(editor, line, 0);
+            let mut found = find(editor);
             let mut times = Vec::new();
             for column in 1..=41 {
                 let start = Instant::now();
                 editor.type_text("x").unwrap();
                 frame(editor, line, column);
+                follow(editor, &mut found);
                 background(editor);
                 times.push(start.elapsed().as_secs_f64() * 1000.);
             }
             times.sort_by(f64::total_cmp);
+            let start = Instant::now();
+            find(editor);
+            finds.push(start.elapsed().as_secs_f64() * 1000.);
             // Nearest-rank p95 of 41 edits is the 39th.
-            eprintln!("line {line}: median {:.2} ms, p95 {:.2} ms, max {:.2} ms", times[20], times[38], times[40]);
+            eprintln!("line {line}: median {:.2} ms, p95 {:.2} ms, max {:.2} ms; found again after the edits {:.2} ms", times[20], times[38], times[40], finds[finds.len() - 1]);
             p95s.push(times[38]);
         }
         // bracketSelections.ts yields after `_maxDuration` (30 ms): a scan under it gives upstream's ranges.
@@ -1287,11 +1307,13 @@ mod tests {
         let line = 25_020;
         editor.move_to(crate::editor::Position::new(line, 0), false);
         frame(editor, line, 0);
+        let mut found = find(editor);
         let mut times = Vec::new();
         for column in 1..=41 {
             let start = Instant::now();
             editor.type_text("x").unwrap();
             frame(editor, line, column);
+            follow(editor, &mut found);
             background(editor);
             times.push(start.elapsed().as_secs_f64() * 1000.);
         }
@@ -1315,6 +1337,7 @@ mod tests {
         let comment = start.elapsed().as_secs_f64() * 1000.;
         eprintln!("on a file just opened: trim {trim:.2} ms, comment at line 49000 {comment:.2} ms");
         assert!(p95s.iter().all(|&p95| p95 < 16.), "p95 per edit {p95s:?} ms, the gate is 16 ms");
+        assert!(finds.iter().all(|&find| find < 16.), "section headers and unicode highlights found again in {finds:?} ms, the gate is 16 ms");
         assert!(bracket_scans.iter().all(|&scan| scan < 30.), "bracket selection scans {bracket_scans:?} ms, upstream yields at 30 ms");
         assert!(trim < 16. && comment < 16., "trim {trim} ms, comment {comment} ms, the gate is 16 ms");
     }

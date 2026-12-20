@@ -84,6 +84,9 @@ fn an_expanded_thread_shows_a_zone_and_replies_run_the_form_actions(cx: &mut Tes
     let comment_editor = workbench.update_in(cx, |workbench, window, _| {
         assert_eq!(workbench.comment_editor_text(), "Agreed\n!");
         assert_eq!(workbench.key_context(window)["commentEditorFocused"], json!(true));
+        // simpleCommentEditor.ts `isSimpleWidget`: codeEditorWidget.ts `editorSimpleInput`, which hides the editor
+        // context menu's Command Palette... (`!editorSimpleInput`).
+        assert_eq!(workbench.key_context(window)["editorSimpleInput"], json!(true));
         assert_eq!(workbench.editors.pane_editor().unwrap().document().scheme, "file");
         // The editor pane's resource and editor type stay the file's.
         assert_eq!(workbench.key_context(window)["resourceScheme"], json!("file"));
@@ -138,6 +141,7 @@ fn an_expanded_thread_shows_a_zone_and_replies_run_the_form_actions(cx: &mut Tes
     workbench.update_in(cx, |workbench, window, _| {
         assert!(workbench.comment_editor().is_none());
         assert_eq!(workbench.key_context(window)["commentEditorFocused"], json!(false));
+        assert_eq!(workbench.key_context(window)["editorSimpleInput"], json!(false));
         assert_eq!(workbench.editors.active().unwrap().document().scheme, "file");
     });
     assert!(zones(&workbench, cx).is_empty());

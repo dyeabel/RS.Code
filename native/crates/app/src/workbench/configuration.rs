@@ -254,6 +254,10 @@ impl Workbench {
             self.send_readonly_states();
         }
         // webviewElement.ts restyles on `onDidChangeReducedMotion`.
+        // multiEditorTabsControl.ts `updateOptions`: a new `labelFormat` computes the tab labels again.
+        if affects(change, "workbench.editor.labelFormat") {
+            self.editor_groups.tab_descriptions.borrow_mut().clear();
+        }
         if affects(change, "workbench.editor.enablePreview") {
             self.editors.set_previews_disabled(self.setting("workbench.editor.enablePreview") == false);
         }
@@ -329,6 +333,9 @@ impl Workbench {
         }
         if ["http.proxy", "http.noProxy", "http.proxyAuthorization"].iter().any(|key| affects(change, key)) {
             self.apply_proxy_settings();
+        }
+        if affects(change, "workbench.editor.limit") && self.ensure_editor_limit(None) {
+            self.editors_changed(cx);
         }
         self.settings_editor_configuration_changed(cx);
         cx.notify();

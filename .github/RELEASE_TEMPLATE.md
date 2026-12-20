@@ -13,7 +13,8 @@
 
 | Package | x64 | ARM64 |
 |---|---|---|
-| Windows installer | [x64]({{assets}}/RSCodeUserSetup-x64-{{version}}.exe) | [ARM64]({{assets}}/RSCodeUserSetup-arm64-{{version}}.exe) |
+| Windows user installer | [x64]({{assets}}/RSCodeUserSetup-x64-{{version}}.exe) | [ARM64]({{assets}}/RSCodeUserSetup-arm64-{{version}}.exe) |
+| Windows all-users installer | [x64]({{assets}}/RSCodeSystemSetup-x64-{{version}}.exe) | — |
 | Windows portable ZIP | [x64]({{assets}}/RSCode-{{version}}-win32-x64.zip) | [ARM64]({{assets}}/RSCode-{{version}}-win32-arm64.zip) |
 | macOS DMG | [Intel]({{assets}}/RSCode-{{version}}-darwin-x64.dmg) | [Apple silicon]({{assets}}/RSCode-{{version}}-darwin-arm64.dmg) |
 | macOS ZIP | [Intel]({{assets}}/RSCode-{{version}}-darwin-x64.zip) | [Apple silicon]({{assets}}/RSCode-{{version}}-darwin-arm64.zip) |
@@ -21,6 +22,7 @@
 | Linux AppImage update metadata | [x64]({{assets}}/RSCode-{{version}}-linux-x64.AppImage.zsync) | [ARM64]({{assets}}/RSCode-{{version}}-linux-arm64.AppImage.zsync) |
 | Linux Debian | [x64]({{assets}}/RSCode-{{version}}-linux-x64.deb) | [ARM64]({{assets}}/RSCode-{{version}}-linux-arm64.deb) |
 | Linux RPM | [x64]({{assets}}/RSCode-{{version}}-linux-x64.rpm) | [ARM64]({{assets}}/RSCode-{{version}}-linux-arm64.rpm) |
+| Arch Linux | [x64]({{assets}}/RSCode-{{version}}-linux-x64.pacman) | [ARM64]({{assets}}/RSCode-{{version}}-linux-arm64.pacman) |
 | Linux Flatpak | [x64]({{assets}}/RSCode-{{version}}-linux-x64.flatpak) | [ARM64]({{assets}}/RSCode-{{version}}-linux-arm64.flatpak) |
 | Linux Snap | [x64]({{assets}}/RSCode-{{version}}-linux-x64.snap) | [ARM64]({{assets}}/RSCode-{{version}}-linux-arm64.snap) |
 | Linux archive | [x64]({{assets}}/RSCode-{{version}}-linux-x64.tar.gz) | [ARM64]({{assets}}/RSCode-{{version}}-linux-arm64.tar.gz) |

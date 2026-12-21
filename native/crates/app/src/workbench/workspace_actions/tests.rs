@@ -433,3 +433,25 @@ fn the_dock_follows_the_recently_opened_list_after_800_ms(cx: &mut TestAppContex
     assert_eq!(dock(cx), Some(vec![]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// labels.ts `splitRecentLabel`: the Welcome page's Recent list and Open Recent show a Windows path's name with its
+/// parent beside it (win32 `basename` and `dirname`), not the whole path followed by `.`.
+#[test]
+fn recent_labels_split_into_name_and_parent_like_labels_ts() {
+    let split = |label: &str| super::split_recent_label(label);
+    let pair = |name: &str, parent: &str| (name.to_string(), parent.to_string());
+    // Windows paths take win32 `basename`/`dirname`: no "." parent after the whole path.
+    assert_eq!(split(r"D:\work\src\app"), pair("app", r"D:\work\src"));
+    assert_eq!(split(r"D:\work"), pair("work", r"D:\"));
+    assert_eq!(split(r"C:\"), pair(r"C:\", ""));
+    assert_eq!(split(r"C:\a\b\"), pair("b", r"C:\a"));
+    assert_eq!(split(r"\\server\share\dir"), pair("dir", r"\\server\share\"));
+    assert_eq!(split(r"D:\a\b (Workspace)"), pair("b (Workspace)", r"D:\a"));
+    // Posix paths.
+    assert_eq!(split("/home/u/project"), pair("project", "/home/u"));
+    assert_eq!(split("/project/"), pair("project", "/"));
+    assert_eq!(split("/"), pair("/", ""));
+    assert_eq!(split("project"), pair("project", "."));
+    // A remote suffix stays on the name.
+    assert_eq!(split("/home/u/project [SSH: host]"), pair("project [SSH: host]", "/home/u"));
+}

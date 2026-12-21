@@ -38,6 +38,8 @@ fn open_on<'a>(cx: &'a mut TestAppContext, settings_json: &str, workspace: fn(Pa
     static OPENED: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!("code-gpui-lifecycle-{}-{}", std::process::id(), OPENED.fetch_add(1, Ordering::Relaxed)));
     // The `fsPath` of the stored URI: Windows reads the drive letter back in lower case (windows_state.rs `scratch`).
+    // Elsewhere the path stays as it is: `fsPath` would also drop the leading `/` of a `TMPDIR` such as `/C:/tmp`.
+    #[cfg(windows)]
     let dir = PathBuf::from(Uri::file(&dir.to_string_lossy()).fs_path());
     std::fs::create_dir_all(dir.join(".vscode")).unwrap();
     std::fs::write(dir.join(".vscode/settings.json"), settings_json).unwrap();

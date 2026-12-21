@@ -961,3 +961,96 @@ fn a_drop_past_the_items_goes_after_an_unpinned_last_item(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(workbench.read_with(cx, |workbench, _| ids(workbench)).last(), Some(&EXPLORER_CONTAINER));
 }
+
+/// sidebarPart.ts + compositeBar.ts: when the side bar narrows with `workbench.activityBar.location: top`, view
+/// containers that do not fit collapse into the 28x32 "..." overflow item, whose menu lists them with keybindings and
+/// opens the chosen container into the visible strip.
+#[gpui::test]
+fn the_compact_activity_bar_overflows_into_the_additional_views_menu(cx: &mut TestAppContext) {
+    let profile = Arc::new(Mutex::new(Storage::in_memory()));
+    let (workbench, cx) = open(profile, cx);
+    let dir = std::env::temp_dir().join(format!("rscode-{}-{}", crate::test_name(), std::process::id()));
+    let user = dir.join("User");
+    let extension = exthost::scan::ScannedExtension {
+        id: "test.overflow".into(),
+        location: "/ext/overflow".into(),
+        description: json!({
+            "contributes": {
+                "viewsContainers": {
+                    "activitybar": [
+                        { "id": "todos", "title": "TODOs", "icon": "$(checklist)" },
+                        { "id": "containers", "title": "Containers", "icon": "$(vm)" }
+                    ]
+                },
+                "views": {
+                    "todos": [{ "id": "test.todos", "name": "TODOs" }],
+                    "containers": [{ "id": "test.containers", "name": "Containers" }]
+                }
+            }
+        })
+        .into(),
+    };
+    workbench.update(cx, |workbench, cx| {
+        workbench.settings = Arc::new(Mutex::new(config::service::Settings::load(config::registry::Registry::with_extensions(&[]), user, None)));
+        workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), dir.join("keybindings.json"));
+        workbench.update_setting("workbench.activityBar.location", json!("top"));
+        workbench.set_tree_views(&[extension], cx);
+        cx.notify();
+    });
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| drop(window.draw(cx)));
+        cx.run_until_parked();
+        cx.update(|window, cx| drop(window.draw(cx)));
+    };
+    draw(cx);
+    // 7 containers (5 built-in + TODOs + Containers) at 36px each need 252px; resize the side bar to 180px so
+    // the trailing containers overflow into "...".
+    workbench.update(cx, |workbench, cx| {
+        workbench.part_grid.grid.as_mut().expect("laid out").resize(Part::SideBar, 180.);
+        cx.notify();
+    });
+    draw(cx);
+
+    let more = cx.debug_bounds("compact-activity-overflow").expect("narrow top activity bar shows '...'");
+    assert_eq!(more.size, gpui::size(gpui::px(28.), gpui::px(32.)), "overflow button keeps its 28x32 size");
+    assert!(cx.debug_bounds("workbench.view.extension.containers").is_none(), "trailing container is in overflow");
+
+    cx.simulate_mouse_down(more.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(more.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    let (titles, extensions_key) = workbench.read_with(cx, |workbench, _| {
+        let menu = workbench.context_menu.as_ref().expect("clicking '...' opens the overflow menu");
+        let titles: Vec<String> = menu.levels[0]
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                crate::menus::MenuAction::Command { title, .. } => Some(title.clone()),
+                _ => None,
+            })
+            .collect();
+        let key = menu.keybindings.get("workbench.view.extensions").cloned();
+        (titles, key)
+    });
+    assert_eq!(titles, ["Run and Debug", "Extensions", "TODOs", "Containers"]);
+    assert!(extensions_key.is_some(), "overflow menu resolves container keybindings");
+
+    // Pick "Containers" (index 3) from the menu: it opens and stays visible in the strip before "...".
+    workbench.update_in(cx, |workbench, window, cx| workbench.run_context_menu_item(0, 3, false, window, cx));
+    draw(cx);
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.side_bar_view), SideBarView::Contributed("workbench.view.extension.containers"));
+    assert!(cx.debug_bounds("workbench.view.extension.containers").is_some(), "active container moves into the visible strip");
+    assert!(cx.debug_bounds("compact-activity-overflow").is_some(), "'...' stays while other containers overflow");
+
+    // Widening the side bar brings every icon back and removes "...".
+    workbench.update(cx, |workbench, cx| {
+        workbench.part_grid.grid.as_mut().expect("laid out").resize(Part::SideBar, 320.);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("compact-activity-overflow").is_none(), "wide side bar shows every icon without '...'");
+    assert!(cx.debug_bounds("workbench.view.extension.todos").is_some());
+    assert!(cx.debug_bounds("workbench.view.extension.containers").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -32,7 +32,7 @@ pub fn run(args: &ParsedArgs, user_data: &Path, working_dir: &Path, system: &[Sc
         },
         None => profiles.default_profile().clone(),
     };
-    let user = UserExtensions { extensions_file: profile.extensions_resource, profiles_home: Some(profiles.profiles_home.clone()), ..UserExtensions::new(extensions_folder, &crate::VERSION) };
+    let user = UserExtensions { global_storage: Some(user_data.join("User/globalStorage")), extensions_file: profile.extensions_resource, profiles_home: Some(profiles.profiles_home.clone()), ..UserExtensions::new(extensions_folder, &crate::VERSION) };
     let list = |id: &str| match args.values.get(id) {
         Some(Value::List(values)) => values.clone(),
         _ => Vec::new(),
@@ -227,7 +227,7 @@ impl Installer<'_> {
     /// `updateExtensions`: the store extensions with a newer compatible version in their store; a failed update is
     /// logged.
     fn update_extensions(&self, out: &mut dyn Write) -> anyhow::Result<()> {
-        let installed: Vec<ScannedExtension> = self.user.scan()?.into_iter().filter(|extension| extension.description["uuid"].is_string()).collect();
+        let installed: Vec<ScannedExtension> = self.user.scan()?.into_iter().filter(|extension| extension.description["uuid"].is_string() || extension.description[exthost::stores::STORE_KEY].is_string()).collect();
         let queries: Vec<_> = installed.iter().map(exthost::stores::update_query).collect();
         let mut updates = Vec::new();
         for latest in self.stores.updates(&queries)? {

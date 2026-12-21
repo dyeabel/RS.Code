@@ -28,14 +28,14 @@ const ACTIVE_AUXILIARY_BAR_KEY: &str = "workbench.auxiliarybar.activepanelid";
 /// The composite title's height (`--vscode-workbench-titleHeight` of a pane composite part).
 const TITLE_HEIGHT: f32 = 32.;
 /// connectedPaneTabs.css `.action-item.icon`: `spacing-size360`.
-const ICON_TAB_WIDTH: f32 = 36.;
+pub(super) const ICON_TAB_WIDTH: f32 = 36.;
 /// views.css `.viewpane-filter-container` `max-width` in a panel title.
 const FILTER_MAX_WIDTH: f32 = 200.;
 const FILTER_MIN_WIDTH: f32 = 150.;
 /// The "..." item as drawn: 6px padding each side of its 16px codicon.
 const OVERFLOW_ITEM_WIDTH: f32 = 28.;
 /// paneCompositePart.ts `MIN_COMPOSITE_BAR_WIDTH`.
-const MIN_COMPOSITE_BAR_WIDTH: f32 = 50.;
+pub(super) const MIN_COMPOSITE_BAR_WIDTH: f32 = 50.;
 
 /// A view container in the panel: its tab title, its content and its title actions (`MenuId.ViewTitle`).
 pub struct PanelView {
@@ -478,6 +478,7 @@ impl Workbench {
         let tabs_bar = title_bars(part)[0];
         let mut tabs: Vec<AnyElement> = Vec::new();
         let mut overflowing = Vec::new();
+        let mut overflow_keybindings = std::collections::HashMap::new();
         let mut previous_inactive = false;
         let icon_bar = self.icon_composite_bar(part);
         for tab in self.part_tabs(part) {
@@ -494,12 +495,18 @@ impl Workbench {
                     let item = self.with_composite_menu(item, tabs_bar, tab.id, part, cx);
                     tabs.push(self.with_composite_drop(item, tabs_bar, tab.id, part, cx).into_any_element());
                 }
-                false => overflowing.push(MenuAction::Command { id: format!("{}.focus", tab.view), title: panel_tab_label(&tab, self), enabled: true, checked: Some(tab.id) == active, alt: None }),
+                false => {
+                    let id = format!("{}.focus", tab.view);
+                    if let Some(keybinding) = self.composite_keybinding_command(tab.id) {
+                        overflow_keybindings.insert(id.clone(), keybinding.to_owned());
+                    }
+                    overflowing.push(MenuAction::Command { id, title: panel_tab_label(&tab, self), enabled: true, checked: Some(tab.id) == active, alt: None });
+                }
             }
         }
         if !overflowing.is_empty() {
             let line = (self.panel.bar_end_insert.as_ref().is_some_and(|(bar, key, before)| *bar == tabs_bar && key == OVERFLOW_ITEM && !before) && cx.has_active_drag()).then(|| self.bar_insert_line(tabs_bar, part, false));
-            tabs.push(self.action_bar_item(tabs_bar, OVERFLOW_ITEM, self.panel_overflow_action(part, overflowing, cx), cx).children(line).into_any_element());
+            tabs.push(self.action_bar_item(tabs_bar, OVERFLOW_ITEM, self.panel_overflow_action(part, overflowing, overflow_keybindings, cx), cx).children(line).into_any_element());
         }
         let drop_feedback = active.is_none() && self.panel.drop_target == Some(part) && cx.has_active_drag();
         let (content, view_actions) = match active {
@@ -980,31 +987,39 @@ impl Workbench {
     }
 
     /// compositeBarActions.ts `CompositeOverflowActivityActionViewItem`: the "..." item listing the tabs that do not fit.
-    fn panel_overflow_action(&self, part: Part, actions: Vec<MenuAction>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn panel_overflow_action(&self, part: Part, actions: Vec<MenuAction>, keybinding_commands: std::collections::HashMap<String, String>, cx: &mut Context<Self>) -> Stateful<Div> {
         let bounds = self.composite_bar(part).overflow_bounds.clone();
-        let foreground = self.foreground_or("panelTitle.inactiveForeground");
+        let hover_group = SharedString::from(format!("composite-overflow-{part:?}"));
+        // modernUI activityBar.css: `.action-label.codicon-more` is 24x24px in `icon.foreground` inside the 28px item.
+        let foreground = self.color("icon.foreground");
         div()
             .id(OVERFLOW_ITEM)
             .relative()
             .h_full()
-            .px(px(3.))
+            .w(px(OVERFLOW_ITEM_WIDTH))
+            .flex_none()
             .flex()
             .items_center()
+            .justify_center()
             .cursor_pointer()
-            .child(self.icon("ellipsis", 22., 16., foreground))
+            .group(hover_group.clone())
+            .child(self.inactive_pane_tab_hover(&hover_group, false))
+            .child(self.icon("ellipsis", 24., 16., foreground))
             .child(self.action_hover("Additional Views", OVERFLOW_ITEM, HoverOptions::instant()))
             .child(super::output_view::bounds_tracker(bounds.clone()))
             .on_mouse_down(MouseButton::Left, cx.listener({
-                let (actions, bounds) = (actions.clone(), bounds.clone());
+                let (actions, keybinding_commands, bounds) = (actions.clone(), keybinding_commands.clone(), bounds.clone());
                 move |workbench, _: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    workbench.show_context_menu_actions(actions.clone(), &Default::default(), bounds.get(), Vec::new(), window, cx);
+                    let context = workbench.key_context(window);
+                    workbench.show_context_menu_with_keybindings(actions.clone(), &keybinding_commands, &context, bounds.get(), Vec::new(), window, cx);
                 }
             }))
             // Enter and Space on the focused item: gpui's keyboard click.
             .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {
                 if event.is_keyboard() {
-                    workbench.show_context_menu_actions(actions.clone(), &Default::default(), bounds.get(), Vec::new(), window, cx);
+                    let context = workbench.key_context(window);
+                    workbench.show_context_menu_with_keybindings(actions.clone(), &keybinding_commands, &context, bounds.get(), Vec::new(), window, cx);
                 }
             }))
     }
@@ -1098,7 +1113,7 @@ pub(super) fn text_width(text: &str, size: f32, window: &Window) -> f32 {
 }
 
 /// compositeBar.ts `updateCompositeSwitcher` on `(id, width)` tabs in order.
-fn fitting_tabs(tabs: &[(&'static str, f32)], active: Option<&'static str>, limit: f32, overflow_action_size: f32) -> Vec<&'static str> {
+pub(super) fn fitting_tabs(tabs: &[(&'static str, f32)], active: Option<&'static str>, limit: f32, overflow_action_size: f32) -> Vec<&'static str> {
     let width = |id: &str| tabs.iter().find(|(tab, _)| *tab == id).map_or(0., |(_, width)| *width);
     let mut size = 0.;
     let mut shown = Vec::new();

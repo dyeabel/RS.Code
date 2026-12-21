@@ -411,11 +411,11 @@ impl FileTree {
             if items.contains(&item) {
                 continue;
             }
-            // A workspace root is a folder even when it is gone from the disk (explorerModel.ts roots are directories);
-            // taken for a file, its parent, outside every root, panicked in `filter_key` (rscode#1244).
-            let is_file = !item.is_dir() && !self.is_root(&item);
-            let nested = match (respect_multi_selection && !ignore_nested_children, item.parent().filter(|_| is_file)) {
-                (true, Some(folder)) => self.entries(folder).iter().find(|entry| entry.child.path == item).filter(|_| !self.nest_expanded(&item)).map(|entry| entry.nested.clone()),
+            // explorerModel.ts roots stay directories even when deleted. Their parent can be outside the workspace (rscode#1244).
+            let nested = match (respect_multi_selection && !ignore_nested_children, item.parent()) {
+                (true, Some(folder)) if !self.is_root(&item) && !item.is_dir() => {
+                    self.entries(folder).iter().find(|entry| entry.child.path == item).filter(|_| !self.nest_expanded(&item)).map(|entry| entry.nested.clone())
+                }
                 _ => None,
             };
             items.push(item);

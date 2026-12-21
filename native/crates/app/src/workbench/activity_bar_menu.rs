@@ -392,7 +392,7 @@ impl Workbench {
     }
 
     /// viewContainerModel.ts `keybindingId`: the container's open command, else its first view's that has one.
-    fn composite_keybinding_command(&self, container: &'static str) -> Option<&'static str> {
+    pub(super) fn composite_keybinding_command(&self, container: &'static str) -> Option<&'static str> {
         container_open_command(container).or_else(|| self.views_in(container).iter().find_map(|view| view_open_command(view.id)))
     }
 
@@ -753,7 +753,7 @@ impl Workbench {
     }
 
     /// The bar's active item (`model.activeItem`) while its part shows.
-    fn active_bar_composite(&self, part: Part) -> Option<&'static str> {
+    pub(super) fn active_bar_composite(&self, part: Part) -> Option<&'static str> {
         if part != Part::SideBar {
             return self.is_part_visible(part).then(|| self.active_container_in(part)).flatten();
         }

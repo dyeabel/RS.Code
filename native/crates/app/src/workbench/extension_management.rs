@@ -704,8 +704,12 @@ impl Workbench {
     }
 
     /// The extension points the workbench reads, after `_doHandleExtensionPoints` with the running extensions.
-    pub(super) fn set_running_extensions(&mut self, running: Vec<ScannedExtension>, cx: &mut Context<Self>) {
+    pub(super) fn set_running_extensions(&mut self, mut running: Vec<ScannedExtension>, cx: &mut Context<Self>) {
+        exthost::zed_manifest::resolve_language_ids(&mut running, &[]);
         self.languages = crate::languages::Languages::new(&running);
+        if self.extensions.iter().chain(&running).any(|extension| extension.description.get(exthost::zed_manifest::MANIFEST_KEY).is_some()) {
+            self.refresh_tokenizations(cx);
+        }
         self.menus = crate::menus::workbench_menus();
         self.menus.extend(crate::menus::extension_menus(&running));
         self.command_icons = crate::menus::command_icons(&running);
@@ -723,6 +727,7 @@ impl Workbench {
         self.set_tree_views(&running, cx);
         crate::extension_point_messages::report(&running);
         self.host.set_running_extensions(&running);
+        self.set_running_zed_extensions(&running);
         self.extensions = running;
         // workbenchThemeService.ts: a theme registry change restores the themes the settings name, which an install may have brought.
         let previous_theme = self.theme.settings_id.clone();

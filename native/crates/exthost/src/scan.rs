@@ -1,5 +1,6 @@
 //! Builds `IExtensionDescription`s from extension folders the way the built-in scanner does:
-//! package.json with its `%key%` strings replaced from package.nls.json.
+//! package.json with its `%key%` strings replaced from package.nls.json, or a Zed package's extension.toml
+//! (`zed_manifest::scan`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -57,7 +58,11 @@ pub fn scan_extension(folder: &Path, is_builtin: bool) -> anyhow::Result<Scanned
 }
 
 fn scan_extension_uncached(folder: &Path, is_builtin: bool) -> anyhow::Result<ScannedExtension> {
-    let mut manifest: Value = serde_json::from_slice(&std::fs::read(folder.join("package.json"))?)?;
+    let mut manifest: Value = match std::fs::read(folder.join("package.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && crate::zed_manifest::is_package(folder) => crate::zed_manifest::scan(folder)?,
+        Err(error) => return Err(error.into()),
+    };
     let publisher = manifest["publisher"].as_str().unwrap_or("undefined_publisher");
     let name = manifest["name"].as_str().ok_or_else(|| anyhow::anyhow!("{} has no name", folder.display()))?;
     let id = format!("{publisher}.{name}");

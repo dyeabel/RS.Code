@@ -27,7 +27,9 @@ pub mod session;
 pub mod settings_file_system;
 pub mod sign;
 pub mod stores;
+pub mod targz;
 pub mod utc;
+pub mod zed_manifest;
 pub mod zip;
 #[cfg(windows)]
 pub mod pipe;

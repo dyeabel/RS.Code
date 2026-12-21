@@ -63,7 +63,7 @@ pub struct WorkspaceRecommendations {
 }
 
 pub fn workspace_recommendations(configs: &[ExtensionsConfig]) -> WorkspaceRecommendations {
-    let pattern = regex::Regex::new(r"^([a-z0-9A-Z][a-z0-9-A-Z]*)\.([a-z0-9A-Z][a-z0-9-A-Z]*)$").expect("EXTENSION_IDENTIFIER_PATTERN");
+    let pattern = regex::Regex::new(r"^(?:[a-zA-Z0-9][a-zA-Z0-9-]*\.[a-zA-Z0-9][a-zA-Z0-9-]*|(?i:zed)\.[a-zA-Z0-9_-]+)$").expect("EXTENSION_IDENTIFIER_PATTERN with a Zed id's `_`");
     let mut invalid: Vec<&str> = Vec::new();
     for id in configs.iter().flat_map(|config| config.recommendations.iter().flatten()) {
         if !pattern.is_match(id) && !invalid.contains(&id.as_str()) {

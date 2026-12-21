@@ -640,6 +640,30 @@ pub struct RenderedLines {
     lines: Vec<(LineKey, Option<usize>)>,
 }
 
+/// The most chars `render_line` draws of a line on `info`'s canvas: each advances at least one char width, and the
+/// line stops at the canvas's edge. Fork: a minimap line keeps and compares this start alone; a minified file's line
+/// of megabytes was copied and compared whole on each draw.
+pub fn drawn_chars(info: &MinimapLayoutInfo) -> usize {
+    info.canvas_inner_width as usize / (BASE_CHAR_WIDTH * info.scale).max(1) + 2
+}
+
+/// `text` up to its `max_chars`th char and the runs that color that part.
+fn drawn_prefix<'a>(text: std::borrow::Cow<'a, str>, mut runs: Vec<(usize, [u8; 3])>, max_chars: usize) -> (std::borrow::Cow<'a, str>, Vec<(usize, [u8; 3])>) {
+    let Some((byte, _)) = text.char_indices().nth(max_chars) else { return (text, runs) };
+    if let Some(index) = runs.iter().position(|(end, _)| *end >= byte) {
+        runs.truncate(index + 1);
+        runs[index].0 = byte;
+    }
+    let text = match text {
+        std::borrow::Cow::Borrowed(text) => std::borrow::Cow::Borrowed(&text[..byte]),
+        std::borrow::Cow::Owned(mut text) => {
+            text.truncate(byte);
+            std::borrow::Cow::Owned(text)
+        }
+    };
+    (text, runs)
+}
+
 /// `InnerMinimap.renderLines`: the lines of `layout`, 1-based view lines, below `top_padding_line_count` empty rows.
 /// `line` gives a line's text and its color runs. As `_renderUntouchedLines`, a line `previous` drew in the same
 /// style with the same text and colors is copied from it; upstream drops a changed line from it on its change events.
@@ -672,8 +696,10 @@ pub fn render_lines<'a>(info: &MinimapLayoutInfo, layout: &MinimapLayout, render
     let row_bytes = line_height * image.width * 4;
     let mut lines = Vec::new();
     let mut dy = layout.top_padding_line_count * line_height;
+    let max_chars = drawn_chars(info);
     for line_number in layout.start_line_number..=layout.end_line_number {
         let (text, runs) = line(line_number);
+        let (text, runs) = drawn_prefix(text, runs, max_chars);
         let key = (text.into_owned(), runs);
         let whole = dy + line_height <= image.height;
         let start = dy * image.width * 4;
@@ -972,5 +998,25 @@ mod tests {
         let whole = render_lines(&info, &layout(2), &renderer, &colors, 4, None, line(true));
         assert!(scrolled.image.data == whole.image.data);
         assert!(first.image.data != whole.image.data);
+    }
+
+    /// Fork: a line far wider than the canvas draws as before, and keeps only the start it can draw to compare with
+    /// the next frame.
+    #[test]
+    fn a_long_line_keeps_the_start_it_draws() {
+        let info = info(0., 60., true, false, 1, 2., (60., 40.));
+        let renderer = CharRenderer::create(1);
+        let colors = LinesColors { background: [30, 30, 30, 255], default_background: [30, 30, 30], foreground_alpha: 255, use_lighter_font: false };
+        let layout = MinimapLayout { scroll_top: 0., scroll_height: 0., slider_needed: false, computed_slider_ratio: 1., slider_top: 0., slider_height: 0., top_padding_line_count: 0, start_line_number: 1, end_line_number: 1 };
+        let long = format!("\t\u{e9}{}", "ab\u{1F600} ".repeat(50_000));
+        let runs = vec![(3, [200, 100, 50]), (long.len() / 2, [90, 180, 240]), (long.len(), [10, 20, 30])];
+        let rendered = render_lines(&info, &layout, &renderer, &colors, 4, None, |_| (std::borrow::Cow::Borrowed(long.as_str()), runs.clone()));
+        let mut whole = MinimapImage::new(rendered.image.width, rendered.image.height, colors.background);
+        let style = LineStyle { renderer: &renderer, render_characters: true, background: [30, 30, 30], background_alpha: 255, foreground_alpha: 255, use_lighter_font: false, font_scale: 1, char_width: 1, minimap_line_height: info.line_height, tab_size: 4 };
+        render_line(&mut whole, &style, 0, &long, &runs);
+        assert!(rendered.image.data == whole.data, "the start draws what the whole line drew");
+        let (kept, kept_runs) = &rendered.lines[0].0;
+        assert!(kept.chars().count() <= drawn_chars(&info) && long.starts_with(kept.as_str()), "{} chars kept", kept.chars().count());
+        assert_eq!(kept_runs.last().map(|run| run.0), Some(kept.len()));
     }
 }

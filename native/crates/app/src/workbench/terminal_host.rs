@@ -4,10 +4,12 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use exthost::session::ForwardedRequest;
 use gpui::{Context, Window};
 use serde_json::{Value, json};
+use storage::Storage;
 
 use super::Workbench;
 use super::terminal_editor::EditorTarget;
@@ -30,6 +32,17 @@ pub(super) struct Reported {
     executing: Option<Command>,
     /// The executing command's output, for `ITerminalCommandDto.output`.
     output: String,
+}
+
+/// Stores the newest collections handed over, if any. The storage is locked before the value is taken, so the writes
+/// land in the order their values were handed over, and the handover is locked only for the `take`: a slow write
+/// holds the storage, never the main thread handing over the next value.
+pub(super) fn store_handed_collections(storage: &Mutex<Storage>, to_write: &Mutex<Option<String>>) {
+    let mut storage = storage.lock().unwrap();
+    let serialized = to_write.lock().unwrap().take();
+    if let Some(serialized) = serialized {
+        storage.set(STORAGE_KEY, serialized);
+    }
 }
 
 impl Workbench {
@@ -81,19 +94,13 @@ impl Workbench {
         }
     }
 
-    /// Hands the collections to a background write, which takes the newest value handed over when it runs.
+    /// Hands the collections to a background write, which stores the newest value handed over when it runs.
     fn write_environment_collections(&mut self, now: Instant, cx: &mut Context<Self>) {
         let host = &mut self.terminal_view.host;
         host.collections_persisted = Some(now);
         *host.collections_to_write.lock().unwrap() = Some(host.environment_collections.serialize_persistent());
         let (storage, to_write) = (self.workspace_storage.clone(), host.collections_to_write.clone());
-        cx.background_executor()
-            .spawn(async move {
-                if let Some(serialized) = to_write.lock().unwrap().take() {
-                    storage.lock().unwrap().set(STORAGE_KEY, serialized);
-                }
-            })
-            .detach();
+        cx.background_executor().spawn(async move { store_handed_collections(&storage, &to_write) }).detach();
     }
 
     /// At quit and when the window closes: a change still waiting for its write is written now, as the storage
@@ -103,9 +110,7 @@ impl Workbench {
         if host.persist_collections.take().is_some() {
             *host.collections_to_write.lock().unwrap() = Some(host.environment_collections.serialize_persistent());
         }
-        if let Some(serialized) = host.collections_to_write.lock().unwrap().take() {
-            self.workspace_storage.lock().unwrap().set(STORAGE_KEY, serialized);
-        }
+        store_handed_collections(&self.workspace_storage, &host.collections_to_write);
     }
 
     pub fn handle_terminal_request(&mut self, request: ForwardedRequest, window: &mut Window, cx: &mut Context<Self>) -> Outcome {

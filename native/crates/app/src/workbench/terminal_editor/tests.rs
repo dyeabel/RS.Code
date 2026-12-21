@@ -1409,3 +1409,32 @@ fn the_terminal_font_zoom_reset_goes_to_the_platform_default_size(cx: &mut TestA
     let expected = if cfg!(target_os = "macos") { 12. } else { 14. };
     assert_eq!(workbench.read_with(cx, |workbench, _| workbench.setting("terminal.integrated.fontSize").as_f64()), Some(expected));
 }
+
+/// environmentVariableService.ts `@debounce(1000) _persistCollectionsEventually`: the collections the extensions set
+/// are written once, a second after the last change, not on each `$setEnvironmentVariableCollection`.
+#[gpui::test]
+fn environment_collections_are_written_a_second_after_the_last_change(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
+    let stored = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.workspace_storage.lock().unwrap().get(crate::terminal::environment_collection::STORAGE_KEY).map(str::to_owned));
+    let set = |value: &str, cx: &mut gpui::VisualTestContext| {
+        workbench.update_in(cx, |workbench, window, cx| {
+            let collection = serde_json::json!([["A", { "value": value, "type": 1, "variable": "A" }]]);
+            let request = exthost::session::ForwardedRequest { req: 1, proxy: "MainThreadTerminalService", method: "$setEnvironmentVariableCollection".into(), args: vec![serde_json::json!("pub.ext"), serde_json::json!(true), collection, serde_json::Value::Null] };
+            drop(workbench.handle_terminal_request(request, window, cx));
+        });
+        cx.run_until_parked();
+    };
+    set("first", cx);
+    cx.executor().advance_clock(std::time::Duration::from_millis(500));
+    set("second", cx);
+    assert_eq!(stored(cx), None, "nothing is written at the change");
+    cx.executor().advance_clock(std::time::Duration::from_millis(999));
+    cx.run_until_parked();
+    assert_eq!(stored(cx), None, "the second change waits a second of its own");
+    cx.executor().advance_clock(std::time::Duration::from_millis(1));
+    cx.run_until_parked();
+    let written = stored(cx).expect("written a second after the last change");
+    assert!(written.contains("second") && !written.contains("first"), "{written}");
+}

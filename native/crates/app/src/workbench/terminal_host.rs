@@ -59,6 +59,17 @@ impl Workbench {
         self.host.send("ExtHostTerminalService", "$acceptDefaultProfile", vec![dto, automation]);
     }
 
+    /// environmentVariableService.ts `@debounce(1000) _persistCollectionsEventually`: the persistent collections are
+    /// written a second after the last change, off the main thread. A storage write commits to SQLite and flushes the
+    /// file; written at each change on the main thread, the collections the extensions set at startup held the window.
+    fn persist_environment_collections_eventually(&mut self, cx: &mut Context<Self>) {
+        self.terminal_view.host.persist_collections = Some(cx.spawn(async move |workbench, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let Ok((storage, serialized)) = workbench.update(cx, |workbench, _| (workbench.workspace_storage.clone(), workbench.terminal_view.host.environment_collections.serialize_persistent())) else { return };
+            gpui::AppContext::background_spawn(cx, async move { storage.lock().unwrap().set(STORAGE_KEY, serialized) }).await;
+        }));
+    }
+
     pub fn handle_terminal_request(&mut self, request: ForwardedRequest, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         let arg = |index: usize| request.args.get(index).cloned().unwrap_or(Value::Null);
         match (request.proxy, request.method.as_str()) {
@@ -113,9 +124,7 @@ impl Workbench {
                 let collection = Some(arg(2)).filter(|collection| !collection.is_null());
                 let collections = &mut self.terminal_view.host.environment_collections;
                 collections.set(arg(0).as_str().unwrap_or_default(), arg(1) == true, collection.as_ref(), &arg(3));
-                // `_persistCollectionsEventually` debounces; the port's storage writes are cheap, so it writes now.
-                let serialized = collections.serialize_persistent();
-                self.workspace_storage.lock().unwrap().set(STORAGE_KEY, serialized);
+                self.persist_environment_collections_eventually(cx);
             }
             ("MainThreadTerminalService", "$sendProcessData") => {
                 let data = arg(1).as_str().unwrap_or_default().to_owned();

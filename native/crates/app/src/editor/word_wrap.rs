@@ -923,21 +923,24 @@ impl OpenEditor {
         self.word_wrap.row_ends = (!heads.is_empty()).then(|| (self.selections.clone(), heads));
     }
 
-    /// `getViewLineContent`: the wrapped indent's spaces, then the segment's text.
-    pub fn view_line_text(&self, view_line: usize) -> Cow<'_, str> {
+    /// `getViewLineContent`: the wrapped indent's spaces, then the segment's text; an unwrapped line's only up to its
+    /// `max_chars`th char. Fork: the minimap draws a line's start alone, and copying a minified file's line of
+    /// megabytes on each of its draws cost a frame.
+    pub fn view_line_text_prefix(&self, view_line: usize, max_chars: usize) -> Cow<'_, str> {
         let segment = self.segment(view_line);
         let document = self.document();
         let text = &document.lines[segment.line];
         if segment.first && segment.last {
-            return Cow::Owned(text.clone());
+            let end = text.char_indices().nth(max_chars).map_or(text.len(), |(byte, _)| byte);
+            return Cow::Owned(text[..end].to_owned());
         }
         Cow::Owned(" ".repeat(segment.indent) + &text.chars().skip(segment.start).take(segment.end - segment.start).collect::<String>())
     }
 
-    /// `view_line_text` with its minimap token runs (byte ends and colors), cut from the model line's `runs`.
-    pub fn view_line_minimap_data(&self, view_line: usize, runs: Vec<(usize, [u8; 3])>) -> (Cow<'_, str>, Vec<(usize, [u8; 3])>) {
+    /// `view_line_text_prefix` with its minimap token runs (byte ends and colors), cut from the model line's `runs`.
+    pub fn view_line_minimap_data(&self, view_line: usize, runs: Vec<(usize, [u8; 3])>, max_chars: usize) -> (Cow<'_, str>, Vec<(usize, [u8; 3])>) {
         let segment = self.segment(view_line);
-        let text = self.view_line_text(view_line);
+        let text = self.view_line_text_prefix(view_line, max_chars);
         if segment.first && segment.last {
             return (text, runs);
         }

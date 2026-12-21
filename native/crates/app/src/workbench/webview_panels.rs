@@ -405,10 +405,11 @@ impl Workbench {
         // The overlays paint after this render: their holes are cut once the frame is drawn. Each frame, as any
         // overlay may have come or gone; a webview whose holes and frame stay the same is left alone.
         self.webview_panels.overlays.borrow_mut().clear();
+        // Weakly: a workbench that a reload in the same window replaces is released before that frame comes.
         #[cfg(target_os = "windows")]
         {
-            let workbench = cx.entity();
-            window.on_next_frame(move |window, cx| workbench.update(cx, |workbench, _| workbench.apply_webview_holes(window)));
+            let workbench = cx.entity().downgrade();
+            window.on_next_frame(move |window, cx| _ = workbench.update(cx, |workbench, _| workbench.apply_webview_holes(window)));
         }
         let mut created = Vec::new();
         let mut revived = Vec::new();

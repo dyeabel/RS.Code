@@ -278,9 +278,12 @@ pub(super) struct ContainerPanes {
     pub(super) drop: Option<(&'static str, bool)>,
     /// The header a pointer focused: paneHeaders.css `:focus:not(:focus-visible)` draws no outline until a key.
     pointer_focused: Option<&'static str>,
-    /// Each pane's bounds in the last frame. `.pane:hover` tests the pointer against them: GPUI's `is_hovered` turns
-    /// false after a key, a browser's `:hover` does not (the header actions under an open quick pick).
+    /// Each pane's bounds in the last frame.
     bounds: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
+    /// `.pane:hover`: the pane the pointer last moved over. Only a pointer move changes it: GPUI's `is_hovered` turns
+    /// false after a key, a browser's `:hover` does not (the header actions under an open quick pick). Reading the
+    /// pointer while drawing would draw the part again on every move over the window.
+    hovered: std::cell::Cell<Option<&'static str>>,
 }
 
 /// A view's body in the pane view: a header title and its content.
@@ -720,7 +723,15 @@ impl Workbench {
             .child(header)
             .when_some(body, |pane, body| pane.child(div().flex_1().min_h_0().flex().flex_col().child(body)))
             .child(canvas(move |bounds, _, _| _ = tracked.borrow_mut().insert(id, bounds), |_, _, _, _| ()).absolute().inset_0())
-            .on_hover(cx.listener(|_, _: &bool, _, cx| cx.notify()));
+            .on_hover(cx.listener(move |workbench, hovered: &bool, _, cx| {
+                let pane = &workbench.panes(container).hovered;
+                if *hovered {
+                    pane.set(Some(id));
+                } else if pane.get() == Some(id) {
+                    pane.set(None);
+                }
+                cx.notify();
+            }));
         self.with_pane_drop(pane, container, id, horizontal, cx).into_any_element()
     }
 
@@ -819,8 +830,8 @@ impl Workbench {
 
     /// `.pane:hover`. The hover changes only on a mouse move, where a browser drops `:hover` once `.context-view-block`
     /// covers the pointer: the pane counts as not hovered while a context menu is open.
-    pub(super) fn pane_hovered(&self, container: PaneContainer, id: &'static str, window: &Window) -> bool {
-        self.context_menu.is_none() && self.panes(container).bounds.borrow().get(id).is_some_and(|bounds| bounds.contains(&window.mouse_position()))
+    pub(super) fn pane_hovered(&self, container: PaneContainer, id: &'static str) -> bool {
+        self.context_menu.is_none() && self.panes(container).hovered.get() == Some(id)
     }
 
     /// `.pane-header`: a click, Enter or Space toggles, Left collapses, Right expands, Up and Down move to the
@@ -838,7 +849,7 @@ impl Workbench {
             || (id == super::testing_view::TESTING_VIEW && (self.testing_view.tree_focus.is_focused(window) || self.testing_view.filter.focus.is_focused(window)))
             || self.setting("workbench.view.alwaysShowHeaderActions") == json!(true);
         // paneview.css: the actions are `display: none` until shown, so they take no room from the title.
-        let actions = actions.filter(|_| expanded && (show_actions || self.pane_hovered(container, id, window)));
+        let actions = actions.filter(|_| expanded && (show_actions || self.pane_hovered(container, id)));
         let has_actions = actions.is_some();
         let foreground = self.foreground_or("sideBarSectionHeader.foreground");
         // modernUI paneHeaders.css: in the panel the header takes the panel's background and separator colors.

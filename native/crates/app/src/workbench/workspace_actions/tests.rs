@@ -447,11 +447,9 @@ fn recent_labels_split_into_name_and_parent_like_labels_ts() {
     assert_eq!(split(r"C:\a\b\"), pair("b", r"C:\a"));
     assert_eq!(split(r"\\server\share\dir"), pair("dir", r"\\server\share\"));
     assert_eq!(split(r"D:\a\b (Workspace)"), pair("b (Workspace)", r"D:\a"));
-    // Posix paths.
     assert_eq!(split("/home/u/project"), pair("project", "/home/u"));
     assert_eq!(split("/project/"), pair("project", "/"));
     assert_eq!(split("/"), pair("/", ""));
     assert_eq!(split("project"), pair("project", "."));
-    // A remote suffix stays on the name.
     assert_eq!(split("/home/u/project [SSH: host]"), pair("project [SSH: host]", "/home/u"));
 }

@@ -168,6 +168,8 @@ pub(super) struct HostTerminals {
     /// `$startSendingCommandEvents`: finished commands go to the host (`onDidExecuteTerminalCommand`).
     pub command_events: bool,
     pub environment_collections: EnvironmentCollections,
+    /// `_persistCollectionsEventually`: the write of the collections a second after the last change.
+    pub persist_collections: Option<gpui::Task<()>>,
     pub reported: HashMap<u32, super::terminal_host::Reported>,
     /// `$registerProfileProvider`: the extension and profile id of each provider.
     pub profile_providers: Vec<(String, String)>,

@@ -52,6 +52,14 @@ export function shipsFetchedFile(path: string, target: string): boolean {
  * fetched for `target` (VS Code's target platform name, darwin-arm64) into native/target.
  */
 export function portBuiltins(target: string): string[] {
+	return [...ownBuiltins(), ...fetchedBuiltins(target)];
+}
+
+export function ownBuiltins(): string[] {
+	return shippedBuiltins(join(import.meta.dir, '../../extensions'));
+}
+
+export function fetchedBuiltins(target: string): string[] {
 	const root = join(import.meta.dir, '../../..');
 	const fetched = join(root, `native/target/builtInExtensions-${target}`);
 	// Through bash: Windows runs no script by its shebang.
@@ -60,7 +68,7 @@ export function portBuiltins(target: string): string[] {
 		throw new Error(`port/tools/build/fetch-builtin-extensions exited ${fetch.exitCode}`);
 	}
 	const names = fetchedBuiltinNames(join(vscodeSrc, 'product.json'), join(root, 'port/product.json'));
-	return [...shippedBuiltins(join(root, 'port/extensions')), ...names.map(name => join(fetched, name))];
+	return names.map(name => join(fetched, name));
 }
 
 /** Package folders (real paths) each built-in extension and each of its packageDirs resolves through its dependencies, the inert ones left out. */

@@ -46,6 +46,14 @@ fn bad_ids_are_dropped_with_a_warning_and_unwanted_ones_filtered() {
 }
 
 #[test]
+fn a_zed_id_with_an_underscore_is_a_recommendation() {
+    let configs = [ExtensionsConfig { recommendations: Some(vec!["zed.git_firefly".into(), "pub_lisher.name".into()]), unwanted_recommendations: None }];
+    let workspace = workspace_recommendations(&configs);
+    assert_eq!(workspace.recommendations, ["zed.git_firefly"]);
+    assert_eq!(workspace.warning.as_deref(), Some("The 1 extension(s) below, in workspace recommendations have issues:\npub_lisher.name (bad format) Expected: <provider>.<name>\n"));
+}
+
+#[test]
 fn prompt_names_one_extension_or_its_publishers() {
     let one = |name: &str, publisher: &str| (name.to_owned(), publisher.to_owned());
     assert_eq!(prompt_message(&[one("Rust", "rust-lang")]), "Do you want to install the recommended 'Rust' extension from rust-lang for this repository?");

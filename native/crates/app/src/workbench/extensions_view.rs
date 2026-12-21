@@ -447,6 +447,7 @@ impl Workbench {
             Ok(user) => add_user_extensions(&mut installed, user.unwrap_or_default()),
             Err(error) => eprintln!("[extensions] scanning the user extensions: {error:#}"),
         }
+        exthost::zed_manifest::resolve_language_ids(&mut installed, &[]);
         viewlet.installed = installed;
         self.sync_language_packs();
         scanned

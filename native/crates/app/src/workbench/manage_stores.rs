@@ -2,7 +2,7 @@
 //! design is in port/notes.md "Extension stores". The pick lists every store (checked when enabled), the Remove Store
 //! button of a store the user added drops it, and Add Store... asks a URL, probes which protocol answers it in the
 //! background, asks a name and confirms before the store joins the setting. The setting keeps only the user's
-//! difference from the product's stores, so a later product change still reaches the user.
+//! overrides and the chosen priority, so a later product change still reaches the user.
 
 use crate::nls::localize_key;
 use exthost::stores::{Lock, Probe, SETTING, STORE_KEY, Store, Stores};
@@ -18,6 +18,25 @@ use crate::quick_input::{Button, Entry, Event, Item, Kind, QuickInput, Severity}
 pub(crate) const MANAGE_STORES: &str = "workbench.extensions.action.manageStores";
 pub(super) const SEARCH_BY_STORE: &str = "extensions.actions.searchByStore.";
 const ADD_STORE: &str = "Add Store";
+
+const REMOVE: i64 = 0;
+const MOVE_UP: i64 = 1;
+const MOVE_DOWN: i64 = 2;
+
+fn store_buttons(custom: bool, position: usize, count: usize) -> Vec<Button> {
+    let mut buttons = Vec::new();
+    let mut add = |handle, icon: &str, label: &str| buttons.push(Button { handle, codicon: Some(icon.into()), tooltip: Some(label.into()), always_visible: handle != REMOVE, ..Button::default() });
+    if custom {
+        add(REMOVE, "close", "Remove Store");
+    }
+    if position > 0 {
+        add(MOVE_UP, "arrow-up", "Move Up");
+    }
+    if position + 1 < count {
+        add(MOVE_DOWN, "arrow-down", "Move Down");
+    }
+    buttons
+}
 
 /// The Add Store input box at its step.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,12 +80,12 @@ impl Workbench {
         let product = self.store_layers().0;
         let mut input = QuickInput::new(0, Kind::QuickPick);
         input.can_select_many = true;
+        input.sort_by_label = false;
         input.title = Some("Manage Stores".into());
-        input.placeholder = Some("Choose the stores to search and install from".into());
+        input.placeholder = Some("Set priority with arrows (highest first)".into());
         input.custom_label = Some(format!("{ADD_STORE}..."));
-        let remove = Button { codicon: Some("close".into()), tooltip: Some("Remove Store".into()), ..Button::default() };
         let items = self.stores.all().iter().enumerate().map(|(handle, store)| {
-            let buttons = if is_listed(&product, &store.id) { Vec::new() } else { vec![remove.clone()] };
+            let buttons = store_buttons(!is_listed(&product, &store.id), handle, self.stores.all().len());
             Entry::Item(Item { buttons, description: Some(store.url.clone()), handle: handle as i64, label: store.name.clone(), pickable: true, picked: store.enabled, ..Item::default() })
         });
         input.set_items(items.collect());
@@ -80,12 +99,25 @@ impl Workbench {
     pub(crate) fn manage_stores_event(&mut self, id: i64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Owner::ManageStores(ids)) = self.quick_inputs.owner(id) else { return };
         let ids = ids.clone();
+        // The row handles refer to the original stores, even after several moves.
+        if !matches!(event, Event::Hide) && (self.stores.lock().is_some() || self.stores.all().iter().map(|store| &store.id).ne(&ids)) {
+            self.hide_quick_input_by_id(id, window, cx);
+            return;
+        }
         match event {
             Event::Accept(_) => {
-                let selected = self.quick_inputs.get(id).map(QuickInput::selected_handles).unwrap_or_default();
+                let Some(input) = self.quick_inputs.get(id) else { return };
+                let selected = input.selected_handles();
+                let order: Vec<_> = input.items().iter().filter_map(|entry| match entry {
+                    Entry::Item(item) => ids.get(item.handle as usize),
+                    _ => None,
+                }).collect();
                 self.hide_quick_input_by_id(id, window, cx);
                 let (product, mut entries) = self.store_layers();
-                let mut changed = false;
+                let moved = order.iter().copied().ne(&ids);
+                let mut changed = moved;
+                // When an explicit order already exists, enabling a product must keep its place.
+                let ordered = moved || product.iter().all(|store| entries.iter().any(|entry| entry["id"] == store["id"]));
                 for (handle, store_id) in ids.iter().enumerate() {
                     let Some(store) = self.stores.get(store_id) else { continue };
                     let on = selected.contains(&(handle as i64));
@@ -95,6 +127,9 @@ impl Workbench {
                     }
                 }
                 if changed {
+                    if ordered {
+                        apply_priority(&mut entries, &order);
+                    }
                     self.write_stores(entries, cx);
                 }
             }
@@ -102,10 +137,34 @@ impl Workbench {
                 self.hide_quick_input_by_id(id, window, cx);
                 self.ask_store_url(window, cx);
             }
-            Event::TriggerItemButton(handle, _, _) => {
-                let Some(store_id) = ids.get(handle as usize).cloned() else { return };
-                self.hide_quick_input_by_id(id, window, cx);
-                self.remove_store(store_id, window, cx);
+            Event::TriggerItemButton(handle, index, _) => {
+                let Some(store_id) = ids.get(handle as usize) else { return };
+                let product = self.store_layers().0;
+                let Some(input) = self.quick_inputs.get_mut(id) else { return };
+                let mut items = input.items().to_vec();
+                let Some(position) = items.iter().position(|entry| matches!(entry, Entry::Item(item) if item.handle == handle)) else { return };
+                let Entry::Item(item) = &items[position] else { return };
+                let target = match item.buttons.get(index as usize).map(|button| button.handle) {
+                    Some(REMOVE) if !is_listed(&product, store_id) => {
+                        self.hide_quick_input_by_id(id, window, cx);
+                        return self.remove_store(store_id.clone(), window, cx);
+                    }
+                    Some(MOVE_UP) if position > 0 => position - 1,
+                    Some(MOVE_DOWN) if position + 1 < items.len() => position + 1,
+                    _ => return,
+                };
+                let selected = input.selected_handles();
+                items.swap(position, target);
+                for row in [position, target] {
+                    if let Entry::Item(item) = &mut items[row] {
+                        item.buttons = store_buttons(!is_listed(&product, &ids[item.handle as usize]), row, ids.len());
+                    }
+                }
+                // Show the new position even when the neighboring store was filtered out.
+                input.set_value(String::new());
+                input.set_items(items);
+                input.set_selected_items(&selected);
+                input.set_active_items(&[handle]);
             }
             Event::Hide => self.quick_inputs.remove(id),
             _ => {}
@@ -298,6 +357,18 @@ fn is_listed(entries: &[Value], id: &str) -> bool {
     entries.iter().any(|entry| entry["id"] == id)
 }
 
+/// Unnamed product stores precede all user entries. Name each in the chosen order, keeping
+/// its overrides rather than copying product URLs or signature settings into the user file.
+fn apply_priority(entries: &mut Vec<Value>, order: &[&String]) {
+    for id in order {
+        if !is_listed(entries, id) {
+            entries.push(serde_json::json!({ "id": id }));
+        }
+    }
+    // A stable sort keeps the first entry authoritative and retains unrecognized settings.
+    entries.sort_by_key(|entry| order.iter().position(|id| entry["id"] == id.as_str()).unwrap_or(usize::MAX));
+}
+
 /// Turns the store `id` on or off in the user's `entries`: an entry the user added gets `enabled`; a product store
 /// gets an entry only while it differs from the product, and the entry goes once it names nothing but the id.
 fn set_enabled(entries: &mut Vec<Value>, product: &[Value], id: &str, enabled: bool) {
@@ -315,7 +386,8 @@ fn set_enabled(entries: &mut Vec<Value>, product: &[Value], id: &str, enabled: b
     } else {
         entry.insert("enabled".into(), Value::Bool(enabled));
     }
-    if product_enabled.is_some() && entry.len() == 1 {
+    // Removing the first entry must not activate a later duplicate.
+    if product_enabled.is_some() && entry.len() == 1 && !is_listed(&entries[index + 1..], id) {
         entries.remove(index);
     }
 }

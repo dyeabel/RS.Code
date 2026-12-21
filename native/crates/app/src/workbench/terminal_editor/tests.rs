@@ -1410,15 +1410,14 @@ fn the_terminal_font_zoom_reset_goes_to_the_platform_default_size(cx: &mut TestA
     assert_eq!(workbench.read_with(cx, |workbench, _| workbench.setting("terminal.integrated.fontSize").as_f64()), Some(expected));
 }
 
-/// environmentVariableService.ts `@debounce(1000) _persistCollectionsEventually`: the collections the extensions set
-/// are written once, a second after the last change, not on each `$setEnvironmentVariableCollection` (fork: a write
-/// waits for the disk, and the writes at startup held the window).
+/// environmentVariableService.ts `@throttle(1000) _persistCollectionsEventually`: the first change is written at once,
+/// the changes within the next second once at its end, and a change still waiting at quit is written then.
 #[gpui::test]
-fn environment_collections_are_written_a_second_after_the_last_change(cx: &mut TestAppContext) {
+fn environment_collections_are_written_at_most_once_a_second(cx: &mut TestAppContext) {
     let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
     let theme = load_theme(&[scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()], "Dark Modern").unwrap();
     let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), crate::default_settings(), HostSync::new(std::sync::mpsc::channel().0), cx));
-    let stored = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.workspace_storage.lock().unwrap().get(crate::terminal::environment_collection::STORAGE_KEY).map(str::to_owned));
+    let stored = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.workspace_storage.lock().unwrap().get(crate::terminal::environment_collection::STORAGE_KEY).map(str::to_owned).unwrap_or_default());
     let set = |value: &str, cx: &mut gpui::VisualTestContext| {
         workbench.update_in(cx, |workbench, window, cx| {
             let collection = serde_json::json!([["A", { "value": value, "type": 1, "variable": "A" }]]);
@@ -1428,14 +1427,20 @@ fn environment_collections_are_written_a_second_after_the_last_change(cx: &mut T
         cx.run_until_parked();
     };
     set("first", cx);
+    assert!(stored(cx).contains("first"), "the first change is written at once");
     cx.executor().advance_clock(std::time::Duration::from_millis(500));
     set("second", cx);
-    assert_eq!(stored(cx), None, "nothing is written at the change");
-    cx.executor().advance_clock(std::time::Duration::from_millis(999));
+    set("third", cx);
+    assert!(stored(cx).contains("first"), "the next changes wait for the second to end");
+    cx.executor().advance_clock(std::time::Duration::from_millis(499));
     cx.run_until_parked();
-    assert_eq!(stored(cx), None, "the second change waits a second of its own");
+    assert!(stored(cx).contains("first"));
     cx.executor().advance_clock(std::time::Duration::from_millis(1));
     cx.run_until_parked();
-    let written = stored(cx).expect("written a second after the last change");
-    assert!(written.contains("second") && !written.contains("first"), "{written}");
+    assert!(stored(cx).contains("third"), "one write at the end of the second, of the last change");
+    cx.executor().advance_clock(std::time::Duration::from_millis(300));
+    set("fourth", cx);
+    assert!(stored(cx).contains("third"), "within a second of the last write");
+    workbench.update(cx, |workbench, _| workbench.flush_environment_collections());
+    assert!(stored(cx).contains("fourth"), "the waiting change is written at quit");
 }

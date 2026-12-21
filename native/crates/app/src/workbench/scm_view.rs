@@ -95,6 +95,8 @@ impl ScmRows {
 struct ScmFrameConfig {
     view_mode: super::scm_tree::ScmViewMode,
     show_action_button: bool,
+    tree_indent: f32,
+    has_folder_icons: bool,
     input_line_height: f32,
     input_min_lines: f32,
     input_max_lines: f32,
@@ -1029,6 +1031,8 @@ impl Workbench {
         ScmFrameConfig {
             view_mode: self.scm_view_mode(),
             show_action_button: self.setting("scm.showActionButton") != json!(false),
+            tree_indent: self.tree_indent(),
+            has_folder_icons: self.file_icons.as_ref().is_some_and(crate::file_icons::FileIconTheme::has_folder_icons),
             input_line_height: self.scm_input_line_height(),
             input_min_lines: lines("scm.inputMinLineCount", 1.),
             input_max_lines: lines("scm.inputMaxLineCount", 10.),
@@ -1053,7 +1057,7 @@ impl Workbench {
         if let Some(button) = button {
             const ACTION_BUTTON_HEIGHT: f32 = 36.;
             if rows.in_view(ACTION_BUTTON_HEIGHT) {
-                rows.push(1 + level, false, ACTION_BUTTON_HEIGHT, self.scm_action_button(provider.handle, button, level, cx).into_any_element());
+                rows.push(1 + level, false, ACTION_BUTTON_HEIGHT, self.scm_action_button(provider.handle, button, level, frame.tree_indent, cx).into_any_element());
             } else {
                 rows.push_out_of_view(1 + level, false, ACTION_BUTTON_HEIGHT);
             }
@@ -1068,7 +1072,7 @@ impl Workbench {
             let selected = self.scm.selected == Some((provider.handle, group.handle, None));
             if rows.next_row_in_view() {
                 let context = rows.context(provider, Some(group), None);
-                rows.push(1 + level, selected, ROW_HEIGHT, self.scm_group_row(provider, group, level, context, window, cx).into_any_element());
+                rows.push(1 + level, selected, ROW_HEIGHT, self.scm_group_row(provider, group, level, frame.tree_indent, context, window, cx).into_any_element());
             } else {
                 rows.push_out_of_view(1 + level, selected, ROW_HEIGHT);
             }
@@ -1082,7 +1086,7 @@ impl Workbench {
                     TreeRow::Folder { depth, .. } if !rows.next_row_in_view() => rows.push_out_of_view(2 + level + *depth, false, ROW_HEIGHT),
                     TreeRow::Folder { path, label, depth } => {
                         let context = rows.context(provider, Some(group), None);
-                        rows.push(2 + level + depth, false, ROW_HEIGHT, self.scm_folder_row(provider, group, path.clone(), label.clone(), *depth + level, context, cx).into_any_element());
+                        rows.push(2 + level + depth, false, ROW_HEIGHT, self.scm_folder_row(provider, group, path.clone(), label.clone(), *depth + level, frame.tree_indent, context, cx).into_any_element());
                     }
                     TreeRow::Resource { index, depth } => {
                         let resource = &group.resources[*index];
@@ -1093,7 +1097,7 @@ impl Workbench {
                             continue;
                         }
                         let context = rows.context(provider, Some(group), Some(resource));
-                        rows.push(row_depth, selected, ROW_HEIGHT, self.scm_resource_row(provider, group, resource, tree.then_some(*depth), level, context, cx).into_any_element());
+                        rows.push(row_depth, selected, ROW_HEIGHT, self.scm_resource_row(provider, group, resource, tree.then_some(*depth), level, frame, context, cx).into_any_element());
                     }
                 }
             }
@@ -1110,6 +1114,8 @@ impl Workbench {
             .id(gpui::SharedString::from(format!("scm-repository-{handle}")))
             .debug_selector(move || format!("scm-repository-{handle}"))
             .h(px(ROW_HEIGHT))
+            // abstractTree.ts depth 1: DefaultIndent (8) + twistie translateX(3px), and 3px after the 16px chevron.
+            .pl(px(INDENT + 3.))
             .pr(px(8.))
             .flex()
             .items_center()
@@ -1125,7 +1131,7 @@ impl Workbench {
                 cx.notify();
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_scm_source_control_menu(handle, Vec::new(), event.position, window, cx)))
-            .child(self.icon(if collapsed { "chevron-right" } else { "chevron-down" }, TWISTIE, 16., foreground))
+            .child(self.icon(if collapsed { "chevron-right" } else { "chevron-down" }, TWISTIE, 16., foreground).mr(px(3.)))
             .children(self.scm_repository_parts(provider, repositories, MenuId::ScmTitle, context, gpui::FontWeight::BOLD, foreground, cx))
     }
 
@@ -1361,7 +1367,7 @@ impl Workbench {
         });
         div()
             .id(gpui::SharedString::from(format!("scm-input-{handle}")))
-            .pl(px(scm_control_inset(level)))
+            .pl(px(scm_control_inset(level, frame.tree_indent)))
             .pr(px(8.))
             .pt(px(4.))
             .pb(px(4.))
@@ -1378,7 +1384,7 @@ impl Workbench {
 
     /// scmViewPane.ts `ActionButtonRenderer`: the button with its title (`$(icon)` labels) and, with secondary
     /// commands, the dropdown part after a separator.
-    fn scm_action_button(&self, handle: u64, button: &Value, level: usize, cx: &mut Context<Self>) -> Div {
+    fn scm_action_button(&self, handle: u64, button: &Value, level: usize, tree_indent: f32, cx: &mut Context<Self>) -> Div {
         let enabled = button["enabled"] != false;
         let foreground = self.color("button.foreground");
         let background = self.color("button.background");
@@ -1431,7 +1437,7 @@ impl Workbench {
             .flex_none()
             .flex()
             .items_center()
-            .pl(px(scm_control_inset(level)))
+            .pl(px(scm_control_inset(level, tree_indent)))
             .pr(px(8.))
             .child(div().flex_1().h(px(26.)).flex().rounded(px(2.)).bg(background).text_color(foreground).when(!enabled, |button| button.opacity(0.4)).child(main).children(dropdown))
     }
@@ -1462,7 +1468,7 @@ impl Workbench {
         }
     }
 
-    fn scm_group_row(&self, provider: &Provider, group: &Group, level: usize, context: Rc<crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn scm_group_row(&self, provider: &Provider, group: &Group, level: usize, tree_indent: f32, context: Rc<crate::contextkey::KeyContext>, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let foreground = self.foreground_or("sideBar.foreground");
         let collapsed = self.scm.collapsed.contains(&(provider.handle, group.handle));
         // modernUI padding.css: 2px between a row's inline actions.
@@ -1504,9 +1510,8 @@ impl Workbench {
             .debug_selector(|| id.to_string())
             .group(id.clone())
             .h(px(ROW_HEIGHT))
-            // abstractTree.ts `indentSize`: the twistie 8px further in than the input row's and the actions, and the
-            // label after the twistie's 6px padding (tree.css), measured against the reference with ui-pair.
-            .pl(px(INDENT * (1 + level) as f32 + 3.))
+            // abstractTree.ts `indentSize`: DefaultIndent (8) + level * tree_indent, plus twistie translateX(3px).
+            .pl(px(INDENT + level as f32 * tree_indent + 3.))
             // scm.css `.resource-group`: 4px right padding.
             .pr(px(4.))
             .flex()
@@ -1535,7 +1540,8 @@ impl Workbench {
 
     /// scmViewPane.ts `ResourceRenderer`: file icon, name, the folder as description, inline actions on hover and the
     /// decoration letter from the resource's tooltip and color (git's `letter` via its decoration provider).
-    fn scm_resource_row(&self, provider: &Provider, group: &Group, resource: &Resource, tree_depth: Option<usize>, level: usize, context: Rc<crate::contextkey::KeyContext>, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    #[allow(clippy::too_many_arguments, reason = "provider, group, resource, tree depth, repo level, frame config and menu context")]
+    fn scm_resource_row(&self, provider: &Provider, group: &Group, resource: &Resource, tree_depth: Option<usize>, level: usize, frame: &ScmFrameConfig, context: Rc<crate::contextkey::KeyContext>, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let foreground = self.foreground_or("sideBar.foreground");
         let path = super::host_requests::uri_parts(&resource.uri).map(|(_, path)| path).unwrap_or_default();
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -1558,21 +1564,34 @@ impl Workbench {
             Some((decoration.letter?, color))
         });
         let language = self.languages.language_of(&path, "").to_string();
-        let icon = self.file_icons.as_ref().and_then(|icons| icons.file_icon(&path, &language, self.theme.kind, 13., ROW_HEIGHT, foreground)).unwrap_or_else(|| div().w(px(16.)).flex_none());
+        let icon = self.file_icons.as_ref().and_then(|icons| icons.file_icon(&path, &language, self.theme.kind, 13., ROW_HEIGHT, foreground));
+        // scmViewPane.ts `shouldAlignSCMTreeIconsAndTwisties`: in list mode (or in tree mode when the file icon theme
+        // has no folder icons), file icons take the twistie's place (`align-icons-and-twisties`); in tree mode with
+        // folder icons, files keep the 16px twistie space so their icons align with sibling folders' icons and clear
+        // the indent guides.
+        let align_icons = icon.is_some() && (tree_depth.is_none() || !frame.has_folder_icons);
+        let indent = (1 + level + tree_depth.unwrap_or(0)) as f32 * frame.tree_indent;
+        let icon_selector = format!("scm-resource-icon-{}-{}-{}", provider.handle, group.handle, resource.handle);
         let key = (provider.handle, group.handle, Some(resource.handle));
         let selected = self.scm.selected == Some(key);
         let hovered = self.scm.hovered == Some(key);
         let id = gpui::SharedString::from(format!("scm-resource-{}-{}-{}", provider.handle, group.handle, resource.handle));
         let handles = (provider.handle, group.handle, resource.handle);
         let editor_command = resource.command.clone().filter(|command| matches!(command["id"].as_str(), Some("_workbench.open" | "_workbench.diff")));
+        let label = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .child(div().min_w_0().truncate().when(resource.strike_through, |name| name.line_through()).child(name))
+            .when(!folder.is_empty(), |label| label.child(div().flex_1().min_w_0().ml(px(6.)).truncate().text_size(px(12.)).opacity(0.7).child(folder)));
         div()
             .id(id.clone())
             .debug_selector(|| id.to_string())
             .group(id.clone())
             .h(px(ROW_HEIGHT))
             .relative()
-            // The icon at the indent, measured against the reference with ui-pair.
-            .pl(px(INDENT * (2 + level + tree_depth.unwrap_or(0)) as f32))
             .pr(px(8.))
             .flex()
             .items_center()
@@ -1607,19 +1626,17 @@ impl Workbench {
                 workbench.show_context_menu_actions(actions, &context, Bounds::new(event.position, Default::default()), args.clone(), window, cx);
             }))
             .child(self.hover_target(gpui::SharedString::from(format!("{id}-hover")), HoverContent::Text(title), HoverOptions::mouse()))
-            .child(icon.flex_shrink_0().mr(px(6.)))
-            // scmViewPane.ts `fileDecorations: { colors: false }`: only the letter takes the decoration's color.
-            // iconlabel.css `.monaco-icon-label-container`: `flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis`.
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .child(div().min_w_0().truncate().when(resource.strike_through, |name| name.line_through()).child(name))
-                    .when(!folder.is_empty(), |label| label.child(div().flex_1().min_w_0().ml(px(6.)).truncate().text_size(px(12.)).opacity(0.7).child(folder))),
-            )
+            .map(|row| match (icon, align_icons) {
+                (Some(icon), true) => row.pl(px(INDENT + indent)).child(icon.debug_selector(move || icon_selector).flex_shrink_0().mr(px(6.))).child(label),
+                (icon, false) => {
+                    let label_margin = if icon.is_some() { 6. } else { 3. };
+                    row.pl(px(INDENT + indent + 3.))
+                        .child(div().w(px(TWISTIE)).flex_none())
+                        .children(icon.map(|icon| icon.debug_selector(move || icon_selector).flex_shrink_0().ml(px(3.))))
+                        .child(label.ml(px(label_margin)))
+                }
+                (None, true) => unreachable!("align_icons requires icon.is_some()"),
+            })
             // scm.css `.actions { display: none }` but on a hovered or selected row: hidden ones take no room.
             .when(selected || hovered, |row| row.child(div().flex_none().child(actions)))
             // scm.css `.monaco-icon-label::after`: a centered 16px box 5px after the label, at fontRamp.css's 11px; 1.148.0
@@ -1779,10 +1796,10 @@ impl Workbench {
 
 /// scm.css `padding-left: 11px` of the input, the action button and the notice after their tree indent; modernUI
 /// padding.css drops it for a root row (`aria-level="1"`, no repository rows), which the tree inset already offsets.
-fn scm_control_inset(level: usize) -> f32 {
+fn scm_control_inset(level: usize, tree_indent: f32) -> f32 {
     match level {
-        0 => 8.,
-        _ => INDENT * (1 + level) as f32 + TWISTIE - 4.,
+        0 => INDENT,
+        _ => INDENT + level as f32 * tree_indent + 11.,
     }
 }
 

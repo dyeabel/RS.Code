@@ -13,6 +13,7 @@ use crate::scan::ScannedExtension;
 use vscode::Gallery;
 
 pub mod vscode;
+pub mod zed;
 
 /// The setting that lists the stores.
 pub const SETTING: &str = "extensions.stores";
@@ -24,15 +25,18 @@ pub const SERVICE_URL_SETTING: &str = "extensions.gallery.serviceUrl";
 pub const STORE_KEY: &str = "store";
 
 /// The protocol a store speaks, the `type` of its entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StoreKind {
+    #[default]
     VsCode,
+    Zed,
 }
 
 impl StoreKind {
     pub fn parse(text: &str) -> Option<StoreKind> {
         match text {
             "vscode" => Some(StoreKind::VsCode),
+            "zed" => Some(StoreKind::Zed),
             _ => None,
         }
     }
@@ -40,13 +44,14 @@ impl StoreKind {
     pub fn as_str(self) -> &'static str {
         match self {
             StoreKind::VsCode => "vscode",
+            StoreKind::Zed => "zed",
         }
     }
 
     /// The `verify` of an entry of the kind that names none.
     pub fn default_verify(self) -> Verify {
         match self {
-            StoreKind::VsCode => Verify::Gallery,
+            StoreKind::VsCode | StoreKind::Zed => Verify::Gallery,
         }
     }
 }
@@ -137,7 +142,7 @@ impl Store {
     /// The authority a trust key names the store's publishers under: none for a managed store; the host and port of a
     /// store the user added, so that one publisher name on two galleries is two publishers.
     pub fn publisher_authority(&self) -> Option<String> {
-        if self.is_managed() {
+        if self.is_managed() && !(self.kind == StoreKind::Zed && self.url == zed::CATALOG_URL) {
             return None;
         }
         url_authority(&self.url).map(|(_, authority)| authority.to_ascii_lowercase())
@@ -162,6 +167,7 @@ impl Store {
     fn client(&self, product_version: &str) -> Client {
         match self.kind {
             StoreKind::VsCode => Client::VsCode(Gallery::new(self, product_version)),
+            StoreKind::Zed => Client::Zed(zed::ZedStore { id: self.id.clone(), publisher_authority: self.publisher_authority(), url: self.url.clone(), product_version: product_version.into() }),
         }
     }
 }
@@ -177,54 +183,63 @@ pub struct Probe {
 /// a variant and a file beside `vscode.rs`.
 enum Client {
     VsCode(Gallery),
+    Zed(zed::ZedStore),
 }
 
 impl Client {
     fn query(&self, options: &QueryOptions) -> anyhow::Result<(Vec<GalleryExtension>, usize)> {
         match self {
             Client::VsCode(gallery) => gallery.query(options),
+            Client::Zed(zed) => zed.query(options),
         }
     }
 
     fn get_extensions(&self, infos: &[ExtensionInfo], compatible: bool) -> anyhow::Result<Vec<GalleryExtension>> {
         match self {
             Client::VsCode(gallery) => gallery.get_extensions(infos, compatible),
+            Client::Zed(zed) => zed.get_extensions(infos),
         }
     }
 
     fn installable(&self, id: &str, version: Option<&str>, pre_release: bool) -> anyhow::Result<GalleryExtension> {
         match self {
             Client::VsCode(gallery) => gallery.installable_extension(id, version, pre_release),
+            Client::Zed(zed) => zed.installable_extension(id, version),
         }
     }
 
     fn versions(&self, id: &str, uuid: Option<&str>, include_pre_release: bool) -> anyhow::Result<Vec<GalleryVersion>> {
         match self {
             Client::VsCode(gallery) => gallery.get_all_compatible_versions(id, uuid, include_pre_release),
+            Client::Zed(zed) => zed.versions(id),
         }
     }
 
     fn dependencies(&self, id: &str, dependencies: &[String], pack: &[String], installed: &[ScannedExtension], pre_release: bool) -> anyhow::Result<Vec<GalleryExtension>> {
         match self {
             Client::VsCode(gallery) => gallery.dependencies_and_packs(id, dependencies, pack, installed, pre_release),
+            Client::Zed(_) => Ok(Vec::new()),
         }
     }
 
     fn download(&self, extension: &GalleryExtension, operation: Operation, folder: &Path, verify_signature: bool) -> anyhow::Result<PathBuf> {
         match self {
             Client::VsCode(gallery) => gallery.download(extension, operation, folder, verify_signature),
+            Client::Zed(zed) => zed.download(extension, folder),
         }
     }
 
     fn readme(&self, extension: &GalleryExtension) -> anyhow::Result<String> {
         match self {
             Client::VsCode(gallery) => gallery.get_readme(extension),
+            Client::Zed(zed) => Ok(zed::readme(extension.repository.as_deref(), &extension.name, &extension.description, &zed.product_version)),
         }
     }
 
     fn changelog(&self, extension: &GalleryExtension) -> anyhow::Result<String> {
         match self {
             Client::VsCode(gallery) => gallery.get_changelog(extension),
+            Client::Zed(_) => Ok(String::new()),
         }
     }
 
@@ -232,6 +247,7 @@ impl Client {
     fn probe(&self) -> Option<bool> {
         match self {
             Client::VsCode(gallery) => gallery.probe(),
+            Client::Zed(zed) => zed.answers_queries().then_some(false),
         }
     }
 
@@ -239,6 +255,7 @@ impl Client {
     fn into_gallery(self) -> Option<Gallery> {
         match self {
             Client::VsCode(gallery) => Some(gallery),
+            Client::Zed(_) => None,
         }
     }
 }
@@ -358,7 +375,7 @@ impl Stores {
 
     /// Add Store's probe: the kind whose protocol the URL answers; None when it answers none.
     pub fn probe(url: &str, product_version: &str) -> Option<Probe> {
-        let kinds = [StoreKind::VsCode];
+        let kinds = [StoreKind::VsCode, StoreKind::Zed];
         kinds.into_iter().find_map(|kind| {
             let store = Store { id: String::new(), name: String::new(), kind, url: url.into(), enabled: true, verify: kind.default_verify(), origin: Origin::User };
             store.client(product_version).probe().map(|signs| Probe { kind, signs })
@@ -507,13 +524,17 @@ impl Stores {
     /// `installable_extension` in `store`, else in the first enabled store that has the extension.
     pub fn installable_extension(&self, id: &str, version: Option<&str>, pre_release: bool, store: Option<&str>) -> anyhow::Result<GalleryExtension> {
         let mut last_error = None;
+        let skip_zed = store.is_none() && zed::zed_id(id).is_none();
         for store in self.stores_for(id, store)? {
+            if skip_zed && store.kind == StoreKind::Zed {
+                continue;
+            }
             match store.client(&self.product_version).installable(id, version, pre_release) {
                 Ok(extension) => return Ok(extension),
                 Err(error) => last_error = Some(error),
             }
         }
-        Err(last_error.expect("one store was asked"))
+        Err(last_error.unwrap_or_else(|| anyhow::anyhow!("The extension '{id}' cannot be installed because it was not found.")))
     }
 
     /// `getAllDepsAndPackExtensions` in `store`, else in the first enabled store: what an install brings along.
@@ -671,6 +692,7 @@ fn added_store(entry: &Value, origin: Origin) -> Result<Store, String> {
         let name = text(entry, "name")?.unwrap_or(id);
         let enabled = flag(entry, "enabled")?.unwrap_or(true);
         let verify = verify(entry)?.unwrap_or(kind.default_verify());
+        check_verification(kind, verify)?;
         Ok(Store { id: id.into(), name: name.into(), kind, url, enabled, verify, origin })
     };
     fields().map_err(|reason| format!("The store '{id}' is ignored: {reason}"))
@@ -692,6 +714,10 @@ fn changed_store(product: &Store, entry: &Value) -> (Store, Option<String>) {
                 store.origin = Origin::User;
             }
         }
+        // An exception for a pinned source catalog must never carry over to another endpoint or protocol.
+        if product.url == zed::CATALOG_URL && (store.url != product.url || store.kind != product.kind) {
+            store.verify = store.kind.default_verify();
+        }
         if let Some(name) = text(entry, "name")? {
             store.name = name.into();
         }
@@ -701,7 +727,7 @@ fn changed_store(product: &Store, entry: &Value) -> (Store, Option<String>) {
         if let Some(verify) = verify(entry)? {
             store.verify = verify;
         }
-        Ok(())
+        check_verification(store.kind, store.verify)
     };
     match changes() {
         Ok(()) => (store, None),
@@ -709,8 +735,15 @@ fn changed_store(product: &Store, entry: &Value) -> (Store, Option<String>) {
     }
 }
 
+fn check_verification(kind: StoreKind, verify: Verify) -> Result<(), String> {
+    if kind == StoreKind::Zed && verify != Verify::None {
+        return Err("Zed packages are unsigned. Set 'verify' to 'none' to allow them.".into());
+    }
+    Ok(())
+}
+
 fn kind(kind: &Value) -> Result<StoreKind, String> {
-    kind.as_str().and_then(StoreKind::parse).ok_or_else(|| "its type must be \"vscode\".".to_owned())
+    kind.as_str().and_then(StoreKind::parse).ok_or_else(|| "its type must be \"vscode\" or \"zed\".".to_owned())
 }
 
 fn text<'a>(entry: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
@@ -824,6 +857,9 @@ pub struct Asset {
 /// `IGalleryExtension`, with the store it came from.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GalleryExtension {
+    pub store_kind: StoreKind,
+    pub authors: Vec<String>,
+    pub provides: Vec<String>,
     pub id: String,
     pub uuid: String,
     pub name: String,

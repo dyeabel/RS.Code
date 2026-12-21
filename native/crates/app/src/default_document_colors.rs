@@ -29,7 +29,8 @@ pub fn compute_default_document_colors(lines: &[String]) -> Vec<ColorInformation
     let text = lines.join("\n");
     let [initial, rgb_regex, rgba_regex, hsl_regex, hsla_regex] = &*REGEXES;
     let mut result = Vec::new();
-    // The line and its start carry from match to match: counting them from the text's start for each match was quadratic.
+    // The line and the column carry from match to match: counting them from the text's or the line's start for each
+    // match was quadratic.
     let mut at = LineCursor::default();
     for captures in initial.captures_iter(&text) {
         // `initialMatch.filter(captureGroup => captureGroup !== undefined)`: the match, the scheme, the parameters.
@@ -61,19 +62,22 @@ fn round_byte(channel: f32) -> f64 {
 struct LineCursor {
     scanned: usize,
     line: usize,
-    line_start: usize,
+    column: usize,
 }
 
 impl LineCursor {
     /// The position of `byte`, at or after the last one asked for.
     fn position(&mut self, text: &str, byte: usize) -> Position {
         let between = &text[self.scanned..byte];
-        self.line += between.matches('\n').count();
-        if let Some(index) = between.rfind('\n') {
-            self.line_start = self.scanned + index + 1;
+        match between.rfind('\n') {
+            Some(index) => {
+                self.line += between.matches('\n').count();
+                self.column = between[index + 1..].chars().count();
+            }
+            None => self.column += between.chars().count(),
         }
         self.scanned = byte;
-        Position::new(self.line, text[self.line_start..byte].chars().count())
+        Position::new(self.line, self.column)
     }
 }
 

@@ -89,8 +89,12 @@ fn many_colors_take_their_positions_in_one_pass() {
         .collect();
     let found = compute_default_document_colors(&lines);
     let text = lines.join("\n");
+    let mut line_starts = vec![0];
+    for line in &lines {
+        line_starts.push(line_starts.last().unwrap() + line.len() + 1);
+    }
     let naive = |line: usize, column: usize| {
-        let byte: usize = lines[..line].iter().map(|line| line.len() + 1).sum::<usize>() + lines[line].char_indices().nth(column).map_or(lines[line].len(), |(byte, _)| byte);
+        let byte = line_starts[line] + lines[line].char_indices().nth(column).map_or(lines[line].len(), |(byte, _)| byte);
         assert!(text.is_char_boundary(byte));
         byte
     };
@@ -102,4 +106,21 @@ fn many_colors_take_their_positions_in_one_pass() {
     }
     assert_eq!(found[2].start, Position::new(1, 4), "after two multi-byte chars, a space and a quote");
     assert_eq!(found[3].start, Position::new(2, 0), "an rgb() across a line break starts on its first line");
+}
+
+/// A minified stylesheet: thousands of colors on one line take the columns counted from the line's start, also after
+/// multi-byte chars between them.
+#[test]
+fn many_colors_on_one_line_take_their_columns_in_one_pass() {
+    let line = "a{color: #f00;b:rgb(1, 2, 3)}\u{e9}\u{1F600} ".repeat(2_500);
+    let found = compute_default_document_colors(std::slice::from_ref(&line));
+    assert_eq!(found.len(), 5_000);
+    let chars: Vec<char> = line.chars().collect();
+    for color in &found {
+        assert_eq!(color.start.line, 0);
+        let rest: String = chars[color.start.column..].iter().take(4).collect();
+        assert!(rest.starts_with('#') || rest.starts_with("rgb("), "{rest:?} at column {}", color.start.column);
+        assert_eq!(color.end.column - color.start.column, if rest.starts_with('#') { 4 } else { 12 });
+    }
+    assert_eq!((found[2].start.column, found[3].start.column), (41, 48), "after the first group's 32 chars");
 }

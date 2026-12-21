@@ -364,7 +364,9 @@ fn an_opened_or_recent_folder_with_a_trailing_separator_is_sanitized(cx: &mut Te
     }
     assert_eq!(window_folders(cx).len(), 2, "one window on the folder");
     let recent = json!({ "folderUri": crate::uri::Uri::file(&dir.join("project").join("").to_string_lossy()).to_string(false) });
-    assert_eq!(super::recent_openable(&recent).path().as_os_str(), dir.join("project").as_os_str());
+    // The `fsPath` of the stored URI: Windows reads the drive letter back in lower case (windows_state.rs `scratch`).
+    let stored = PathBuf::from(crate::uri::Uri::file(&dir.join("project").to_string_lossy()).fs_path());
+    assert_eq!(super::recent_openable(&recent).path().as_os_str(), stored.as_os_str());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

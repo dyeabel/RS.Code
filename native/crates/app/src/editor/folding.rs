@@ -312,6 +312,12 @@ pub(crate) fn marker_regex(pattern: &str, flags: &str) -> Result<onig::Regex, on
     if flags.contains('i') {
         options |= onig::RegexOptions::REGEX_OPTION_IGNORECASE;
     }
+    // Without `m`, JavaScript's `^` and `$` anchor the whole text, where Ruby syntax's anchor any line. SINGLELINE reads
+    // them as JavaScript does, so a search for `^...` (an indentation rule, on each typed char) tries the text's start
+    // alone instead of every offset of a long line.
+    if !flags.contains('m') {
+        options |= onig::RegexOptions::REGEX_OPTION_SINGLELINE;
+    }
     onig::Regex::with_options(&literal_class_hyphens(pattern), options, onig::Syntax::default())
 }
 

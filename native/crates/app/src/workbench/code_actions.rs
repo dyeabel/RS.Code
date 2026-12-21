@@ -1299,16 +1299,8 @@ fn selection_unless_whitespace_enclosed(editor: &OpenEditor, trigger: &Trigger, 
     let line = &document.lines[selection.head.line];
     let column = selection.head.column;
     let mut chars = line.chars().skip(column.saturating_sub(1));
-    let (before, at) = match column {
-        0 => (None, chars.next()),
-        _ => (chars.next(), chars.next()),
-    };
-    let enclosed = match (before, at) {
-        (None, None) => true,
-        (None, Some(at)) => at.is_whitespace(),
-        (Some(before), None) => before.is_whitespace(),
-        (Some(before), Some(at)) => before.is_whitespace() && at.is_whitespace(),
-    };
+    let before = if column == 0 { None } else { chars.next() };
+    let enclosed = before.is_none_or(char::is_whitespace) && chars.next().is_none_or(char::is_whitespace);
     (!enclosed).then_some(selection)
 }
 

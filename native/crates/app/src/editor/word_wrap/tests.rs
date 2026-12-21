@@ -530,7 +530,7 @@ fn a_wrapped_segment_past_the_last_token_keeps_a_minimap_run() {
     let mut group = editor(&text, 10);
     let editor = group.active_mut().unwrap();
     let red = [200, 0, 0];
-    let (shown, runs) = editor.view_line_minimap_data(2, vec![(8, red)]);
+    let (shown, runs) = editor.view_line_minimap_data(2, vec![(8, red)], usize::MAX);
     assert_eq!(shown, "x".repeat(10));
     assert_eq!(runs, vec![(10, red)]);
 }

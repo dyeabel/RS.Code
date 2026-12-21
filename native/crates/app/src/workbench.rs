@@ -1304,6 +1304,7 @@ impl Workbench {
             workbench.save_editor_part_state();
             workbench.save_pending_comments();
             workbench.persist_terminal_state();
+            workbench.flush_environment_collections();
             workbench.store_editor_resolver_cache();
             workbench.store_active_side_bar_container();
             workbench.save_named_layout_on_shutdown();
@@ -1312,6 +1313,7 @@ impl Workbench {
         .detach();
         cx.on_release(|workbench, cx| {
             workbench.extension_locks.dispose(cx);
+            workbench.flush_environment_collections();
             workbench.store_explorer_view_state();
             workbench.store_scm_repositories_view_state();
             workbench.store_scm_view_state();

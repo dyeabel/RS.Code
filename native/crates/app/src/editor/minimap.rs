@@ -645,9 +645,10 @@ pub fn drawn_chars(info: &MinimapLayoutInfo) -> usize {
     info.canvas_inner_width as usize / (BASE_CHAR_WIDTH * info.scale).max(1) + 2
 }
 
-/// `text` up to its `max_chars`th char and the runs that color that part.
+/// `text` up to its `max_chars`th char and the runs that color that part, also when the text came cut already
+/// (`view_line_text_prefix`) with the whole line's runs.
 fn drawn_prefix<'a>(text: std::borrow::Cow<'a, str>, mut runs: Vec<(usize, [u8; 3])>, max_chars: usize) -> (std::borrow::Cow<'a, str>, Vec<(usize, [u8; 3])>) {
-    let Some((byte, _)) = text.char_indices().nth(max_chars) else { return (text, runs) };
+    let byte = text.char_indices().nth(max_chars).map_or(text.len(), |(byte, _)| byte);
     if let Some(index) = runs.iter().position(|(end, _)| *end >= byte) {
         runs.truncate(index + 1);
         runs[index].0 = byte;
@@ -1010,5 +1011,10 @@ mod tests {
         let (kept, kept_runs) = &rendered.lines[0].0;
         assert!(kept.chars().count() <= drawn_chars(&info) && long.starts_with(kept.as_str()), "{} chars kept", kept.chars().count());
         assert_eq!(kept_runs.last().map(|run| run.0), Some(kept.len()));
+        // `view_line_minimap_data` gives the text cut already, with the whole line's runs.
+        let cut = &long[..long.char_indices().nth(drawn_chars(&info)).unwrap().0];
+        let from_cut = render_lines(&info, &layout, &renderer, &colors, 4, None, |_| (std::borrow::Cow::Borrowed(cut), runs.clone()));
+        assert!(from_cut.image.data == whole.data);
+        assert_eq!(&from_cut.lines[0].0, &rendered.lines[0].0, "the same text and runs are kept");
     }
 }

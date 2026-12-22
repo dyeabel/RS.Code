@@ -104,6 +104,19 @@ impl UserExtensions {
     /// extension and version it names. The same version already installed only gets the store's metadata.
     pub fn install_gallery(&self, package: &Path, gallery: &GalleryExtension) -> anyhow::Result<ScannedExtension> {
         match gallery.store_kind {
+            StoreKind::Static => {
+                let (archive, manifest) = crate::stores::static_registry::checked_archive(
+                    std::fs::read(package)?,
+                    gallery,
+                )?;
+                self.install(&manifest, Some(gallery), |temp| {
+                    archive.extract("extension", temp)?;
+                    let extracted: Value =
+                        serde_json::from_slice(&std::fs::read(temp.join("package.json"))?)?;
+                    anyhow::ensure!(extracted == manifest, "Conflicting package manifests");
+                    Ok(())
+                })
+            }
             StoreKind::VsCode => {
                 let (archive, manifest) = read_vsix(package)?;
                 self.install(&manifest, Some(gallery), |temp| archive.extract("extension", temp))
@@ -126,6 +139,8 @@ impl UserExtensions {
 
     /// `fill` writes the extension's files into the temporary folder that becomes its location.
     fn install(&self, manifest: &Value, gallery: Option<&GalleryExtension>, fill: impl FnOnce(&Path) -> anyhow::Result<()>) -> anyhow::Result<ScannedExtension> {
+        crate::scan::validate_wasm_entry(manifest)?;
+        crate::stores::static_registry::check_engine(manifest, &self.product_version)?;
         let id = gallery_extension_id(manifest);
         let version = manifest["version"].as_str().unwrap_or_default();
         if let Some(gallery) = gallery
@@ -133,12 +148,20 @@ impl UserExtensions {
         {
             bail!("Cannot install '{}' extension because of manifest mismatch with Marketplace", gallery.id);
         }
+        if manifest["engines"].get("rscode").is_some() {
+            validate_extension_manifest(&self.product_version, None, manifest, false).map_err(anyhow::Error::msg)?;
+        }
         if let Some(engine) = manifest["engines"]["vscode"].as_str().filter(|engine| !engine.is_empty())
             && !is_engine_valid(engine, &self.product_version, None)
         {
             bail!("Unable to install extension '{id}' as it is not compatible with {} '{}'.", crate::product_name(), self.product_version);
         }
-        let key = gallery.map_or_else(|| format!("{id}-{version}"), extension_key);
+        let mut key = gallery.map_or_else(|| format!("{id}-{version}"), extension_key);
+        // Activate a fresh verified directory only after extraction succeeds. Other profiles may
+        // still reference the same id/version from a different source or a local VSIX.
+        if gallery.is_some_and(|g| g.store_kind == StoreKind::Static) {
+            key.push_str(&format!("-registry-{}", unique_suffix()));
+        }
         // The folder name comes from the VSIX: a `/` or `..` in `name` or `version` would reach outside the folder.
         if !is_folder_name(&key) {
             bail!("VSIX invalid: '{key}' is not a valid extension folder name.");
@@ -185,6 +208,9 @@ impl UserExtensions {
                 if !gallery.store.is_empty() {
                     metadata.insert(STORE_KEY.into(), json!(gallery.store));
                 }
+                if gallery.store_kind == StoreKind::Static {
+                    metadata.insert("registrySource".into(), json!(gallery.publisher_authority.as_ref().context("Missing registry identity")?));
+                }
                 metadata.insert("targetPlatform".into(), json!(gallery.target_platform));
                 metadata.insert("updated".into(), json!(existing.is_some()));
                 metadata.insert("private".into(), json!(gallery.private));
@@ -196,11 +222,17 @@ impl UserExtensions {
                 let installed = existing.is_some_and(|existing| existing["version"] == version);
                 // An obsolete folder no longer has a profile recording its source. Re-extract unsigned packages.
                 let zed = gallery.store_kind == StoreKind::Zed || zed_manifest::is_package(&location);
-                if zed && location.exists() && self.entries_in_profiles().iter().any(|entry| self.entry_location(entry) == location && entry["metadata"][STORE_KEY] != gallery.store) {
+                let registry = gallery.store_kind == StoreKind::Static;
+                if location.exists() && self.entries_in_profiles().iter().any(|entry| {
+                    self.entry_location(entry) == location && ((zed && entry["metadata"][STORE_KEY] != gallery.store)
+                        || entry["metadata"].get("registrySource") != metadata.get("registrySource"))
+                }) {
                     bail!("Cannot replace '{id}' while another store supplies this version in a profile.");
                 }
                 self.unset_for_removal(&key)?;
-                if !(was_removed && !zed || installed) || !is_extension_folder(&location) {
+                if !(was_removed && !zed && !registry || installed)
+                    || !is_extension_folder(&location)
+                {
                     if location.exists() {
                         delete_folder(&location)?;
                     }
@@ -380,7 +412,9 @@ impl UserExtensions {
     /// A user extension as `toExtensionDescription` makes it, after `validateExtensionManifest`.
     fn scan_valid(&self, location: &Path, profile_metadata: &Value) -> anyhow::Result<ScannedExtension> {
         let mut extension = scan_extension(location, false)?;
+        crate::stores::static_registry::check_engine(&extension.description, &self.product_version)?;
         let description = Arc::make_mut(&mut extension.description).as_object_mut().expect("package.json is an object");
+        description.remove("registrySource");
         let mut metadata = description.remove("__metadata").unwrap_or(json!({}));
         if let (Some(metadata), Some(profile)) = (metadata.as_object_mut(), profile_metadata.as_object()) {
             metadata.extend(profile.clone());
@@ -398,6 +432,9 @@ impl UserExtensions {
         }
         if let Some(platform) = metadata["targetPlatform"].as_str() {
             description["targetPlatform"] = json!(platform);
+        }
+        if let Some(source) = profile_metadata["registrySource"].as_str() {
+            description["registrySource"] = json!(source);
         }
         if let Some(store) = metadata[STORE_KEY].as_str() {
             description[STORE_KEY] = json!(store);

@@ -33,6 +33,10 @@ const ZIP64_EXTENDED_INFORMATION: u16 = 0x0001;
 pub(crate) const MAX_READ_SIZE: usize = 64 << 20;
 
 impl Archive {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub fn open(bytes: Vec<u8>) -> anyhow::Result<Archive> {
         // The end record is 22 bytes plus a comment of at most 65535.
         let search_from = bytes.len().saturating_sub(22 + 0xFFFF);

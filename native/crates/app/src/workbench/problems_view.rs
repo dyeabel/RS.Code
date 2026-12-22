@@ -566,12 +566,17 @@ impl Workbench {
 
     /// A click on a marker or related information row: selects it and opens its range, beside the active group with
     /// Ctrl, Cmd or Alt held (listService.ts `onPointer` `sideBySide`).
-    fn problems_row_clicked(&mut self, row: Row, modifiers: gpui::Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+    fn problems_row_clicked(&mut self, row: Row, event: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.modifiers();
         if self.problems_selection_click(&row, modifiers, cx) {
             return;
         }
         self.select_problems_row(Some(row), cx);
         self.open_problems_row(modifiers.control || modifiers.platform || modifiers.alt, window, cx);
+        // listService.ts `onPointer`: a preview from a single click leaves the view focused.
+        if event.click_count() == 1 && !event.is_keyboard() && !self.modal_group_open() {
+            window.focus(&self.problems_focus, cx);
+        }
     }
 
     /// markersView.ts `onContextMenu` (rscode#451): the right-clicked row takes the focus (and the selection unless
@@ -1101,7 +1106,7 @@ impl Workbench {
                 }
             }))
             .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {
-                workbench.problems_row_clicked(Row::Marker(selected_key.0.clone(), selected_key.1), event.modifiers(), window, cx);
+                workbench.problems_row_clicked(Row::Marker(selected_key.0.clone(), selected_key.1), event, window, cx);
             }))
     }
 
@@ -1134,7 +1139,7 @@ impl Workbench {
                 }
             }))
             .on_click(cx.listener(move |workbench, event: &gpui::ClickEvent, window, cx| {
-                workbench.problems_row_clicked(row.clone(), event.modifiers(), window, cx);
+                workbench.problems_row_clicked(row.clone(), event, window, cx);
             }))
     }
 }
@@ -1213,6 +1218,8 @@ mod tests {
         use crate::workbench::goto_symbol::tests::{open, run};
         let (workbench, cx, _, _) = open(cx, "problems-selection", "one\ntwo\n");
         let resource = workbench.update(cx, |workbench, cx| {
+            workbench.set_default_keybindings(crate::keybindings::default_keybindings(&[]).into_iter().filter(|item| item.command == "problems.action.copy").collect());
+            workbench.set_user_keybindings(Vec::new());
             let resource = workbench.editors.active().unwrap().document().uri_string();
             let marker = |line: usize| json!({ "severity": ERROR, "message": "bad", "startLineNumber": line, "startColumn": 1, "endLineNumber": line, "endColumn": 2 });
             workbench.diagnostics.service.change_one("test", &resource, &[marker(1), marker(2)], false);
@@ -1224,7 +1231,12 @@ mod tests {
         assert_eq!(selected(cx), Some(Row::Marker(resource.clone(), 0)));
         cx.simulate_keystrokes("down");
         assert_eq!(selected(cx), Some(Row::Marker(resource.clone(), 1)));
-        run(&workbench, cx, "problems.action.copy");
+        let click = |click_count| gpui::ClickEvent::Mouse(gpui::MouseClickEvent { up: gpui::MouseUpEvent { click_count, ..Default::default() }, ..Default::default() });
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.problems_row_clicked(Row::Marker(resource.clone(), 1), &click(1), window, cx);
+            assert!(workbench.problems_focus.is_focused(window), "a single click keeps Problems focused");
+        });
+        cx.simulate_keystrokes("secondary-c");
         let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
         assert!(copied.starts_with("[{\n\t\"resource\": \"") && copied.contains("\t\"startLineNumber\": 2,\n"), "{copied}");
         cx.simulate_keystrokes("up up");
@@ -1234,8 +1246,13 @@ mod tests {
         cx.simulate_keystrokes("enter down");
         cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
-        let cursor = workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().selection().head);
-        assert_eq!(cursor, crate::editor::Position::new(1, 0), "Enter opens the selected marker");
+        workbench.update_in(cx, |workbench, window, cx| {
+            assert!(workbench.editor_focus.is_focused(window), "Enter focuses the editor");
+            assert_eq!(workbench.editors.active().unwrap().selection().head, crate::editor::Position::new(1, 0), "Enter opens the selected marker");
+            window.focus(&workbench.problems_focus, cx);
+            workbench.problems_row_clicked(Row::Marker(resource, 1), &click(2), window, cx);
+            assert!(workbench.editor_focus.is_focused(window), "a double click focuses the editor");
+        });
     }
 
     /// markersView.ts `multipleSelectionSupport`: Shift+Down and Cmd+click select several markers, Copy takes them

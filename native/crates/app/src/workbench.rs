@@ -23,6 +23,7 @@ pub(crate) mod auxiliary_windows;
 mod history_actions;
 mod configuration_resolver;
 mod context_menu;
+mod menu_hide;
 mod appearance_customization;
 pub mod custom_editors;
 mod call_stack_menu;
@@ -326,6 +327,7 @@ mod workspace_editing;
 mod workspace_trust_editor;
 mod workspace_trust_view;
 mod workspace_watcher;
+mod rscode_wasm;
 mod zed_code;
 
 use std::cell::Cell;
@@ -339,7 +341,7 @@ use config::service::Settings;
 use config::workspace::Workspace;
 use storage::Storage;
 
-use gpui::{ClickEvent, Context, Div, DragMoveEvent, ExternalPaths, FocusHandle, FontFeatures, FontWeight, MouseButton, MouseDownEvent, Rgba, Stateful, Task, Window, canvas, div, point, prelude::*, px, rgb, svg, transparent_black};
+use gpui::{ClickEvent, Context, Div, DragMoveEvent, ExternalPaths, FocusHandle, FontFeatures, FontWeight, MouseButton, MouseDownEvent, MouseUpEvent, Rgba, Stateful, Task, Window, canvas, div, point, prelude::*, px, rgb, svg, transparent_black};
 use serde_json::Value;
 
 use crate::commands::Commands;
@@ -601,6 +603,10 @@ pub struct Workbench {
     /// `contributes.commands` icons, for the view toolbars.
     pub command_icons: HashMap<String, crate::menus::CommandIcon>,
     pub submenu_icons: HashMap<crate::menus::MenuId, crate::menus::CommandIcon>,
+    /// `MenuId.id` of the contributed submenus, which a toolbar hides them by.
+    pub submenu_ids: HashMap<crate::menus::MenuId, String>,
+    /// `PersistedMenuHideState._data`: the toolbar items by menu whose hidden state is not their default.
+    hidden_commands: serde_json::Map<String, Value>,
     webview_views: webview_views::WebviewViews,
     pub extensions_viewlet: extensions_view::ExtensionsViewlet,
     pub extension_editors: Vec<extension_editor::ExtensionEditor>,
@@ -684,6 +690,7 @@ pub struct Workbench {
     /// The panes of moved views, built with `&mut self` before a container draws them.
     moved_view_panes: std::cell::RefCell<Vec<view_panes::ViewPane>>,
     pub workspace_trust: crate::workspace_trust::WorkspaceTrust,
+    rscode_wasm: Vec<rscode_wasm::Running>,
     pub(crate) zed_code: zed_code::ZedCode,
     /// fileCommands.ts `globalResourceToCompare`, set by Select for Compare (`resourceSelectedForCompare`).
     resource_to_compare: Option<crate::diff_editor::Side>,
@@ -716,6 +723,7 @@ pub struct Workbench {
     testing_peek: Option<testing_peek::TestingPeek>,
     multi_diff_layout_logs: Vec<editor_view::multi_diff_editor_view::MultiDiffLayoutLog>,
     multi_diff_sash: editor_view::multi_diff_editor_view::MultiDiffSash,
+    diff_sash: editor_view::diff_sash::DiffSash,
 }
 
 impl Render for Workbench {
@@ -1058,6 +1066,8 @@ impl Workbench {
             github_clients: Default::default(),
             command_icons: HashMap::new(),
             submenu_icons: HashMap::new(),
+            submenu_ids: HashMap::new(),
+            hidden_commands: Default::default(),
             webview_views: Default::default(),
             extensions_viewlet: extensions_view::ExtensionsViewlet::new(cx),
             extension_editors: Vec::new(),
@@ -1113,6 +1123,7 @@ impl Workbench {
             generated_panes: HashMap::new(),
             moved_view_panes: Default::default(),
             workspace_trust: Default::default(),
+            rscode_wasm: Vec::new(),
             zed_code: Default::default(),
             resource_to_compare: None,
             clipboard_compare_count: 0,
@@ -1137,6 +1148,7 @@ impl Workbench {
             testing_peek: None,
             multi_diff_layout_logs: Vec::new(),
             multi_diff_sash: Default::default(),
+            diff_sash: Default::default(),
         };
         crate::main_thread_commands::register_commands_documentation(&mut workbench);
         workbench.editors.disposed.settings = Some(workbench.settings.clone());
@@ -1361,13 +1373,14 @@ impl Workbench {
     }
 
     /// Switches to the profile's and the application's storage and reads the command history, the quick input
-    /// position and the notification filters from them.
+    /// position, the notification filters and the hidden toolbar items from them.
     pub fn restore_profile_state(&mut self, profile: Arc<Mutex<Storage>>, application: Arc<Mutex<Storage>>) {
         self.profile_storage = profile;
         self.application_storage = application;
         self.load_command_history();
         self.load_quick_input_view_state();
         self.load_notification_filters();
+        self.load_hidden_commands();
         self.leave_moved_side_bar_container();
     }
 
@@ -1667,8 +1680,6 @@ impl Workbench {
         });
         // On macOS a right-click or a Cmd+click on the title shows the title's own menu (titlebarPart.ts).
         let title = title
-            .relative()
-            .child(output_view::bounds_tracker(self.menubar_focus.center_bounds.clone()))
             // Windows hit-tests the drag area before any listener runs: the command center blocks it.
             .when(OS == Os::Windows && command_center_visible, |title| title.occlude())
             .on_mouse_down(MouseButton::Right, cx.listener(|workbench, event: &MouseDownEvent, window, cx| {
@@ -1814,8 +1825,6 @@ impl Workbench {
             .flex_grow(1.)
             .flex_basis(px(0.))
             .pt(px(7.5 - lift))
-            // On Windows and in a frameless Linux window the toolbar ends at the window controls.
-            .pr(px(if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. }))
             .opacity(opacity)
             .flex()
             .justify_end()
@@ -1829,9 +1838,31 @@ impl Workbench {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(!compact, |actions| actions.children(self.update_title_bar_entry(update_bar, !auxiliary, cx)))
                     .child(title_bar_toolbar(actions_bar, div().flex().gap(px(4.)).children(actions), cx)),
-            );
+            )
+            // On Windows and in a frameless Linux window the toolbar ends at the window controls. A child, not
+            // padding: with the 0 flex basis a padding is the area's floor, so the right area would take that much
+            // more than the left and push the center off the middle (titlebarpart.css gives both 20%).
+            .child(div().flex_none().w(px(if OS == Os::Windows || linux_controls { 138. + 12. } else { 12. })));
         // titlebarPart.ts `updateStyles`: an auxiliary title bar keeps `titleBar.border` under the modern UI.
         let border = self.theme.color("titleBar.border").filter(|_| auxiliary);
+        // Fork: on Linux too, where the titles that do not fit went into the overflow menu before upstream had one.
+        let left = if OS != Os::Macintosh && !auxiliary && command_center_visible {
+            let workbench = cx.entity();
+            let min_width = self.title_bar_left_min_width(window);
+            let menu_context = context.into_inner();
+            // Use the actual flex allocation before the center toolbar, including the space its navigation buttons
+            // and the right-side controls take. The menu titles must not set the left area's intrinsic width.
+            gpui::container_query(move |size, window, cx| {
+                workbench.update(cx, |workbench, cx| {
+                    workbench.title_bar_left(false, foreground, menu_context.as_ref(), Some(size.width), window, cx).w_full().h_full().opacity(opacity)
+                })
+            })
+            .flex_grow(1.).flex_basis(px(0.)).min_w(min_width).h_full().into_any_element()
+        } else if OS != Os::Macintosh {
+            self.title_bar_left(auxiliary, foreground, global_context, None, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity).into_any_element()
+        } else {
+            div().flex_grow(1.).flex_basis(px(0.)).into_any_element()
+        };
         div()
             .debug_selector(|| "titlebar".into())
             .relative()
@@ -1842,10 +1873,7 @@ impl Workbench {
             .when_some(border, |bar, border| bar.border_b_1().border_color(border))
             // titlebarPart.ts `createContentArea` off macOS: the app icon and the custom menu bar (`title_bar_left`)
             // in the growing left area; on macOS an empty area of the same weight keeps the center centered.
-            .map(|bar| match OS != Os::Macintosh {
-                true => bar.child(self.title_bar_left(auxiliary, foreground, global_context, window, cx).flex_grow(1.).flex_basis(px(0.)).h_full().opacity(opacity)),
-                false => bar.child(div().flex_grow(1.).flex_basis(px(0.))),
-            })
+            .child(left)
             .child(center)
             .child(right)
             // titlebarPart.ts on Windows: the window controls at the right, and the rest of the bar Windows' caption,
@@ -2174,7 +2202,12 @@ impl Workbench {
         // listWidget.ts: a selected row gets a 1px dotted listSelectionOutline (activeContrastBorder) inside it.
         let selection_outline = self.theme.color("contrastActiveBorder");
         let folder_name = tree.workspace.label();
-        let has_folder_icons = self.file_icons.as_ref().is_some_and(FileIconTheme::has_folder_icons);
+        let file_icons = self.file_icons.as_ref();
+        let has_file_icons = file_icons.is_some_and(FileIconTheme::has_file_icons);
+        let has_folder_icons = file_icons.is_some_and(FileIconTheme::has_folder_icons);
+        let hide_arrows = file_icons.is_some_and(|theme| theme.hides_explorer_arrows);
+        let tree_indent = self.tree_indent();
+        let nest_offset = if has_file_icons && (hide_arrows || !has_folder_icons) { (22. - tree_indent).max(0.) } else { 0. };
         let active: Vec<usize> = tree_rows.iter().enumerate().filter(|(_, row)| tree.focused.as_ref() == Some(&row.path) || tree.selected.contains(&row.path)).map(|(index, _)| index).collect();
         let guides = self.tree_guides(list_scroll::ListId::Explorer, tree_rows.iter().map(|row| row.depth).collect(), &active, window);
         // abstractTree.ts `AbstractFindController`: its 30px paddingTop keeps the sticky rows away while find is open.
@@ -2191,7 +2224,8 @@ impl Workbench {
         }
         // abstractTree.ts `StickyScrollWidget` toggles only `focused` on its rows, never `selected`.
         let mut render_row = |(index, row): (usize, crate::explorer::Row), sticky: bool| {
-            let row_guides = guides.row(index, 0.);
+            // tree.css `.hide-arrows .monaco-tl-indent` starts at 12px instead of 16px.
+            let row_guides = guides.row(index, if hide_arrows { -4. } else { 0. });
             let twistie = match (row.is_dir || row.has_nests, row.expanded) {
                 (true, true) => Some("chevron-down"),
                 (true, false) => Some("chevron-right"),
@@ -2220,21 +2254,21 @@ impl Workbench {
             let is_cut = tree.is_cut(&path);
             let is_drop_target = !row.is_new && segment_drop_target.is_none() && drop_target.is_some_and(|target| path.starts_with(target));
             let drag = self.explorer_drag(&path).filter(|_| !is_edited);
-            // views.css align-icons-and-twisties: with file icons and no folder icons a file's empty twistie collapses
-            // to its 8px indent and the icon takes its place, so file and folder names line up.
             // explorerViewer.ts renderInputBox: the icon follows the name while it is typed.
             let icon_path = match self.explorer.edit.as_ref().filter(|_| is_edited) {
                 Some(edit) => PathBuf::from(&edit.input.value),
                 None => path.clone(),
             };
-            let file_icon = self.file_icons.as_ref().and_then(|icons| match is_dir {
+            let file_icon = file_icons.and_then(|icons| match is_dir {
                 true => {
                     let folder = FolderIcon { path: &path, is_root: tree.is_root(&path), expanded: row.expanded };
                     icons.folder_icon(folder, self.theme.kind, 13., label_line, foreground)
                 }
                 false => icons.file_icon(&icon_path, self.languages.language_of(&icon_path, ""), self.theme.kind, 13., label_line, foreground),
             });
-            let indent = self.tree_indent() * (row.depth - 1) as f32;
+            // views.css aligns file icons with twisties, but explorerViewer.ts forces a twistie on nest parents.
+            let hide_twistie = !row.has_nests && (hide_arrows || (!is_dir && has_file_icons && !has_folder_icons));
+            let indent = tree_indent * (row.depth - 1) as f32 + if row.is_nested { nest_offset } else { 0. };
             // explorerViewer.ts passes `explorer.decorations` as the label's `fileDecorations`.
             let decoration = self.file_decoration(&path, is_dir);
             let decoration_color = self.decoration_color(decoration.as_ref(), self.setting("explorer.decorations.colors") != Value::Bool(false));
@@ -2279,20 +2313,21 @@ impl Workbench {
                 .rounded(px(4.))
                 // list.css `.monaco-list-row:hover:not(.selected):not(.focused)`.
                 .when(!is_focused && !is_selected && !sticky, |row| row.hover(|row| row.bg(self.color("list.hoverBackground"))))
-                .map(|row| match (file_icon, twistie.is_some() || has_folder_icons) {
-                    (Some(icon), false) => row.pl(px(8. + indent)).child(icon.self_start()).child(div().self_start().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ml(px(6.)).line_height(px(label_line)).child(name)),
-                    // monaco-tl-twistie: 3px row inset, 8px base indent plus 8px per level, a 16px icon, 6px before the label.
-                    (icon, _) => {
-                        let label_margin = if icon.is_some() { 6. } else { 3. };
-                        row.pl(px(11. + indent))
+                .map(|row| {
+                    let label = div().self_start().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().line_height(px(label_line)).child(name);
+                    if hide_twistie {
+                        return row.pl(px(8. + indent)).children(file_icon.map(|icon| icon.self_start().mr(px(6.)))).child(label);
+                    }
+                    // monaco-tl-twistie adds a 3px inset to the 8px base indent.
+                    let label_margin = if file_icon.is_some() { 6. } else { 3. };
+                    row.pl(px(11. + indent))
                         .child(match twistie {
                             Some(chevron) if has_nests => twistie_element(chevron).into_any_element(),
                             Some(chevron) => self.icon(chevron, 16., 16., foreground).into_any_element(),
                             None => div().size(px(16.)).flex_none().into_any_element(),
                         })
-                        .children(icon.map(|icon| icon.self_start().ml(px(3.))))
-                            .child(div().self_start().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().ml(px(label_margin)).line_height(px(label_line)).child(name))
-                    }
+                        .children(file_icon.map(|icon| icon.self_start().ml(px(3.))))
+                        .child(label.ml(px(label_margin)))
                 })
                 .children(badge)
                 .children(coverage_bars)
@@ -2353,6 +2388,10 @@ impl Workbench {
                         }
                         workbench.show_explorer_context_menu(Some(&target), event.position, window, cx);
                     }))
+                    .on_mouse_up(MouseButton::Middle, {
+                        let path = path.clone();
+                        cx.listener(move |workbench, _: &MouseUpEvent, window, cx| workbench.explorer_row_middle_clicked(&path, is_dir, window, cx))
+                    })
                     .on_click(cx.listener(move |workbench, event: &ClickEvent, window, cx| {
                         let modifiers = event.modifiers();
                         let mode = workbench.list_click_mode();
@@ -2477,7 +2516,7 @@ impl Workbench {
             Some(_) => (self.color("statusBar.foreground"), self.color("statusBar.background")),
             None => (self.color("statusBar.noFolderForeground"), self.color("statusBar.noFolderBackground")),
         };
-        let matches_shell = self.status_bar_matches_shell(background, window.is_window_active());
+        let matches_shell = self.status_bar_matches_shell(background);
         let duration = std::time::Duration::from_millis(150);
         let (background, moving) = transition::follow(&self.status_bar_background, transition::rgba_values(background), duration, transition::ease_out, !self.is_motion_reduced());
         let background = transition::values_rgba(background);
@@ -2546,10 +2585,9 @@ impl Workbench {
         Some(EdgeCorners { inline, block_end, radii: (f32::max(4., frame - inline), f32::max(4., frame - block_end)) })
     }
 
-    /// statusbarPart.ts `isPaintedWithShellBackground`: the bar, made opaque over the shell, is the shell's color; compact
-    /// density has no gap above the bar to merge with.
-    fn status_bar_matches_shell(&self, background: Rgba, active: bool) -> bool {
-        let shell = self.shell_background(active);
+    /// Use the active shell for statusbarPart.ts `isPaintedWithShellBackground` so focus never changes the inset.
+    fn status_bar_matches_shell(&self, background: Rgba) -> bool {
+        let shell = self.shell_background(true);
         let bytes = |color: Rgba| [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as u8);
         !self.compact_density() && bytes(crate::theme::make_opaque(background, shell)) == bytes(shell)
     }

@@ -237,6 +237,9 @@ fn the_pattern_word_at_a_column_cuts_long_lines() {
     let letters = onig::Regex::new("[a-z]+").unwrap();
     assert_eq!(pattern_word_at(&letters, &"a".repeat(2000), 1500), Some(1001..2000));
     assert_eq!(pattern_word_at(&letters, &"a".repeat(2000), 100), Some(0..601));
+    assert_eq!(pattern_word_at(&letters, &"a".repeat(2000), 2000), Some(1501..2000));
+    let shortened = "é ".repeat(550) + "cat";
+    assert_eq!(pattern_word_at(&letters, &shortened, 1600), None);
 }
 
 /// The window around the cursor of a long line with multi-byte chars: the same as the cut of the whole line's offsets.

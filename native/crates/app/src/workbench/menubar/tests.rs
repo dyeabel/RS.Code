@@ -522,7 +522,7 @@ fn the_pointer_switches_between_open_menus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_toggle_menu_bar_shows_on_alt(cx: &mut TestAppContext) {
     let (workbench, cx) = workbench_with_settings(None, r#"{ "window.menuBarVisibility": "toggle" }"#, cx);
-    let drawn = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| workbench.update(cx, |workbench, cx| workbench.custom_menubar(gpui::rgba(0xffffffff), None, window, cx).is_some()));
+    let drawn = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| workbench.update(cx, |workbench, cx| workbench.custom_menubar(gpui::rgba(0xffffffff), None, None, window, cx).is_some()));
     assert!(!drawn(cx));
     press_alt(cx);
     assert!(drawn(cx));
@@ -543,12 +543,4 @@ fn the_custom_open_recent_menu_lists_the_entries(cx: &mut TestAppContext) {
     let entry = |index: usize, title: &str| MenuAction::Command { id: format!("{OPEN_RECENT_ENTRY}{index}"), title: title.into(), enabled: true, checked: false, alt: None };
     let recent = vec![entry(0, "/a"), MenuAction::Separator, entry(1, "/b.txt"), MenuAction::Separator, more];
     assert_eq!(file, [MenuAction::Submenu { title: "Open &&Recent".into(), actions: recent, checked: false }]);
-}
-
-/// menubar.ts `updateOverflowAction`: the titles that fit, then fewer to fit the overflow button, else only the button.
-#[test]
-fn the_titles_that_do_not_fit_go_into_the_overflow_menu() {
-    let widths = [40., 40., 70., 50., 35., 40., 60., 50.];
-    let shown = |available: f32| super::overflow_titles_shown(&widths, available);
-    assert_eq!([shown(500.), shown(385.), shown(300.), shown(200.), shown(120.)], [8, 8, 5, 3, 0]);
 }

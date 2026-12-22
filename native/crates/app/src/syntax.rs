@@ -262,24 +262,34 @@ impl Tokenization {
             self.tokenize_for_view(lines, index);
             return token_highlights(&theme.tokens, &lines[index], &self.lines.borrow().tokens[index], tab_size);
         }
-        let brackets = self.brackets(theme, languages, lines);
+        let brackets = self.colored_brackets(theme, languages, lines, index, colorization);
         self.tokenize_for_view(lines, index);
         let tokenized = self.lines.borrow();
         let highlights = token_highlights(&theme.tokens, &lines[index], &tokenized.tokens[index], tab_size);
         let mut expanded = ExpandedOffsets::new(&lines[index], tab_size);
+        let colored: Vec<_> = brackets.into_iter().map(|(range, color)| (expanded.at(range.start)..expanded.at(range.end), color)).collect();
+        overlay_colors(highlights, &colored)
+    }
+
+    /// The brackets of line `index` that take a pair color, each with its color: none with colorization off.
+    /// `getInlineClassName` takes the nesting level, or the level among the same brackets with one color pool each. A
+    /// bracket whose color is undefined leaves the CSS rule invalid: it keeps its token color and is no span of its own.
+    fn colored_brackets(&self, theme: &Theme, languages: &Languages, lines: &[String], index: usize, colorization: BracketPairColorization) -> Vec<(Range<usize>, Hsla)> {
+        if !colorization.enabled {
+            return Vec::new();
+        }
+        let brackets = self.brackets(theme, languages, lines);
         let colors = bracket_colors(theme);
         let unexpected = theme.color("editorBracketHighlight.unexpectedBracket.foreground").map(Hsla::from);
-        let mut colored = Vec::new();
-        for bracket in brackets.line(index) {
-            // An undefined color leaves the CSS rule invalid, so the token color stays.
-            // `getInlineClassName`: the nesting level, or the level among the same brackets with one color pool each.
-            let level = if colorization.independent_color_pool_per_bracket_type { bracket.level_of_type } else { bracket.level };
-            let color = if bracket.invalid { unexpected } else { colors.get((level % 30) as usize % colors.len().max(1)).copied() };
-            if let Some(color) = color {
-                colored.push((expanded.at(bracket.range.start)..expanded.at(bracket.range.end), color));
-            }
-        }
-        overlay_colors(highlights, &colored)
+        brackets
+            .line(index)
+            .into_iter()
+            .filter_map(|bracket| {
+                let level = if colorization.independent_color_pool_per_bracket_type { bracket.level_of_type } else { bracket.level };
+                let color = if bracket.invalid { unexpected } else { colors.get((level % 30) as usize % colors.len().max(1)).copied() };
+                Some((bracket.range, color?))
+            })
+            .collect()
     }
 
     /// The token styles of line `index` without bracket pair colors, as `tokenizeToString` renders code blocks.
@@ -328,7 +338,7 @@ impl Tokenization {
             return starts;
         }
         // A bracket is a span of its own only while it takes its pair color.
-        let brackets = colorization.enabled.then(|| self.brackets(theme, languages, lines));
+        let brackets = self.colored_brackets(theme, languages, lines, index, colorization);
         self.tokenize_for_view(lines, index);
         let tokenized = self.lines.borrow();
         let mut previous = None;
@@ -341,8 +351,8 @@ impl Tokenization {
             previous = Some(style);
             start = token.end;
         }
-        for bracket in brackets.iter().flat_map(|brackets| brackets.line(index)) {
-            starts.extend([bracket.range.start, bracket.range.end]);
+        for (range, _) in brackets {
+            starts.extend([range.start, range.end]);
         }
         starts.retain(|&start| start < lines[index].len() || start == 0);
         starts.sort_unstable();
@@ -1194,6 +1204,11 @@ mod tests {
         let on_starts = fresh.span_starts(&theme, &languages, &lines, 0, shared);
         assert!(on_starts.contains(&2) && on_starts.contains(&3), "{on_starts:?}");
         assert!(off_starts.iter().all(|start| on_starts.contains(start)), "{off_starts:?} {on_starts:?}");
+        // A theme whose bracket colors are all transparent colors no bracket: none is a span of its own either.
+        let mut uncolored = theme.clone();
+        let transparent: serde_json::Map<String, serde_json::Value> = (1..=6).map(|n| (format!("editorBracketHighlight.foreground{n}"), serde_json::json!("#00000000"))).collect();
+        uncolored.set_customizations(&serde_json::Value::Object(transparent), &serde_json::Value::Null);
+        assert_eq!(fresh.span_starts(&uncolored, &languages, &lines, 0, shared), off_starts);
     }
 
     #[test]

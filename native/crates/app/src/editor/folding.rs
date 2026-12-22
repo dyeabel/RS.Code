@@ -312,9 +312,8 @@ pub(crate) fn marker_regex(pattern: &str, flags: &str) -> Result<onig::Regex, on
     if flags.contains('i') {
         options |= onig::RegexOptions::REGEX_OPTION_IGNORECASE;
     }
-    // Fork: without `m`, JavaScript's `^` and `$` anchor the whole text, where Ruby syntax's anchor any line. With
-    // SINGLELINE Oniguruma reads them as JavaScript does, and a search for `^...` (decreaseIndentPattern on each typed
-    // char) tries the text's start alone instead of every offset of a minified file's line.
+    // JavaScript's `^`/`$` without `m` anchor the whole text, Ruby syntax's any line; this also keeps a long line from
+    // being searched at every offset for `^...` (indentation rules run on each typed char).
     if !flags.contains('m') {
         options |= onig::RegexOptions::REGEX_OPTION_SINGLELINE;
     }

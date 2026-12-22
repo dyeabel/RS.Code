@@ -27,7 +27,7 @@ RSCode is VS Code 1.150.0 rebuilt as a native app in Rust on [GPUI](https://www.
 
 ## What this fork changes
 
-The fork's branch is based on the original's `main`, last merged at RSCode 1.151.0.5 (VS Code 1.151.0) and the original's `main` of 21 December 2026. Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
+The fork's branch is based on the original's `main`, last merged at RSCode 1.151.0.5 (VS Code 1.151.0) and the original's `main` of 22 December 2026. Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
 
 **Windows**
 - Fixed the extension host, webviews and extensions not working on Windows.
@@ -56,12 +56,15 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - `editor.bracketPairColorization` is honored: turning it off removes the bracket colors, and `independentColorPoolPerBracketType` gives each kind of bracket its own colors (#1506).
 - `editor.cursorSmoothCaretAnimation` animates the cursor to its new place, as in VS Code (#1475).
 - Mouse buttons 4 and 5 go back and forward (#1436).
+- Go Back returns to the line you left also after Go to Definition inside one file, and extensions hear of that move (#1560).
+- A file link in a hover opens at its line and column (#1567).
+- A file that changes on disk while its diff hides unchanged regions no longer crashes the app (#1558).
 - Moving the pointer over the window no longer draws the editor and the side bar again on every move, which kept the CPU and the GPU busy (#1225).
 - The cursor stops blinking while the window is inactive.
 - Reverting a hunk between the diff panes always writes into the modified file (#531).
 - Long file names in the Explorer are shortened, and a Source Control change's action buttons take no room until the row is hovered or selected, so the status letters stay in one column.
 - The empty editor shows the fork icon as its watermark.
-- In a narrow window the menus that do not fit go into a "…" button, or all of them into the ☰ button.
+- In a narrow window the menus that do not fit go into a "…" button, on Linux too.
 - With the activity bar at the top or bottom, clicking the active view's icon keeps the side bar open, as in VS Code.
 - Ctrl+J moves focus into the panel and back to the editor (#474).
 - The setting inputs in the Settings editor can be clicked and edited.
@@ -83,7 +86,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - Less work after each edit and on every frame in large files: the unicode and unusual line terminator checks, the indent guides and the color decorators no longer copy or rescan the document needlessly, and the extension page no longer rebuilds its theme and styles on each redraw. After an edit, the indent guides are worked out again only from the last non-blank line above it to the first one below it. The unicode highlights are kept per chunk of lines, so an edit reads its own chunk again rather than the whole file, and the unusual line terminator check reads the lines only after LS or PS was read or typed, as VS Code's `mightContainUnusualLineTerminators` does. The default color decorators find a file's colors in one pass with patterns compiled once, where each color counted the lines from the file's start again.
 - Less work each time the side bar draws: the views' shown and hidden state is parsed once per stored value instead of every frame, view ids are looked up without a global lock, and one listing of the Explorer reads each expanded folder's modification time once instead of twice.
 - Each redraw gathers the context keys once per part instead of once per menu, toolbar and title, parses each `when` clause once instead of every frame, and sorts menu items without allocating.
-- Taken early from open pull requests of the original: editor navigation commands (#995); file icons matched by name on Windows (#1249); lighter search results (#1248). The others it took early are in the original now.
+- Taken early from open pull requests of the original: editor navigation commands (#995); file icons matched by name on Windows (#1249). The others it took early are in the original now.
 - Notifications have a solid, frosted background instead of a see-through one.
 
 The full list is in the [commit history](https://github.com/dyeabel/RS.Code/commits/main).

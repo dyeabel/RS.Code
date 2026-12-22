@@ -422,6 +422,7 @@
 			"contribEditorContentMenu"
 		]
 	},
+	"extensionDistribution": {},
 	"extensionStores": [
 		{
 			"id": "open-vsx",

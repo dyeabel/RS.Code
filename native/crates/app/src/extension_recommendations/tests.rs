@@ -61,3 +61,37 @@ fn prompt_names_one_extension_or_its_publishers() {
     assert_eq!(prompt_message(&[one("A", "p"), one("B", "q")]), "Do you want to install the recommended extensions from p and q for this repository?");
     assert_eq!(prompt_message(&[one("A", "p"), one("B", "q"), one("C", "r")]), "Do you want to install the recommended extensions from p, q and others for this repository?");
 }
+
+#[test]
+fn product_distribution_recommends_only_from_the_reviewed_enabled_source() {
+    use exthost::stores::{StoreSettings, Stores};
+    use serde_json::json;
+    let sources = json!([{"id":"test","name":"Test","type":"vscode","url":"https://example.org/gallery"}]);
+    let distribution = json!({"test":{"pub.theme":{"mode":"recommended"},"pub.other":{},"pub.opt":{"mode":"optional"},"pub.local":{"mode":"builtin"}}});
+    let offers = |user: Value| {
+        let settings = StoreSettings { product: Some(&sources), user: Some(&user), ..Default::default() };
+        let (stores, _) = Stores::from_settings(&settings, "1.151.0");
+        product_recommendations(&distribution, &sources, &stores)
+    };
+    assert_eq!(offers(json!([])), [("test".to_owned(), "pub.theme".to_owned())]);
+    assert!(offers(json!([{"id":"test","enabled":false}])).is_empty());
+    assert!(offers(json!([{"id":"test","url":"https://example.net/gallery"}])).is_empty());
+}
+
+#[test]
+fn product_distribution_dismissal_survives_restart_per_source_and_profile() {
+    let folder = temp_folder("product-tip");
+    let path = folder.join("state.vscdb");
+    {
+        let mut profile = storage::Storage::open(&path);
+        let key = pending_product_tip(&profile, "test", "pub.theme").unwrap();
+        profile.set(&key, "true".into());
+    }
+    let mut profile = storage::Storage::open(&path);
+    assert!(pending_product_tip(&profile, "test", "pub.theme").is_none());
+    assert!(pending_product_tip(&profile, "other", "pub.theme").is_some());
+    profile.set(IGNORED_RECOMMENDATIONS_KEY, r#"["Pub.Theme"]"#.into());
+    assert!(pending_product_tip(&profile, "other", "pub.theme").is_none());
+    drop(profile);
+    std::fs::remove_dir_all(folder).unwrap();
+}

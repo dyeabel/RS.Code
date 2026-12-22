@@ -396,10 +396,23 @@ impl Workbench {
         }
         let open_in_modal = middle && self.setting("workbench.editor.openLinksInModalOnMiddleClick") == true;
         let open_to_side = !open_in_modal && window.modifiers().alt;
-        if open_in_modal || open_to_side || target.starts_with("file:") {
+        if open_in_modal || open_to_side {
             use super::opener::{ContributedOpeners, OpenOptions, Target};
             let options = OpenOptions { open_in_modal, open_to_side, contributed_openers: ContributedOpeners::Any, ..OpenOptions::default() };
             drop(self.open_link(Target::Text(target.to_owned()), options, window, cx));
+            return;
+        }
+        if let Some(uri) = config::uri::Uri::parse(target).ok().filter(|uri| uri.scheme == "file") {
+            let (selection, uri) = super::opener::extract_selection(uri);
+            let path = std::path::PathBuf::from(uri.fs_path());
+            self.open_file(path.clone(), true, window, cx);
+            // The open file can have another casing. A search or custom editor has no lines to select.
+            let shown = self.editors.active().map(|editor| editor.document()).filter(|document| document.is_on_disk("file", &path)).map(|document| document.path.clone());
+            if let (Some(selection), Some(shown)) = (selection, shown) {
+                let number = |key: &str| selection[key].as_u64().unwrap_or(1) as usize;
+                let range = crate::anything_quick_access::TextRange { start_line_number: number("startLineNumber"), start_column: number("startColumn"), end_line_number: number("endLineNumber"), end_column: number("endColumn") };
+                self.select_range(&shown, range, cx);
+            }
             return;
         }
         cx.open_url(target);

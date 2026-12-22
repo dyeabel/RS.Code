@@ -749,7 +749,6 @@ fn alt_click_on_a_markdown_file_link_opens_it_to_the_side(cx: &mut TestAppContex
     let link = config::uri::Uri::file(&dir.join("b.txt").to_string_lossy()).to_string(false);
     let groups = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.editors.group_ids_mru().len());
     workbench.update_in(cx, |workbench, window, cx| workbench.open_markdown_link(&link, window, cx));
-    cx.run_until_parked();
     assert_eq!(groups(cx), 1);
     cx.simulate_modifiers_change(gpui::Modifiers::alt());
     workbench.update_in(cx, |workbench, window, cx| workbench.open_markdown_link(&link, window, cx));
@@ -758,8 +757,8 @@ fn alt_click_on_a_markdown_file_link_opens_it_to_the_side(cx: &mut TestAppContex
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// rscode#1567: a click on a hover's file link goes through the opener (openerService.ts `EditorOpener`), so the cursor
-/// lands on its `#L<line>,<column>`, in the file the hover shows over and in one not open yet.
+/// rscode#1567: a click on a hover's file link puts the cursor on its `#L<line>,<column>` (openerService.ts
+/// `EditorOpener`), in the file the hover shows over and in one not open yet.
 #[gpui::test]
 fn a_click_on_a_markdown_file_link_goes_to_its_position(cx: &mut TestAppContext) {
     let (workbench, cx, dir, _messages) = open_text(cx, "link-position", &"text\n".repeat(60));
@@ -784,6 +783,29 @@ fn a_click_on_a_markdown_file_link_goes_to_its_position(cx: &mut TestAppContext)
         });
     }
     assert_eq!(workbench.read_with(cx, |workbench, _| workbench.editors.editors.len()), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A markdown file link with a position opens its file as the Explorer does: a binary file shows its placeholder and a
+/// `.code-search` file the search editor.
+#[gpui::test]
+fn a_markdown_file_link_with_a_position_keeps_the_file_s_editor(cx: &mut TestAppContext) {
+    let (workbench, cx, dir, _messages) = open_text(cx, "link-editor", "text\n");
+    std::fs::write(dir.join("b.bin"), [0x89, 0, 1, 2, 0, 0, b'\n', b'x']).unwrap();
+    std::fs::write(dir.join("c.code-search"), "# Query: text\n\n").unwrap();
+    let mut follow = |name: &str| {
+        let link = format!("{}#L2,1", config::uri::Uri::file(&dir.join(name).to_string_lossy()).to_string(false));
+        workbench.update_in(cx, |workbench, window, cx| workbench.open_markdown_link(&link, window, cx));
+        cx.run_until_parked();
+    };
+    follow("b.bin");
+    follow("c.code-search");
+    workbench.read_with(cx, |workbench, _| {
+        let binary = workbench.editors.editors.iter().find(|editor| editor.document().name() == "b.bin").unwrap();
+        assert_eq!(binary.document().open_error, Some(crate::editor::OpenError::Binary(8)));
+        assert!(workbench.editors.editors.iter().all(|editor| !(editor.document().scheme == "file" && editor.document().name() == "c.code-search")));
+        assert!(workbench.active_search_editor().is_some());
+    });
     std::fs::remove_dir_all(dir).unwrap();
 }
 

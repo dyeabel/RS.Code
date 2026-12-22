@@ -465,6 +465,7 @@ pub struct Workbench {
     minimap: minimap_view::Minimap,
     code_editors: code_editors::CodeEditors,
     cursor_blink: std::cell::RefCell<editor_view::cursor_blink::CursorBlink>,
+    cursor_glide: std::rc::Rc<std::cell::RefCell<editor_view::cursor_glide::CursorGlide>>,
     unicode_highlight: unicode_highlight::UnicodeHighlight,
     find_soon: model_events::FindSoon,
     unusual_line_terminators: unusual_line_terminators::UnusualLineTerminators,
@@ -828,6 +829,9 @@ impl Render for Workbench {
             .text_size(px(13.))
             .capture_key_up(cx.listener(|workbench, event: &gpui::KeyUpEvent, _, cx| workbench.key_up(event, cx)))
             .on_key_down(cx.listener(Self::tab_key_down))
+            // historyService.ts `registerMouseNavigationListener`: a webview over the press takes it first.
+            .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(|workbench, _, window, cx| workbench.navigate_with_mouse(gpui::NavigationDirection::Back, window, cx)))
+            .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward), cx.listener(|workbench, _, window, cx| workbench.navigate_with_mouse(gpui::NavigationDirection::Forward, window, cx)))
             .child(grid)
             // Linux, a frameless window: its edges resize it, under the overlays.
             .children(title_bar_style::resize_edges(window))
@@ -951,6 +955,7 @@ impl Workbench {
             minimap: Default::default(),
             code_editors: Default::default(),
             cursor_blink: Default::default(),
+            cursor_glide: Default::default(),
             unicode_highlight: Default::default(),
             find_soon: Default::default(),
             unusual_line_terminators: Default::default(),

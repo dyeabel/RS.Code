@@ -787,6 +787,6 @@ fn a_moved_contributed_container_in_side_bar_is_laid_out(cx: &mut TestAppContext
         let container = PaneContainer::Contributed(moved_id);
         assert!(workbench.panes_laid_out(container));
         assert!(workbench.panes(container).view.is_some());
-        assert!(!workbench.pane_hovered(container, "x", window));
+        assert!(!workbench.pane_hovered(container, "x"));
     });
 }

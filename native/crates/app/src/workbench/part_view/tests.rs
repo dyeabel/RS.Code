@@ -167,6 +167,52 @@ fn the_other_parts_stay_cached_through_a_side_bar_scroll(cx: &mut TestAppContext
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The pointer moving over an editor's text, with no button or modifier held and before the hover delay ends, draws no
+/// part and leaves the workbench unnotified: upstream's mouse move over `.view-lines` changes nothing on screen
+/// (rscode#1225).
+#[gpui::test]
+fn a_mouse_move_over_the_editor_text_draws_nothing(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = explorer("mouse-move", cx);
+    cx.update(|window, _| window.activate_window());
+    let file = dir.join("long.txt");
+    std::fs::write(&file, "line\n".repeat(500)).unwrap();
+    workbench.update_in(cx, |workbench, window, cx| workbench.open_file(file, true, window, cx));
+    cx.run_until_parked();
+    let notified = Rc::new(Cell::new(0));
+    let _observer = {
+        let notified = notified.clone();
+        cx.update(|_, cx| cx.observe(&workbench, move |_, _| notified.set(notified.get() + 1)))
+    };
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let position = point(viewport.width * 0.7, viewport.height * 0.5);
+    cx.simulate_mouse_move(position, None, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    cx.run_until_parked();
+
+    let counts = |cx: &mut VisualTestContext| {
+        let parts = [CachedPart::Grid(Part::Editor), CachedPart::Grid(Part::SideBar), CachedPart::Grid(Part::ActivityBar), CachedPart::TitleBar, CachedPart::StatusBar];
+        (parts.map(|part| view_renders(&workbench, part, cx)), notified.get())
+    };
+    let before = counts(cx);
+    for step in 1..=10 {
+        cx.simulate_mouse_move(position + point(px(step as f32 * 3.), px(0.)), None, Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    }
+    assert_eq!(counts(cx), before, "(editor, side bar, activity bar, title bar, status bar renders), notifications along a line");
+    // Down over ten lines: the hovered line changes, which only the editor's rows read.
+    for step in 1..=10 {
+        cx.simulate_mouse_move(position + point(px(30.), px(step as f32 * 20.)), None, Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    }
+    let (renders, notifications) = counts(cx);
+    assert_eq!((renders[1..].to_vec(), notifications), (before.0[1..].to_vec(), before.1), "(side bar, activity bar, title bar, status bar renders), notifications across lines");
+    // Windows cannot remove a folder while the live workbench holds a file in it.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A scroll of the main part's editor draws the editor part again and leaves the side bar and the workbench alone.
 #[gpui::test]
 fn an_editor_scroll_draws_the_editor_part_alone(cx: &mut TestAppContext) {
@@ -234,6 +280,52 @@ fn a_cursor_blink_draws_the_editor_part_alone(cx: &mut TestAppContext) {
     assert!(part_renders(&workbench, Part::Editor, cx) > editor, "the blink draws the editor part");
     assert_eq!(notified.get(), 0, "the blink leaves the workbench unnotified");
     assert_eq!(part_renders(&workbench, Part::SideBar, cx), side_bar, "the side bar stays cached");
+    // Windows cannot remove a folder while the live workbench holds a file in it.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// viewCursors.ts `editor.cursorSmoothCaretAnimation`: "explicit" glides a cursor a cursor command moved, not one typing
+/// moved; "on" glides both, for viewCursors.css's 80ms.
+#[gpui::test]
+fn a_cursor_glides_after_the_moves_its_smooth_caret_animation_names(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = explorer("glide", cx);
+    // A test window starts inactive, and an inactive window's editor draws no cursor.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "text\nmore\n").unwrap();
+    workbench.update_in(cx, |workbench, window, cx| workbench.open_file(file, true, window, cx));
+    workbench.update(cx, |workbench, _| workbench.update_setting("editor.cursorSmoothCaretAnimation", serde_json::json!("explicit")));
+    cx.run_until_parked();
+    draw(cx);
+    let gliding = |cx: &mut VisualTestContext| {
+        let now = cx.executor().now();
+        workbench.read_with(cx, |workbench, _| workbench.cursor_glide.borrow().gliding(now))
+    };
+    let run = |command: &str, args: Vec<serde_json::Value>, cx: &mut VisualTestContext| {
+        workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command(command, args, window, cx)));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let placed = |cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.cursor_glide.borrow().placed_origin(0).expect("drawn"));
+    let first_line = placed(cx);
+    run("cursorDown", Vec::new(), cx);
+    assert!(gliding(cx), "a cursor command glides");
+    cx.executor().advance_clock(crate::workbench::editor_view::cursor_glide::DURATION);
+    draw(cx);
+    assert!(!gliding(cx), "for 80ms");
+    let second_line = placed(cx);
+    assert!(second_line.y > first_line.y && second_line.x == first_line.x, "{first_line:?} {second_line:?}");
+    run("scrollLineDown", Vec::new(), cx);
+    assert_eq!(placed(cx), second_line, "a scroll moves no cursor in content coordinates");
+    assert!(!gliding(cx), "so it does not glide");
+    run("type", vec![serde_json::json!({ "text": "x" })], cx);
+    assert!(!gliding(cx), "typing does not in explicit");
+    workbench.update(cx, |workbench, _| workbench.update_setting("editor.cursorSmoothCaretAnimation", serde_json::json!("on")));
+    cx.run_until_parked();
+    draw(cx);
+    run("type", vec![serde_json::json!({ "text": "y" })], cx);
+    assert!(gliding(cx), "on: typing glides too");
     // Windows cannot remove a folder while the live workbench holds a file in it.
     let _ = std::fs::remove_dir_all(dir);
 }

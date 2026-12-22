@@ -525,12 +525,15 @@ impl Workbench {
                         tracks.push((window.insert_hitbox(track, HitboxBehavior::BlockMouse), track, axis, bar));
                     }
                 }
+                // Over the tracks, blocking nothing: a slider's hover is read from its hitbox, so the view draws again
+                // when that hover changes and not on every pointer move.
+                let sliders: Vec<Hitbox> = tracks.iter().map(|(_, track, axis, bar)| window.insert_hitbox(slider_bounds(*track, *axis, bar), HitboxBehavior::Normal)).collect();
                 // Above the tracks: the edge's probe of a vertical track at the window's right card margin.
                 let edge = vertical_bar.map(|bar| (Bounds::new(point(bounds.right() - px(vertical_size + bar_inset), bounds.top()), size(px(vertical_size), px(bar.track))), bar));
                 let edge = edge.filter(|(track, _)| super::edge_scrollbar::at_window_edge(*track, window)).map(|(track, bar)| (track, window.insert_hitbox(track, HitboxBehavior::Normal), bar));
-                (list_hitbox, tracks, edge)
+                (list_hitbox, tracks, edge, sliders)
             },
-            move |_, (list_hitbox, tracks, edge), window, cx| {
+            move |_, (list_hitbox, tracks, edge, slider_hitboxes), window, cx| {
                 // The bars are laid out from the list's bounds of the frame before, and a list may prepaint after this
                 // layer: one measured differently draws again.
                 if scroller.bounds() != bounds || scroller.max_position() != max {
@@ -542,18 +545,15 @@ impl Workbench {
                     workbench.note_edge_track(super::edge_scrollbar::EdgeTarget::List(list), edge);
                 });
                 let mut sliders = Vec::new();
-                for (hitbox, track, axis, bar) in &tracks {
+                for ((hitbox, track, axis, bar), slider_hitbox) in tracks.iter().zip(&slider_hitboxes) {
                     // multieditortabscontrol.css: the tabs' scrollbar is `cursor: default` in the pointer strip.
                     if tabs {
                         window.set_cursor_style(gpui::CursorStyle::Arrow, hitbox);
                     }
-                    let slider = match axis {
-                        Axis::Vertical => Bounds::new(track.origin + point(px(0.), px(bar.slider_position)), size(track.size.width, px(bar.slider_size))),
-                        Axis::Horizontal => Bounds::new(track.origin + point(px(bar.slider_position), px(0.)), size(px(bar.slider_size), track.size.height)),
-                    };
+                    let slider = slider_bounds(*track, *axis, bar);
                     let color = match drag {
                         Some(drag) if drag.axis == *axis => colors[2],
-                        _ if slider.contains(&window.mouse_position()) => colors[1],
+                        _ if slider_hitbox.is_hovered(window) => colors[1],
                         _ => colors[0],
                     };
                     // tabs.css: the tabs' slider is `cornerRadius-circle`; roundedCorners.css rounds the others 4px.
@@ -580,7 +580,7 @@ impl Workbench {
                         workbench_wheel.update(cx, |workbench, cx| workbench.list_wheel(list, event, window, cx));
                     }
                 });
-                let hovered_slider = move |window: &Window| sliders.iter().any(|slider| slider.contains(&window.mouse_position()));
+                let hovered_slider = move |window: &Window| slider_hitboxes.iter().any(|hitbox| hitbox.is_hovered(window));
                 let painted_hover = hovered_slider(window);
                 // The view this paints in draws the slider's hover again, not the whole window.
                 let painted_in = window.current_view();
@@ -703,4 +703,10 @@ fn with_axis(position: Point<f32>, axis: Axis, value: f32) -> Point<f32> {
     }
 }
 
-
+/// A slider's box on its track.
+fn slider_bounds(track: Bounds<Pixels>, axis: Axis, bar: &Scrollbar) -> Bounds<Pixels> {
+    match axis {
+        Axis::Vertical => Bounds::new(track.origin + point(px(0.), px(bar.slider_position)), size(track.size.width, px(bar.slider_size))),
+        Axis::Horizontal => Bounds::new(track.origin + point(px(bar.slider_position), px(0.)), size(px(bar.slider_size), track.size.height)),
+    }
+}

@@ -150,6 +150,26 @@ fn a_definition_in_another_file_is_a_navigation_location(cx: &mut TestAppContext
     assert_eq!(place(&workbench, cx), ("b.txt".to_string(), 49));
 }
 
+/// The same with the cursor of the other file already on the definition.
+#[gpui::test]
+fn a_definition_at_the_cursor_of_another_file_is_a_navigation_location(cx: &mut TestAppContext) {
+    let (workbench, cx, receiver, dir) = open(cx, "back-same-cursor", &"foo\n".repeat(200));
+    std::fs::write(dir.join("b.txt"), "foo\n".repeat(200)).unwrap();
+    let mut show = |name: &str, line: usize| {
+        workbench.update_in(cx, |workbench, window, cx| workbench.open_file(dir.join(name), true, window, cx));
+        move_to_line(&workbench, line, cx);
+    };
+    show("b.txt", 49);
+    show("a.txt", 99);
+    run(&workbench, cx, "editor.action.revealDefinition");
+    let mut definition = link(&dir, 50, 1, 4);
+    definition["uri"] = exthost::scan::file_uri(&dir.join("b.txt"));
+    answer(&receiver, "$provideDefinition", json!([definition]), cx);
+    assert_eq!(place(&workbench, cx), ("b.txt".to_string(), 49));
+    run(&workbench, cx, "workbench.action.navigateBackInNavigationLocations");
+    assert_eq!(place(&workbench, cx), ("a.txt".to_string(), 99));
+}
+
 /// historyService.ts `recentlyUsedEditorsStack`: a jump to another file ends the walk through the recently used editors.
 #[gpui::test]
 fn a_definition_in_another_file_ends_the_recently_used_walk(cx: &mut TestAppContext) {

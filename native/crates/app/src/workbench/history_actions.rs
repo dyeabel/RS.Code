@@ -132,6 +132,11 @@ impl Workbench {
         Some(Entry { group: self.editors.id, scheme: document.scheme.clone(), path: document.path.clone(), selection })
     }
 
+    /// Whether the active editor is another one than the history last heard of.
+    pub(super) fn navigation_editor_changed(&self) -> bool {
+        self.active_entry().map(|entry| (entry.group, entry.scheme, entry.path)) != self.history.last_editor
+    }
+
     /// `onDidActiveEditorChange` and `onDidChangeSelection` of the active editor pane: `reason` is `None` for an
     /// editor change.
     pub(super) fn record_navigation(&mut self, reason: Option<Reason>) {

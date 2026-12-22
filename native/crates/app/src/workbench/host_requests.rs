@@ -483,7 +483,7 @@ impl Workbench {
         self.marked_text = None;
         // editorOptions.ts applyTextEditorOptions: `selectionSource ?? TextEditorSelectionSource.NAVIGATION`.
         let source = options["selectionSource"].as_str().unwrap_or("code.navigation");
-        let (mut moved, mut scrolled) = (false, false);
+        let (mut moved, mut scrolled, mut at_start) = (false, false, true);
         if !options["selection"].is_null() {
             let viewport = self.editors.viewport;
             let editor = self.editors.active_mut().expect("just shown");
@@ -492,6 +492,7 @@ impl Workbench {
             editor.move_to(start, false);
             editor.move_to(end, true);
             moved = editor.selections != before.0;
+            at_start = end == Position::new(0, 0);
             // editorOptions.ts applyTextEditorOptions: `TextEditorSelectionRevealType`, the center without one.
             let reveal = match options["selectionRevealType"].as_u64() {
                 Some(1) => VerticalReveal::CenterIfOutsideViewport,
@@ -505,8 +506,9 @@ impl Workbench {
         if options["preserveFocus"] != json!(true) {
             window.focus(&self.editor_focus, cx);
         }
-        if moved {
-            // historyService.ts hears the selection before the active editor changes, so a jump records its origin.
+        // historyService.ts hears the selection before the active editor changes, so a jump records its origin. The
+        // cursor of another file moves from its start (textFileEditor.ts `setInput`), also when it was there before.
+        if moved || !at_start && self.navigation_editor_changed() {
             self.record_navigation(Some(crate::navigation::Reason::of_source(source)));
         }
         self.editors_changed(cx);

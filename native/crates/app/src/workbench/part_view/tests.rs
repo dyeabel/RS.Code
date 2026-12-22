@@ -233,6 +233,37 @@ fn the_pointer_over_a_panes_scrollbar_keeps_the_pane_hovered(cx: &mut TestAppCon
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// `.pane:hover` follows a layout change under a still pointer: collapsing the Explorer's file view moves the next pane
+/// under the pointer, and the hover goes to it without a pointer move.
+#[gpui::test]
+fn a_pane_moving_under_a_still_pointer_takes_the_hover(cx: &mut TestAppContext) {
+    use crate::workbench::view_panes::{FILE_VIEW, PaneContainer};
+    let (dir, workbench, cx) = explorer("pane-layout", cx);
+    let bounds = workbench.read_with(cx, |workbench, _| workbench.list_scroller(ListId::Explorer).bounds());
+    let hovered = |cx: &mut VisualTestContext| {
+        workbench.read_with(cx, |workbench, _| {
+            let ids = workbench.panes(PaneContainer::Explorer).view.as_ref().map(|view| view.ids().to_vec()).unwrap_or_default();
+            ids.into_iter().find(|id| workbench.pane_hovered(PaneContainer::Explorer, id))
+        })
+    };
+    cx.simulate_mouse_move(point(bounds.left() + px(40.), bounds.top() + px(6.)), None, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(hovered(cx), Some(FILE_VIEW));
+    workbench.update(cx, |workbench, cx| {
+        let index = workbench.panes(PaneContainer::Explorer).view.as_ref().unwrap().ids().iter().position(|id| *id == FILE_VIEW).unwrap();
+        workbench.set_pane_expanded(PaneContainer::Explorer, index, false, cx);
+    });
+    for _ in 0..3 {
+        cx.run_until_parked();
+        draw(cx);
+    }
+    let now = hovered(cx);
+    assert!(now.is_some() && now != Some(FILE_VIEW), "the pane under the pointer after the collapse: {now:?}");
+    // Windows cannot remove a folder while the live workbench holds a file in it.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A scroll of the main part's editor draws the editor part again and leaves the side bar and the workbench alone.
 #[gpui::test]
 fn an_editor_scroll_draws_the_editor_part_alone(cx: &mut TestAppContext) {

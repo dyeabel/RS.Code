@@ -190,6 +190,27 @@ fn a_definition_in_another_file_ends_the_recently_used_walk(cx: &mut TestAppCont
     assert_eq!(place(&workbench, cx).0, "b.txt");
 }
 
+/// An extension's selection in another visible group does not: `with_host_editor` activates that group only meanwhile.
+#[gpui::test]
+fn a_host_selection_in_another_group_keeps_the_recently_used_walk(cx: &mut TestAppContext) {
+    let (workbench, cx, _receiver, dir) = open(cx, "walk-other-group", "foo\nfoo\n");
+    let beside = workbench.read_with(cx, |workbench, _| crate::host_sync::snapshot_id(workbench.editors.active().unwrap()));
+    run(&workbench, cx, "workbench.action.splitEditor");
+    for name in ["b.txt", "c.txt"] {
+        std::fs::write(dir.join(name), "foo\n").unwrap();
+        workbench.update_in(cx, |workbench, window, cx| workbench.open_file(dir.join(name), true, window, cx));
+        cx.run_until_parked();
+    }
+    run(&workbench, cx, "workbench.action.openPreviousRecentlyUsedEditor");
+    assert_eq!(place(&workbench, cx).0, "b.txt");
+    let selection = json!([{ "selectionStartLineNumber": 2, "selectionStartColumn": 1, "positionLineNumber": 2, "positionColumn": 1 }]);
+    workbench.update_in(cx, |workbench, window, cx| workbench.answer_host_request("MainThreadTextEditors", "$trySetSelections", &[json!(beside), selection], window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(place(&workbench, cx).0, "b.txt");
+    run(&workbench, cx, "workbench.action.openPreviousRecentlyUsedEditor");
+    assert_eq!(place(&workbench, cx).0, "a.txt");
+}
+
 /// rscode#1150: a definition in a content provider's document (`jar:` of the Kotlin server) opens once the host gives
 /// its text, as `ITextModelService.createModelReference` resolves it, at the definition.
 #[gpui::test]

@@ -250,16 +250,17 @@ fn a_pane_moving_under_a_still_pointer_takes_the_hover(cx: &mut TestAppContext) 
     cx.run_until_parked();
     draw(cx);
     assert_eq!(hovered(cx), Some(FILE_VIEW));
-    workbench.update(cx, |workbench, cx| {
-        let index = workbench.panes(PaneContainer::Explorer).view.as_ref().unwrap().ids().iter().position(|id| *id == FILE_VIEW).unwrap();
+    let next = workbench.update(cx, |workbench, cx| {
+        let ids = workbench.panes(PaneContainer::Explorer).view.as_ref().unwrap().ids().to_vec();
+        let index = ids.iter().position(|id| *id == FILE_VIEW).unwrap();
         workbench.set_pane_expanded(PaneContainer::Explorer, index, false, cx);
+        ids[index + 1]
     });
     for _ in 0..3 {
         cx.run_until_parked();
         draw(cx);
     }
-    let now = hovered(cx);
-    assert!(now.is_some() && now != Some(FILE_VIEW), "the pane under the pointer after the collapse: {now:?}");
+    assert_eq!(hovered(cx), Some(next), "the pane under the pointer after the collapse");
     // Windows cannot remove a folder while the live workbench holds a file in it.
     let _ = std::fs::remove_dir_all(dir);
 }

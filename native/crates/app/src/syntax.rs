@@ -322,12 +322,13 @@ impl Tokenization {
 
     /// The byte offsets where `renderViewLine` starts a span on line `index`: a token whose style differs from the
     /// one before it (tokens of equal metadata are one), and each colorized bracket's start and end.
-    pub fn span_starts(&self, theme: &Theme, languages: &Languages, lines: &[String], index: usize) -> Vec<usize> {
+    pub fn span_starts(&self, theme: &Theme, languages: &Languages, lines: &[String], index: usize, colorization: BracketPairColorization) -> Vec<usize> {
         let mut starts = vec![0];
         if !self.has_grammar() {
             return starts;
         }
-        let brackets = self.brackets(theme, languages, lines);
+        // A bracket is a span of its own only while it takes its pair color.
+        let brackets = colorization.enabled.then(|| self.brackets(theme, languages, lines));
         self.tokenize_for_view(lines, index);
         let tokenized = self.lines.borrow();
         let mut previous = None;
@@ -340,7 +341,7 @@ impl Tokenization {
             previous = Some(style);
             start = token.end;
         }
-        for bracket in brackets.line(index) {
+        for bracket in brackets.iter().flat_map(|brackets| brackets.line(index)) {
             starts.extend([bracket.range.start, bracket.range.end]);
         }
         starts.retain(|&start| start < lines[index].len() || start == 0);
@@ -1162,6 +1163,13 @@ mod tests {
         let off = BracketPairColorization { enabled: false, ..shared };
         assert_eq!(tokens.highlights(&theme, &languages, &lines, 0, 4, off), tokens.token_styles(&theme, &lines, 0, 4), "the token colors alone");
         assert!(!colors_of(off).contains(&Some(pool[0])));
+        // Sticky scroll's spans: the brackets are spans of their own only while colored, and off they are not computed.
+        let fresh = Tokenization::new(languages.grammars.grammar("typescript"));
+        let off_starts = fresh.span_starts(&theme, &languages, &lines, 0, off);
+        assert!(fresh.brackets.borrow().is_none(), "no bracket pairs computed with colorization off");
+        let on_starts = fresh.span_starts(&theme, &languages, &lines, 0, shared);
+        assert!(on_starts.contains(&2) && on_starts.contains(&3), "{on_starts:?}");
+        assert!(off_starts.iter().all(|start| on_starts.contains(start)), "{off_starts:?} {on_starts:?}");
     }
 
     #[test]

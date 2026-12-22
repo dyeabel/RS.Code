@@ -1482,7 +1482,11 @@ impl Workbench {
         let lines_top = editor.line_top(lines.start, viewport) - zones_above - editor.scroll.top;
         let first_line = lines.start;
         let mut rows = Vec::new();
-        for (index, row) in self.editor_lines(editor, lines, metrics, window, cx).into_iter().enumerate() {
+        // The glide's overlay is drawn over these rows (`cursor_glide_overlay`).
+        self.cursor_glide.borrow_mut().in_text_area = Some(editor.model_id);
+        let drawn_lines = self.editor_lines(editor, lines, metrics, window, cx);
+        self.cursor_glide.borrow_mut().in_text_area = None;
+        for (index, row) in drawn_lines.into_iter().enumerate() {
             // mouseHandler.ts: a press on a view zone (CONTENT_VIEW_ZONE) leaves the cursor and, not prevented, blurs the textarea.
             rows.extend(zones.iter().filter(|zone| zone.0 == first_line + index).map(|zone| {
                 let body = self.view_zone_body(editor, zone.2, zone.1, metrics.content_left(), cx);
@@ -2298,8 +2302,8 @@ impl Workbench {
             pixel_ratio: window.scale_factor(),
         };
         let cursor_look = if focused { self.focused_cursor_look(editor, layout, window, cx) } else { None };
-        // The glide draws over the text area's lines, which a stacked editor's rows are not.
-        let glide = cursor_look.filter(|_| !stacked).and_then(|look| self.cursor_glide_frame(editor, look.opacity, window, cx));
+        let glide_text = cursor_glide::GlideText { font: gpui::Font { weight: metrics.font_weight, ..gpui::font(metrics.font_family) }, font_size: metrics.font_size, line_height: metrics.line_height, content_left: metrics.content_left() };
+        let glide = cursor_look.and_then(|look| self.cursor_glide_frame(editor, look.opacity, glide_text, window, cx));
         let visible_model_lines = (!range.is_empty()).then(|| (editor.model_line(range.start), editor.model_line(range.end - 1)));
         if let Some((start, end)) = visible_model_lines {
             editor.document().tokens.tokenize_viewport(&editor.document().lines, start, end);
@@ -2711,7 +2715,8 @@ impl Workbench {
                         };
                         let text_color = cursor_background.unwrap_or(gpui::Rgba { r: 1. - color.r, g: 1. - color.g, b: 1. - color.b, a: color.a });
                         if let Some(frame) = &glide {
-                            content = content.child(cursor_glide::cursor_place(frame, cursor_index, color, x, top, cluster_width, height));
+                            let under = (!under.is_empty()).then(|| (gpui::SharedString::from(under.clone()), text_color));
+                            content = content.child(cursor_glide::cursor_place(frame, cursor_index, color, under, x, top, cluster_width, height));
                             if frame.gliding {
                                 continue;
                             }
@@ -2722,7 +2727,7 @@ impl Workbench {
                     // viewCursor.ts: a 2px cursor sits 1px left, between the chars.
                     let left = if x >= 1. { x - 1. } else { x };
                     if let Some(frame) = &glide {
-                        content = content.child(cursor_glide::cursor_place(frame, cursor_index, color, left, top, 2., height));
+                        content = content.child(cursor_glide::cursor_place(frame, cursor_index, color, None, left, top, 2., height));
                         if frame.gliding {
                             continue;
                         }

@@ -80,6 +80,35 @@ fn move_editor_into_new_window_opens_a_part_with_the_editor(cx: &mut TestAppCont
     assert_eq!(cx.windows().len(), 1);
 }
 
+/// historyService.ts registers its mouse listener on every window's container: mouse buttons 4 and 5 go back and forward
+/// in an editor window too.
+#[gpui::test]
+fn mouse_buttons_four_and_five_navigate_in_an_editor_window(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("mouse-navigate", &["a.txt", "b.txt"], cx);
+    run(&workbench, "workbench.action.copyEditorGroupToNewWindow", cx);
+    run(&workbench, "workbench.action.previousEditor", cx);
+    let active = |cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| (workbench.editor_groups.active_part(), workbench.editors.active().map(|editor| editor.document().name())));
+    let before = active(cx);
+    assert_ne!(before.0, MAIN_PART, "the editor window's group is active");
+    let mut window_cx = VisualTestContext::from_window(editor_window(&workbench, cx), cx);
+    let center = window_cx.update(|window, _| {
+        let size = window.viewport_size();
+        gpui::point(size.width / 2., size.height / 2.)
+    });
+    let press = |direction, window_cx: &mut VisualTestContext| {
+        window_cx.update(|window, cx| drop(window.draw(cx)));
+        window_cx.simulate_mouse_move(center, None, gpui::Modifiers::none());
+        window_cx.simulate_mouse_down(center, gpui::MouseButton::Navigate(direction), gpui::Modifiers::none());
+        window_cx.simulate_mouse_up(center, gpui::MouseButton::Navigate(direction), gpui::Modifiers::none());
+        window_cx.run_until_parked();
+    };
+    press(gpui::NavigationDirection::Back, &mut window_cx);
+    let back = active(cx);
+    assert_ne!(back, before, "button 4 goes back");
+    press(gpui::NavigationDirection::Forward, &mut window_cx);
+    assert_eq!(active(cx), before, "button 5 comes forward again");
+}
+
 /// Toggle Window Compact Mode relayouts the window, which clamps the 16px focus scroll back to 0.
 #[gpui::test]
 fn compact_mode_ends_the_new_empty_editor_windows_focus_scroll(cx: &mut TestAppContext) {

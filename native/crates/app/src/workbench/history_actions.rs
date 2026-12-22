@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{Context, PromptLevel, Window};
+use gpui::{Context, IntoElement, PromptLevel, Styled, Window};
 use serde_json::json;
 
 use super::Workbench;
@@ -34,6 +34,28 @@ pub(super) struct History {
 }
 
 impl Workbench {
+    /// historyService.ts `registerMouseNavigationListener` on a window's container (the main window and each editor
+    /// window): a press of mouse button 4 or 5 that nothing under the pointer took goes back or forward. Painted
+    /// before the window's other content, its listener hears a press last, so a webview takes its own presses first;
+    /// it needs no hitbox, so a control that blocks the mouse without handling these buttons (the Find widget's
+    /// `occlude`) does not hide the press from it.
+    pub(super) fn mouse_navigation_listener(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let workbench = cx.entity().downgrade();
+        gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                    let gpui::MouseButton::Navigate(direction) = event.button else { return };
+                    if phase == gpui::DispatchPhase::Bubble {
+                        _ = workbench.update(cx, |workbench, cx| workbench.navigate_with_mouse(direction, window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
     /// historyService.ts `onMouseDownOrUp`: mouse buttons 4 and 5 go back and forward on press while
     /// `workbench.editor.mouseBackForwardToNavigate` is on.
     pub(super) fn navigate_with_mouse(&mut self, direction: gpui::NavigationDirection, window: &mut Window, cx: &mut Context<Self>) {

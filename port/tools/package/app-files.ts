@@ -119,7 +119,7 @@ export async function copyAppFiles(app: string, extensionsDir: string, platform:
 	};
 
 	const skipped = /(^|[/\\])(src|test|tests|node_modules|\.vscode)([/\\]|$)|\.(ts|map)$/;
-	for (const extension of [...shippedBuiltins(extensionsDir), ...ownBuiltins()]) {
+	for (const extension of [...shippedBuiltins(extensionsDir), ...ownBuiltins(join(app, 'product.json'), extensionsDir)]) {
 		const target = join(app, 'extensions', basename(extension));
 		cpSync(extension, target, { recursive: true, filter: source => !skipped.test(relative(extension, source)) });
 		for (const dir of packageDirs(target)) {

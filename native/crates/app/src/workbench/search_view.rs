@@ -691,6 +691,10 @@ impl Workbench {
                 let key = key.clone();
                 cx.listener(move |workbench, event: &ClickEvent, window, cx| workbench.search_row_clicked(&key, event.click_count(), event.modifiers(), window, cx))
             })
+            .on_mouse_up(MouseButton::Middle, {
+                let key = key.clone();
+                cx.listener(move |workbench, _: &gpui::MouseUpEvent, window, cx| workbench.search_row_middle_clicked(&key, window, cx))
+            })
             .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| workbench.show_search_context_menu(&key, event.position, window, cx)));
         // A uniform list sizes its items to their content; the wrapper takes the list's width.
         div().w_full().h(px(22.)).px(px(self.pane_row_inset())).flex().child(row).into_any_element()
@@ -861,15 +865,10 @@ impl Workbench {
 
     /// The home folder as `~` (labelService `tildify`).
     pub(super) fn tildify(&self, path: &Path) -> String {
-        let text = path.to_string_lossy().into_owned();
-        // labels.ts `tildify` is unsupported on Windows.
-        if cfg!(windows) {
-            return text;
+        if !cfg!(windows) && let Some(tail) = std::env::var_os("HOME").filter(|home| !home.is_empty()).and_then(|home| path.strip_prefix(home).ok()) {
+            return if tail.as_os_str().is_empty() { "~".into() } else { format!("~{}{tail}", std::path::MAIN_SEPARATOR, tail = tail.display()) };
         }
-        match std::env::var("HOME") {
-            Ok(home) if !home.is_empty() && text.starts_with(&home) => format!("~{}", &text[home.len()..]),
-            _ => text,
-        }
+        path.to_string_lossy().into_owned()
     }
 
     pub(super) fn collapse_results(&self) -> String {

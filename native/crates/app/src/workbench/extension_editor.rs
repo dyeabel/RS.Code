@@ -73,7 +73,10 @@ impl Workbench {
     /// `openExtension`: the extension's editor, reused when it is open; a click in the list opens it as preview.
     pub(super) fn open_extension_editor(&mut self, extension: Extension, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = extension.identifier().id;
-        let path = PathBuf::from(format!("{}", id.to_lowercase()));
+        let path = match extension.gallery.as_ref().filter(|gallery| gallery.store_kind == exthost::stores::StoreKind::Static) {
+            Some(gallery) => PathBuf::from(format!("{}@{}", id.to_lowercase(), gallery.store)),
+            None => PathBuf::from(id.to_lowercase()),
+        };
         // editorGroupFinder.ts `handleModalEditorPart`: an editor opened without preserveFocus closes the modal.
         if !preview {
             self.close_modal_editor(window, cx);
@@ -114,11 +117,11 @@ impl Workbench {
 
     /// The editor's extension as the workbench now knows it.
     fn editor_extension(&self, editor: &ExtensionEditor) -> Option<Extension> {
-        let mut extension = self.find_extension(&editor.id)?;
-        if extension.gallery.is_none() {
-            extension.gallery = editor.gallery.clone();
+        if let Some(gallery) = &editor.gallery {
+            let local = self.local_extensions_where(|installed| installed.id.eq_ignore_ascii_case(&editor.id));
+            return Some(self.gallery_extension(gallery, &local));
         }
-        Some(extension)
+        self.find_extension(&editor.id)
     }
 
     /// After a change: editors whose extension was uninstalled keep their gallery entry; the markdown stays.
@@ -139,7 +142,9 @@ impl Workbench {
             return;
         }
         let Some(extension) = self.editor_extension(editor) else { return };
-        let local = extension.local.as_ref().map(|local| local.location.clone());
+        let local = extension.local.as_ref().filter(|local| {
+            extension.gallery.as_ref().is_none_or(|gallery| local.description[exthost::stores::STORE_KEY] == gallery.store)
+        }).map(|local| local.location.clone());
         let zed = extension.local.as_ref().filter(|local| local.description[exthost::zed_manifest::MANIFEST_KEY].is_object()).map(|local| {
             let text = |key: &str| local.description[key].as_str().unwrap_or_default().to_owned();
             (local.description["repository"]["url"].as_str().map(str::to_owned), text("name"), text("description"))
@@ -424,11 +429,13 @@ impl Workbench {
         // `ExtensionEditorManageExtensionAction` shows for every state.
         {
             let id = extension.identifier().id;
+            let source = extension.store().map(str::to_owned);
             actions = actions.child(self.icon("gear", 22., 16., self.foreground_or("icon.foreground")).id("extension-editor-manage").rounded(px(4.)).cursor_pointer().on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |workbench, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    let Some(extension) = workbench.find_extension(&id) else { return };
+                    let selected = workbench.extension_editors.iter().find(|editor| editor.id == id && editor.gallery.as_ref().map(|g| g.store.as_str()) == source.as_deref());
+                    let Some(extension) = selected.and_then(|editor| workbench.editor_extension(editor)).or_else(|| workbench.find_extension(&id)) else { return };
                     workbench.show_manage_extension_menu(extension, true, event.position, window, cx);
                 }),
             ));

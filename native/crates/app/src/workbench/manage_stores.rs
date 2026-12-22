@@ -43,6 +43,8 @@ fn store_buttons(custom: bool, position: usize, count: usize) -> Vec<Button> {
 pub enum AddStore {
     Url,
     Probing(String),
+    Key(String),
+    CheckingKey(String, String),
     Name { probe: Probe, url: String },
 }
 
@@ -82,7 +84,8 @@ impl Workbench {
         input.can_select_many = true;
         input.sort_by_label = false;
         input.title = Some("Manage Stores".into());
-        input.placeholder = Some("Set priority with arrows (highest first)".into());
+        let shortcut = if cfg!(target_os = "macos") { "⌥↩" } else { "Alt+Enter" };
+        input.placeholder = Some(format!("Highest priority first · {shortcut} to Add Store"));
         input.custom_label = Some(format!("{ADD_STORE}..."));
         let items = self.stores.all().iter().enumerate().map(|(handle, store)| {
             let buttons = store_buttons(!is_listed(&product, &store.id), handle, self.stores.all().len());
@@ -104,6 +107,11 @@ impl Workbench {
             self.hide_quick_input_by_id(id, window, cx);
             return;
         }
+        // The custom action beside OK must also be reachable from the keyboard.
+        let event = match event {
+            Event::Accept(_) if window.modifiers().alt => Event::Custom,
+            other => other,
+        };
         match event {
             Event::Accept(_) => {
                 let Some(input) = self.quick_inputs.get(id) else { return };
@@ -220,7 +228,7 @@ impl Workbench {
         let mut input = QuickInput::new(0, Kind::InputBox);
         input.title = Some(ADD_STORE.into());
         input.placeholder = Some("https://".into());
-        input.prompt = Some("The URL of a gallery that speaks the VS Code Marketplace protocol".into());
+        input.prompt = Some("Enter the store URL or the URL of a signed index.json".into());
         let id = self.quick_inputs.add(input, Owner::AddStore(AddStore::Url));
         self.show_quick_input(id, window, cx);
         self.flush_quick_input_events(window, cx);
@@ -241,8 +249,27 @@ impl Workbench {
             }
             (Event::Accept(_), AddStore::Url) if !value.is_empty() && store_url_error(&self.stores, &value).is_none() => {
                 let url = value.trim_end_matches('/').to_owned();
-                self.set_add_store_step(id, AddStore::Probing(url.clone()), None);
-                self.probe_store(id, url, window, cx);
+                if url.ends_with(".json") {
+                    self.set_add_store_step(id, AddStore::Key(url), None);
+                    if let Some(input) = self.quick_inputs.get_mut(id) {
+                        input.prompt = Some("Enter the Ed25519 Public Key From an Independent Source".into());
+                        input.placeholder = Some("64 hexadecimal digits".into());
+                        input.set_value(String::new());
+                    }
+                } else {
+                    self.set_add_store_step(id, AddStore::Probing(url.clone()), None);
+                    self.probe_store(id, url, window, cx);
+                }
+            }
+            (Event::ChangeValue(_), AddStore::Key(url) | AddStore::CheckingKey(url, _)) => {
+                self.set_add_store_step(id, AddStore::Key(url), None);
+            }
+            (Event::Accept(_), AddStore::Key(url)) => {
+                if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    self.set_add_store_step(id, AddStore::Key(url), Some("Enter a 32-byte hexadecimal public key.".into()));
+                } else {
+                    self.check_registry_key(id, url, value.to_ascii_lowercase(), window, cx);
+                }
             }
             (Event::Accept(_), AddStore::Name { probe, url }) if store_name_error(&self.stores, &value).is_none() => {
                 self.hide_quick_input_by_id(id, window, cx);
@@ -257,13 +284,42 @@ impl Workbench {
 
     fn set_add_store_step(&mut self, id: i64, step: AddStore, message: Option<String>) {
         if let Some(input) = self.quick_inputs.get_mut(id) {
-            input.busy = matches!(step, AddStore::Probing(_));
+            input.busy = matches!(step, AddStore::Probing(_) | AddStore::CheckingKey(..));
             input.severity = if message.is_some() { Severity::Error } else { Severity::Ignore };
             input.validation_message = message;
         }
         if let Some(Owner::AddStore(current)) = self.quick_inputs.owner_mut(id) {
             *current = step;
         }
+    }
+
+    fn check_registry_key(&mut self, id: i64, url: String, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        let pending = AddStore::CheckingKey(url.clone(), key.clone());
+        self.set_add_store_step(id, pending.clone(), None);
+        let check = cx.background_executor().spawn(async move {
+            let registry = Stores::probe_static(&url, &crate::VERSION, &key);
+            (registry, url, key)
+        });
+        cx.spawn_in(window, async move |workbench, cx| {
+            let (registry, url, key) = check.await;
+            let _ = workbench.update_in(cx, |workbench, window, cx| {
+                if !matches!(workbench.quick_inputs.owner(id), Some(Owner::AddStore(current)) if *current == pending) {
+                    return;
+                }
+                let (product, user) = workbench.store_layers();
+                let Some(name) = registry.filter(|name| workbench.stores.get(name).is_none() && !is_listed(&product, name) && !is_listed(&user, name)) else {
+                    workbench.set_add_store_step(id, AddStore::Key(url), Some("Could not verify this registry or its ID is already in use.".into()));
+                    workbench.flush_quick_input_events(window, cx);
+                    return;
+                };
+                workbench.hide_quick_input_by_id(id, window, cx);
+                let kind = exthost::stores::StoreKind::Static;
+                let store = Store { id: name.clone(), name, kind, url, enabled: true, verify: kind.default_verify(), origin: exthost::stores::Origin::User, public_key: Some(key) };
+                workbench.confirm_store(store, window, cx);
+                workbench.flush_quick_input_events(window, cx);
+            });
+        })
+        .detach();
     }
 
     /// The probe runs in the background; a URL typed meanwhile drops its answer.
@@ -303,7 +359,7 @@ impl Workbench {
         let host = exthost::stores::url_authority(&url).map_or("", |(host, _)| host);
         let id = exthost::stores::store_id_from_host(host, |id| self.stores.get(id).is_some() || is_listed(&product, id) || is_listed(&user, id));
         let verify = if probe.signs { probe.kind.default_verify() } else { exthost::stores::Verify::None };
-        Store { id, name, kind: probe.kind, url, enabled: true, verify, origin: exthost::stores::Origin::User }
+        Store { id, name, public_key: None, kind: probe.kind, url, enabled: true, verify, origin: exthost::stores::Origin::User }
     }
 
     /// The confirmation before a store joins: what it can do, and for a store that signs nothing, the check that is
@@ -311,11 +367,19 @@ impl Workbench {
     fn confirm_store(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         let message = format!("Extensions from '{}' run with your user rights. Only add stores you trust.", store.name);
         let detail = store.signing().is_none().then_some("This store does not sign its extensions: they install without a signature check, so a package changed on the way or on the store installs unnoticed.");
+        let pin = store.public_key.as_ref().map(|key| format!("{}\nPublic key: {key}\nThe registry signature verifies the package. Review each publisher separately.", store.url));
+        let detail = pin.as_deref().or(detail);
         let answer = crate::dialog::show_message_box(window, crate::dialog::InTests::Refuse, PromptLevel::Warning, &message, detail, &[ADD_STORE, &localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel")], None, cx);
         cx.spawn(async move |workbench, cx| {
             if matches!(answer.await, Ok((0, _))) {
                 let _ = workbench.update(cx, |workbench, cx| {
-                    let mut entries = workbench.store_layers().1;
+                    let (product, mut entries) = workbench.store_layers();
+                    if workbench.stores.lock().is_some() || is_listed(&product, &store.id) || is_listed(&entries, &store.id)
+                        || store_url_error(&workbench.stores, &store.url).is_some() || store_name_error(&workbench.stores, &store.name).is_some()
+                    {
+                        workbench.notify_error("The store list changed. Add the store again.".to_string());
+                        return;
+                    }
                     entries.push(store.to_value());
                     workbench.write_stores(entries, cx);
                 });

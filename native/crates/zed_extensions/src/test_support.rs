@@ -46,3 +46,39 @@ impl Host for TestHost {
         self.statuses.lock().unwrap().push((extension_id.to_owned(), server.to_owned(), status));
     }
 }
+
+/// Build the same import-free component authors package in the VSIX.
+pub fn rscode_component() -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let target = native.join("target/rscode-fixtures");
+            let mut cargo = std::process::Command::new("cargo");
+            if std::env::var_os("CI").is_none() {
+                cargo.arg("gc");
+            }
+            let status = cargo
+                .current_dir(&native)
+                .env_remove("RUSTFLAGS")
+                .args([
+                    "build",
+                    "--release",
+                    "--locked",
+                    "--quiet",
+                    "--target",
+                    "wasm32-wasip2",
+                    "--features",
+                    "test-budget",
+                    "--manifest-path",
+                    "../extensions/examples/rust/Cargo.toml",
+                    "--target-dir",
+                ])
+                .arg(&target)
+                .status()
+                .unwrap();
+            assert!(status.success(), "building the Rust example");
+            target.join("wasm32-wasip2/release/example_rust.wasm")
+        })
+        .clone()
+}

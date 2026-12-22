@@ -1014,6 +1014,7 @@ impl Gallery {
             store: self.store.id.clone(),
             publisher_authority: self.store.publisher_authority(),
             store_kind: super::StoreKind::VsCode,
+            registry_package: None,
             authors: Vec::new(),
             provides: Vec::new(),
         }

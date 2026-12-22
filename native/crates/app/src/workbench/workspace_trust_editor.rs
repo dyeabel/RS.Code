@@ -146,7 +146,7 @@ impl Workbench {
                 window.focus(&focus, cx);
                 cx.notify();
             }
-            "enter" if crate::keybindings::ctrl_cmd(crate::keybindings::OS, modifiers) && !modifiers.shift && !modifiers.alt && !crate::keybindings::win_ctrl(modifiers) => {
+            "enter" if crate::keybindings::only_ctrl_cmd(crate::keybindings::OS, modifiers) => {
                 cx.stop_propagation();
                 let trusted = self.workspace_trust.is_trusted();
                 self.set_workspace_trust(!trusted, window, cx);

@@ -184,3 +184,11 @@ The built-ins are upstream's `extensions/` folder, run as they are. `exthost/src
 - `port/tools/checks/cargo-test -p app manage_stores`: the merged search, error rows and Retry, no enabled store, `@store:`, Manage Stores, Remove Store, Add Store, installs from a row's store.
 - `port/tools/extensions/extensions-check` (on the Studio, after `port/tools/build/build-exthost`): packs the fixture VSIXs and installs and uninstalls them in a running app; `PORT_GALLERY=1` adds an install from Open VSX.
 - `exthost/src/bin/exthost-probe.rs` with `--install-vsix <file> --uninstall <id>`: the same against a host, without a window.
+
+## Signed static stores
+
+RSCode adds signed static indexes alongside the gallery protocol in upstream extensionGalleryService.ts. Follow the [registry guide](../registry/README.md) to build, sign, mirror and withdraw VSIX packages. A static entry in application settings uses type `static`, the full HTTPS index URL, its registry ID and an independently confirmed Ed25519 `publicKey`. Enterprise policy can supply these settings. A workspace cannot add a store.
+
+With a signed registry enabled, RSCode waits two minutes after opening a window before automatic checks that can fetch a signed index. This includes updates to extensions from that registry or a local VSIX, workspace recommendations and missing dependency lookups. Updates tied to Open VSX and Zed Community keep their normal schedule. Search or choose **Check for Extension Updates** to query immediately.
+
+Disable a source through **Extensions: Manage Stores...** or set its `enabled` field to false. Check the URL, public key, clock, signed revision and engine minimum if a query fails. If an update fails, restore service at the original source and retry it. A registry signature authenticates bytes from that source. Review the publisher before allowing code to run. The gallery exceptions for unsigned installation and disabled signature checks do not apply to static downloads.

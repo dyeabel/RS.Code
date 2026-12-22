@@ -563,3 +563,35 @@ fn the_bridge_starts_a_zed_server_with_the_extension_s_options_and_configuration
     session.send_request("ExtHostCommands", "$executeContributedCommand", vec![Arg::Json(json!(BRIDGE_EXTENSIONS_CHANGED))]);
     until(&mut session, cx, "stopping the extension stops its servers", &|received| roots.iter().all(|root| count(received, root, "exit") == 2));
 }
+
+#[gpui::test]
+fn rscode_wasm_commands_follow_workspace_trust_update_and_removal(cx: &mut TestAppContext) {
+    let (fixture, workbench, cx) = workbench_with_packages("rscode", &[], cx);
+    let dir = fixture.dir.join("example");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut manifest: Value = serde_json::from_str(include_str!("../../../../../../extensions/examples/rust/package.json")).unwrap();
+    std::fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    let extension = exthost::scan::scan_extension(&dir, false).unwrap();
+    let command = "example.rust.answer";
+    workbench.update(cx, |workbench, cx| {
+        let mut storage = storage::Storage::in_memory();
+        let startup = crate::workspace_trust::Startup { empty_window_trusted: false, enabled: true, workspace: None, workspace_storage: &mut storage, user_data: Path::new("") };
+        workbench.workspace_trust = crate::workspace_trust::WorkspaceTrust::new(Arc::new(Mutex::new(storage::Storage::in_memory())), startup);
+        workbench.set_running_extensions(vec![extension], cx);
+    });
+    assert_eq!(run(&workbench, cx, command, Value::Null), Err(json!("Trust the workspace to run WebAssembly commands.")));
+    std::fs::copy(zed_extensions::test_support::rscode_component(), dir.join("extension.wasm")).unwrap();
+    workbench.update(cx, |workbench, _| workbench.workspace_trust = Default::default());
+    assert_eq!(run(&workbench, cx, command, Value::Null), Ok(json!(42)));
+    manifest["version"] = json!("2.0.0");
+    manifest["contributes"]["commands"][0]["command"] = json!("example.updated");
+    std::fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    let updated = exthost::scan::scan_extension(&dir, false).unwrap();
+    workbench.update(cx, |workbench, cx| {
+        workbench.set_running_extensions(vec![updated], cx);
+        assert!(workbench.commands.get(command).is_none());
+        assert!(workbench.commands.get("example.updated").is_some());
+        workbench.set_running_extensions(Vec::new(), cx);
+        assert!(workbench.commands.get("example.updated").is_none());
+    });
+}

@@ -90,7 +90,7 @@ fn duplicate_and_invalid_stores_are_ignored_and_reported() {
         [
             (1, "The store 'mirror' is listed more than once; only the first entry is used.".to_owned()),
             (2, "The store 'same' has the URL of the store 'open-vsx'; only the first entry is used.".to_owned()),
-            (4, "The store 'wrong' is ignored: its type must be \"vscode\" or \"zed\".".to_owned()),
+            (4, "The store 'wrong' is ignored: its type must be \"vscode\", \"zed\" or \"static\".".to_owned()),
             (5, id.to_owned()),
             (6, id.to_owned()),
             (7, id.to_owned()),
@@ -181,7 +181,7 @@ fn an_unknown_field_is_ignored_and_an_unknown_check_turns_the_store_off() {
         [
             (1, "The store 'open-vsx' is turned off: its verify must be \"gallery\" or \"none\"."),
             (2, "The store 'keyed' is ignored: its verify must be \"gallery\" or \"none\"."),
-            (3, "The store 'future' is ignored: its type must be \"vscode\" or \"zed\"."),
+            (3, "The store 'future' is ignored: its type must be \"vscode\", \"zed\" or \"static\"."),
         ]
     );
 }
@@ -410,7 +410,7 @@ fn a_workspace_cannot_add_a_store_or_replace_the_gallery() {
 }
 
 fn zed_store(url: &str) -> Store {
-    Store { id: "zed-local".into(), name: "Zed Extensions".into(), kind: StoreKind::Zed, url: url.into(), enabled: true, verify: Verify::None, origin: Origin::User }
+    Store { id: "zed-local".into(), name: "Zed Extensions".into(), kind: StoreKind::Zed, url: url.into(), enabled: true, verify: Verify::None, public_key: None, origin: Origin::User }
 }
 
 #[test]
@@ -525,4 +525,16 @@ fn zed_registry_rejects_invalid_versions_and_updates_only_from_its_recorded_stor
     let updates = stores.updates(&[update_query(&installed("zed.toml", Some("zed-local")))]).unwrap();
     assert_eq!(updates[0].version, "1.1.0");
     assert!(stores.updates(&[update_query(&installed("zed.toml", Some("removed")))]).unwrap().is_empty());
+}
+
+#[test]
+fn static_store_requires_a_pin_and_cannot_disable_verification() {
+    let mut entry = json!({"id":"local","type":"static","url":"https://example.org/index.json"});
+    assert_eq!(merged(&json!([]), &json!([entry])).1.len(), 1);
+    entry["publicKey"] = json!("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    let (stores, problems) = merged(&json!([]), &json!([entry]));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(stores.all()[0].to_value()["publicKey"], entry["publicKey"]);
+    entry["verify"] = json!("none");
+    assert_eq!(merged(&json!([]), &json!([entry])).1.len(), 1);
 }

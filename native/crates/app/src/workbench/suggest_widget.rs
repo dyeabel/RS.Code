@@ -352,7 +352,7 @@ impl Workbench {
             let mut makes_text_edit = true;
             let typed = head.column.saturating_sub(item.edit_start.column);
             if smart && auto && item.additional_text_edits.is_null() && item.insert_text_rules & crate::suggest::INSERT_AS_SNIPPET == 0 && typed == item.insert_text.chars().count() {
-                // Fork: the typed chars alone; the line was copied on each gathering of the context keys.
+                // The typed chars alone: the context keys are gathered several times a frame.
                 let old: String = editor.document().lines[head.line].chars().skip(item.edit_start.column).take(typed).collect();
                 makes_text_edit = old != item.insert_text;
             }

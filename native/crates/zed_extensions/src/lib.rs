@@ -11,6 +11,7 @@ mod host;
 mod http;
 mod npm;
 mod process;
+pub mod rscode;
 pub mod settings;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

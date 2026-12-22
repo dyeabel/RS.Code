@@ -84,7 +84,7 @@ pub fn closed_url() -> String {
 
 /// The user's vscode store `id` at `url`, enabled, asking for the gallery's signatures.
 pub fn vscode_store(id: &str, url: &str) -> Store {
-    Store { id: id.into(), name: id.into(), kind: StoreKind::VsCode, url: url.into(), enabled: true, verify: Verify::Gallery, origin: Origin::User }
+    Store { id: id.into(), name: id.into(), kind: StoreKind::VsCode, url: url.into(), enabled: true, verify: Verify::Gallery, public_key: None, origin: Origin::User }
 }
 
 /// The stores of a window whose product Open VSX moved to `url`: one product store `open-vsx`.
@@ -227,4 +227,70 @@ fn percent_decode(text: &str) -> String {
         }
     }
     String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// An independently pinned loopback registry serving the first-party theme.
+pub fn serve_theme_registry(id: &str) -> (String, String) {
+    let (url, pin, _) = counted_theme_registry(id, "1.0.0");
+    (url, pin)
+}
+
+/// Count index and package requests even when their responses are discarded.
+pub fn counted_theme_registry(id: &str, version: &str) -> (String, String, Arc<std::sync::atomic::AtomicUsize>) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ed25519_dalek::{Signer, SigningKey};
+    use sha2::{Digest, Sha256};
+    use std::io::{BufRead, BufReader, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).unwrap();
+    let key = SigningKey::from_bytes(&seed);
+    let public = key.verifying_key();
+    let pin = public.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../extensions/rscode-theme");
+    let mut files: Vec<_> = ["package.json", "README.md", "LICENSE", "CHANGELOG.md", "icon.png"]
+        .into_iter()
+        .map(|name| (format!("extension/{name}"), std::fs::read(root.join(name)).unwrap()))
+        .collect();
+    let mut manifest: Value = serde_json::from_slice(&files[0].1).unwrap();
+    manifest["version"] = json!(version);
+    files[0].1 = serde_json::to_vec(&manifest).unwrap();
+    for entry in std::fs::read_dir(root.join("themes")).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            files.push((format!("extension/themes/{}", entry.file_name().to_string_lossy()), std::fs::read(path).unwrap()));
+        }
+    }
+    let vsix = crate::zip::write_stored(&files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect::<Vec<_>>());
+    let signature = |data: &[u8]| STANDARD.encode(key.sign(data).to_bytes());
+    let hash = |data: &[u8]| Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let payload = json!({
+        "schemaVersion": 1, "registryId": id, "revision": 1, "expiresAt": "2099-01-01T00:00:00Z",
+        "extensions": [{"id":"rscode.theme", "displayName":"RSCode Themes", "categories":["Themes"], "description":"Graphite",
+            "versions":[{"version":version,"packageType":"vsix","engines":{"rscode":">=1.151.0.1"},
+                "targetPlatform":"universal","preRelease":false,"url":format!("{base}/theme.vsix"),
+                "signature":signature(&vsix),"sha256":hash(&vsix),"readme":"Graphite","changelog":"First release"}]}]
+    }).to_string();
+    let index = json!({"payload":STANDARD.encode(&payload),"keyId":hash(public.as_bytes()),"signature":signature(payload.as_bytes())}).to_string();
+    let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = requests.clone();
+    std::thread::spawn(move || {
+        for socket in listener.incoming().flatten() {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut reader = BufReader::new(socket);
+            let mut request = String::new();
+            while !request.ends_with("\r\n\r\n") {
+                if reader.read_line(&mut request).unwrap_or_default() == 0 {
+                    return;
+                }
+            }
+            let body = if request.starts_with("GET /theme.vsix ") { &vsix[..] } else { index.as_bytes() };
+            let mut stream = reader.into_inner();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            stream.write_all(body).unwrap();
+        }
+    });
+    (format!("{base}/index.json"), pin, requests)
 }

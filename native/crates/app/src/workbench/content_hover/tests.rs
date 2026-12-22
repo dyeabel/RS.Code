@@ -749,11 +749,41 @@ fn alt_click_on_a_markdown_file_link_opens_it_to_the_side(cx: &mut TestAppContex
     let link = config::uri::Uri::file(&dir.join("b.txt").to_string_lossy()).to_string(false);
     let groups = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.editors.group_ids_mru().len());
     workbench.update_in(cx, |workbench, window, cx| workbench.open_markdown_link(&link, window, cx));
+    cx.run_until_parked();
     assert_eq!(groups(cx), 1);
     cx.simulate_modifiers_change(gpui::Modifiers::alt());
     workbench.update_in(cx, |workbench, window, cx| workbench.open_markdown_link(&link, window, cx));
     cx.run_until_parked();
     assert_eq!(groups(cx), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// rscode#1567: a click on a hover's file link goes through the opener (openerService.ts `EditorOpener`), so the cursor
+/// lands on its `#L<line>,<column>`, in the file the hover shows over and in one not open yet.
+#[gpui::test]
+fn a_click_on_a_markdown_file_link_goes_to_its_position(cx: &mut TestAppContext) {
+    let (workbench, cx, dir, _messages) = open_text(cx, "link-position", &"text\n".repeat(60));
+    std::fs::write(dir.join("b.txt"), "text\n".repeat(60)).unwrap();
+    for (name, fragment, position) in [("a.txt", "L42,3", Position::new(41, 2)), ("a.txt", "L7", Position::new(6, 0)), ("b.txt", "L30,2", Position::new(29, 1))] {
+        let link = config::uri::Uri::file(&dir.join(name).to_string_lossy()).to_string(false);
+        // The hover shows over the first line, which the link before scrolled away.
+        workbench.update(cx, |workbench, cx| {
+            let viewport = workbench.editors.viewport;
+            workbench.editors.active_mut().unwrap().set_scroll(0., 0., viewport);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        show_markdown(&workbench, cx, &format!("[Follow the link to its position]({link}#{fragment})"));
+        let on_link = cx.debug_bounds("content-hover").expect("the hover draws").origin + point(gpui::px(40.), gpui::px(12.));
+        cx.simulate_mouse_down(on_link, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(on_link, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        workbench.read_with(cx, |workbench, _| {
+            let editor = workbench.editors.active().unwrap();
+            assert_eq!((editor.document().name(), editor.selection().head), (name.to_string(), position), "#{fragment}");
+        });
+    }
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.editors.editors.len()), 2);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

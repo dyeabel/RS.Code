@@ -375,7 +375,7 @@ impl Workbench {
     }
 
     /// `openerService.open` of a rendered link: `command:` runs the command with the JSON arguments of its query,
-    /// `file:` opens the file, anything else goes to the system.
+    /// `file:` opens the file at the position of its fragment, anything else goes to the system.
     pub(super) fn open_markdown_link(&mut self, target: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.open_markdown_link_with(target, false, window, cx);
     }
@@ -396,16 +396,10 @@ impl Workbench {
         }
         let open_in_modal = middle && self.setting("workbench.editor.openLinksInModalOnMiddleClick") == true;
         let open_to_side = !open_in_modal && window.modifiers().alt;
-        if open_in_modal || open_to_side {
+        if open_in_modal || open_to_side || target.starts_with("file:") {
             use super::opener::{ContributedOpeners, OpenOptions, Target};
             let options = OpenOptions { open_in_modal, open_to_side, contributed_openers: ContributedOpeners::Any, ..OpenOptions::default() };
             drop(self.open_link(Target::Text(target.to_owned()), options, window, cx));
-            return;
-        }
-        if target.starts_with("file:")
-            && let Some(path) = crate::editor_history::file_path(target)
-        {
-            self.open_file(path, true, window, cx);
             return;
         }
         cx.open_url(target);

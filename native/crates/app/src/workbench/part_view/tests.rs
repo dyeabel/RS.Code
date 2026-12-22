@@ -280,6 +280,22 @@ fn a_cursor_glides_after_the_moves_its_smooth_caret_animation_names(cx: &mut Tes
     draw(cx);
     run("type", vec![serde_json::json!({ "text": "y" })], cx);
     assert!(gliding(cx), "on: typing glides too");
+    // viewCursor.ts: a block cursor carries the char under it on its way.
+    cx.executor().advance_clock(crate::workbench::editor_view::cursor_glide::DURATION);
+    workbench.update(cx, |workbench, _| workbench.update_setting("editor.cursorStyle", serde_json::json!("block")));
+    cx.run_until_parked();
+    draw(cx);
+    run("cursorHome", Vec::new(), cx);
+    let now = cx.executor().now();
+    let carried = workbench.read_with(cx, |workbench, _| workbench.cursor_glide.borrow().shown_text(0, now));
+    assert_eq!(carried.as_deref(), Some("x"), "the char under the block at the line's start");
+    // accessibility.md: animations check `is_motion_reduced`.
+    cx.executor().advance_clock(crate::workbench::editor_view::cursor_glide::DURATION);
+    workbench.update(cx, |workbench, _| workbench.update_setting("workbench.reduceMotion", serde_json::json!("on")));
+    cx.run_until_parked();
+    draw(cx);
+    run("cursorEnd", Vec::new(), cx);
+    assert!(!gliding(cx), "reduced motion moves the cursor at once");
     // Windows cannot remove a folder while the live workbench holds a file in it.
     let _ = std::fs::remove_dir_all(dir);
 }

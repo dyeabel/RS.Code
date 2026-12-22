@@ -148,10 +148,11 @@ impl Workbench {
             return;
         };
         let editor = (entry.group, entry.scheme.clone(), entry.path.clone());
-        if reason.is_none() && self.history.last_editor.as_ref() == Some(&editor) {
+        let changed = self.history.last_editor.as_ref() != Some(&editor);
+        if reason.is_none() && !changed {
             return;
         }
-        if reason.is_none() {
+        if changed {
             self.history.recently_used = [None, None];
         }
         self.history.last_editor = Some(editor);

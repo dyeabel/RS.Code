@@ -493,6 +493,7 @@ impl Workbench {
             .on_modifiers_changed(cx.listener(|workbench, event: &gpui::ModifiersChangedEvent, _, _| workbench.repeat_modifiers_changed(event.modifiers)))
             .capture_key_up(cx.listener(|workbench, event: &gpui::KeyUpEvent, _, cx| workbench.key_up(event, cx)))
             .on_key_down(cx.listener(Self::tab_key_down))
+            .child(self.mouse_navigation_listener(cx))
             .child(title_bar)
             .child(editor)
             .when(self.is_status_bar_visible() && !compact, |root| root.child(status_bar))

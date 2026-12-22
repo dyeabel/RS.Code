@@ -722,17 +722,38 @@ impl Workbench {
             .overflow_hidden()
             .child(header)
             .when_some(body, |pane, body| pane.child(div().flex_1().min_h_0().flex().flex_col().child(body)))
-            .child(canvas(move |bounds, _, _| _ = tracked.borrow_mut().insert(id, bounds), |_, _, _, _| ()).absolute().inset_0())
-            .on_hover(cx.listener(move |workbench, hovered: &bool, _, cx| {
-                let pane = &workbench.panes(container).hovered;
-                if *hovered {
-                    pane.set(Some(id));
-                } else if pane.get() == Some(id) {
-                    pane.set(None);
-                }
-                cx.notify();
-            }));
+            .child(self.pane_hover_probe(container, id, tracked, cx));
         self.with_pane_drop(pane, container, id, horizontal, cx).into_any_element()
+    }
+
+    /// `.pane:hover` from a probe over the pane's children that blocks nothing: a child that blocks the mouse (a list's
+    /// scrollbar track) keeps the pane hovered, an overlay over the pane (a menu) does not. A pointer move updates it,
+    /// and the Workbench draws again only when it changes.
+    fn pane_hover_probe(&self, container: PaneContainer, id: &'static str, tracked: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>, cx: &mut Context<Self>) -> impl IntoElement {
+        let workbench = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, _| {
+                tracked.borrow_mut().insert(id, bounds);
+                window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+            },
+            move |_, probe, window, _| {
+                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Bubble {
+                        return;
+                    }
+                    let over = probe.is_hovered(window);
+                    _ = workbench.update(cx, |workbench, cx| {
+                        let pane = &workbench.panes(container).hovered;
+                        let hovered = if over { Some(id) } else { pane.get().filter(|hovered| *hovered != id) };
+                        if pane.replace(hovered) != hovered {
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// viewPaneContainer.ts `registerTarget` on a pane's `dropTargetElement` with its `ViewPaneDropOverlay`: a view

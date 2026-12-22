@@ -800,6 +800,11 @@ fn a_markdown_file_link_with_a_position_keeps_the_file_s_editor(cx: &mut TestApp
     };
     follow("b.bin");
     follow("c.code-search");
+    // A target without a scheme is no file.
+    let editors = workbench.read_with(cx, |workbench, _| workbench.editors.editors.len());
+    workbench.update_in(cx, |workbench, window, cx| workbench.open_markdown_link("#heading", window, cx));
+    cx.run_until_parked();
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.editors.editors.len()), editors);
     workbench.read_with(cx, |workbench, _| {
         let binary = workbench.editors.editors.iter().find(|editor| editor.document().name() == "b.bin").unwrap();
         assert_eq!(binary.document().open_error, Some(crate::editor::OpenError::Binary(8)));

@@ -402,7 +402,10 @@ impl Workbench {
             drop(self.open_link(Target::Text(target.to_owned()), options, window, cx));
             return;
         }
-        if let Some(uri) = config::uri::Uri::parse(target).ok().filter(|uri| uri.scheme == "file") {
+        // `Uri::parse` gives a target without a scheme (`#heading`) the `file` one.
+        if target.starts_with("file:")
+            && let Ok(uri) = config::uri::Uri::parse(target)
+        {
             let (selection, uri) = super::opener::extract_selection(uri);
             let path = std::path::PathBuf::from(uri.fs_path());
             self.open_file(path.clone(), true, window, cx);

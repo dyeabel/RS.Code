@@ -109,6 +109,24 @@ fn mouse_buttons_four_and_five_navigate_in_an_editor_window(cx: &mut TestAppCont
     assert_eq!(active(cx), before, "button 5 comes forward again");
 }
 
+/// commandCenterControl.ts filters `onShow` by `isActiveDocument`: the quick input of an editor window hides that
+/// window's command center, not the main window's.
+#[gpui::test]
+fn the_quick_input_hides_the_command_center_of_its_own_window(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with("quick-input", &["a.txt", "b.txt"], cx);
+    run(&workbench, "workbench.action.copyEditorGroupToNewWindow", cx);
+    let mut window_cx = VisualTestContext::from_window(editor_window(&workbench, cx), cx);
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| drop(window.draw(cx)));
+        cx.debug_bounds("command-center-center").is_some()
+    };
+    assert_eq!((drawn(cx), drawn(&mut window_cx)), (true, true));
+    run(&workbench, "workbench.action.showCommands", &mut window_cx);
+    assert_eq!((drawn(cx), drawn(&mut window_cx)), (true, false));
+    run(&workbench, "workbench.action.closeQuickOpen", &mut window_cx);
+    assert_eq!((drawn(cx), drawn(&mut window_cx)), (true, true));
+}
+
 /// Toggle Window Compact Mode relayouts the window, which clamps the 16px focus scroll back to 0.
 #[gpui::test]
 fn compact_mode_ends_the_new_empty_editor_windows_focus_scroll(cx: &mut TestAppContext) {

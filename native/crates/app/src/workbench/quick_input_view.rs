@@ -142,6 +142,11 @@ impl QuickInputs {
         self.get(self.visible?)
     }
 
+    #[cfg(test)]
+    pub(super) fn set_view_state(&mut self, top: Option<f32>, left: Option<f32>) {
+        self.view_state = Some((top, left));
+    }
+
     /// A deferred picker may open only if no intervening picker was shown.
     pub(super) fn idle_generation(&self) -> Option<usize> {
         self.visible.is_none().then_some(self.opened)

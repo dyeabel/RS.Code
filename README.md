@@ -65,6 +65,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - Long file names in the Explorer are shortened, and a Source Control change's action buttons take no room until the row is hovered or selected, so the status letters stay in one column.
 - The empty editor shows the fork icon as its watermark.
 - In a narrow window the menus that do not fit go into a "…" button, on Linux too.
+- The search box in the title bar hides while the command palette is open over it, as in VS Code.
 - With the activity bar at the top or bottom, clicking the active view's icon keeps the side bar open, as in VS Code.
 - Ctrl+J moves focus into the panel and back to the editor (#474).
 - The setting inputs in the Settings editor can be clicked and edited.

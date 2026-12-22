@@ -382,6 +382,46 @@ fn the_command_center_is_centered_in_a_wide_window(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// commandCenterControl.ts `_setVisibility`: the command center and its buttons hide while the quick input is on the
+/// top line, also at a stored position, and show beside it anywhere else.
+#[gpui::test]
+fn the_command_center_hides_under_the_quick_input(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = load_theme(&[themes], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-title-bar-quick-input-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), dir.join("User"), None)));
+    let (workbench, cx) = cx.add_window_view(|_, cx| Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings, HostSync::new(std::sync::mpsc::channel().0), cx));
+    cx.simulate_resize(gpui::size(px(1920.), px(1032.)));
+    cx.run_until_parked();
+    let run = |command: &str, cx: &mut VisualTestContext| {
+        workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command(command, vec![], window, cx)));
+        cx.run_until_parked();
+    };
+    let drawn = |cx: &mut VisualTestContext| ["command-center-center", "workbench.action.navigateBack"].map(|selector| cx.debug_bounds(selector));
+    let shown = drawn(cx);
+    assert!(shown.iter().all(Option::is_some), "{shown:?}");
+
+    run("workbench.action.showCommands", cx);
+    assert_eq!(drawn(cx), [None, None], "the palette opens over it");
+    run("workbench.action.alignQuickInputCenter", cx);
+    assert_eq!(drawn(cx), shown, "the palette is lower");
+    run("workbench.action.alignQuickInputTop", cx);
+    assert_eq!(drawn(cx), [None, None], "the stored position is the top line");
+    workbench.update(cx, |workbench, cx| {
+        workbench.quick_inputs.set_view_state(Some(0.006), Some(0.2));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(drawn(cx), shown, "the palette was dragged aside");
+    run("workbench.action.alignQuickInputTop", cx);
+    run("workbench.action.closeQuickOpen", cx);
+    assert_eq!(drawn(cx), shown, "the palette closed");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// titlebarpart.css `.has-center`: in a narrow window the command center shrinks between the menu bar and the
 /// actions instead of overlapping the last menus, as it did when the center was absolutely centered.
 #[gpui::test]

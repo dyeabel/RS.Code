@@ -34,6 +34,20 @@ pub(super) struct History {
 }
 
 impl Workbench {
+    /// historyService.ts `onMouseDownOrUp`: mouse buttons 4 and 5 go back and forward on press while
+    /// `workbench.editor.mouseBackForwardToNavigate` is on.
+    pub(super) fn navigate_with_mouse(&mut self, direction: gpui::NavigationDirection, window: &mut Window, cx: &mut Context<Self>) {
+        if self.setting("workbench.editor.mouseBackForwardToNavigate") != json!(true) {
+            return;
+        }
+        cx.stop_propagation();
+        let command = match direction {
+            gpui::NavigationDirection::Back => "workbench.action.navigateBack",
+            gpui::NavigationDirection::Forward => "workbench.action.navigateForward",
+        };
+        drop(self.execute_command(command, Vec::new(), window, cx));
+    }
+
     pub(super) fn register_history_actions(&mut self) {
         let walks: [(&str, Filter, fn(&mut crate::navigation::Stack) -> Option<Entry>); 12] = [
             ("workbench.action.navigateBack", Filter::None, |stack| stack.go_back()),

@@ -492,6 +492,38 @@ fn go_back_returns_to_the_previous_editor_and_location(cx: &mut TestAppContext) 
     assert_eq!(active(&workbench, cx), "b.txt");
 }
 
+/// historyService.ts `registerMouseNavigationListener`: mouse buttons 4 and 5 over the workbench go back and forward
+/// while `workbench.editor.mouseBackForwardToNavigate` is on.
+#[gpui::test]
+fn mouse_buttons_four_and_five_go_back_and_forward(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = workbench_with("mouse-navigate", &["a.txt", "b.txt"], cx);
+    // The setting is written to a User folder of this test's own: the default one is shared by every test.
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    let settings = config::service::Settings::load(config::registry::Registry::with_extensions(&[]), dir.join("User"), None);
+    workbench.update(cx, |workbench, _| *workbench.settings.lock().unwrap() = settings);
+    let active = |workbench: &gpui::Entity<Workbench>, cx: &mut VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.editors.active().unwrap().document().name());
+    let over_the_editor = cx.update(|window, _| {
+        let size = window.viewport_size();
+        gpui::point(size.width / 2., size.height / 2.)
+    });
+    let press = |direction, cx: &mut VisualTestContext| {
+        // A press hits what the last frame drew: draw the editor shown now, and move over it, first.
+        cx.update(|window, cx| drop(window.draw(cx)));
+        cx.simulate_mouse_move(over_the_editor, None, gpui::Modifiers::none());
+        cx.simulate_mouse_down(over_the_editor, gpui::MouseButton::Navigate(direction), gpui::Modifiers::none());
+        cx.simulate_mouse_up(over_the_editor, gpui::MouseButton::Navigate(direction), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    assert_eq!(active(&workbench, cx), "b.txt");
+    press(gpui::NavigationDirection::Back, cx);
+    assert_eq!(active(&workbench, cx), "a.txt");
+    press(gpui::NavigationDirection::Forward, cx);
+    assert_eq!(active(&workbench, cx), "b.txt");
+    workbench.update(cx, |workbench, _| workbench.update_setting("workbench.editor.mouseBackForwardToNavigate", json!(false)));
+    press(gpui::NavigationDirection::Back, cx);
+    assert_eq!(active(&workbench, cx), "b.txt", "the setting off leaves the buttons alone");
+}
+
 #[gpui::test]
 fn editor_navigation_follows_tab_order(cx: &mut TestAppContext) {
     let (_dir, workbench, cx) = workbench_with("next-previous-editor", &["a.txt", "b.txt"], cx);

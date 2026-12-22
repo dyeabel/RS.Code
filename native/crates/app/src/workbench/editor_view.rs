@@ -26,6 +26,7 @@ pub(super) mod multi_diff_editor_view;
 mod comment_glyph;
 mod css_color;
 pub(super) mod cursor_blink;
+pub(super) mod cursor_glide;
 pub(super) mod quick_diff;
 pub(super) mod quick_diff_widget;
 pub(super) mod sticky_scroll_view;
@@ -1697,7 +1698,7 @@ impl Workbench {
                         }),
                     ))
                     // editorScrollbar.ts clips the lines at contentWidth: the column right of the minimap stays empty.
-                    .child(div().absolute().left_0().right(px(minimap_width - margin_shift)).top_0().bottom_0().overflow_hidden().child(div().absolute().left_0().right_0().top(px(lines_top)).font_weight(metrics.font_weight).children(rows)))
+                    .child(div().absolute().left_0().right(px(minimap_width - margin_shift)).top_0().bottom_0().overflow_hidden().child(div().absolute().left_0().right_0().top(px(lines_top)).font_weight(metrics.font_weight).children(rows)).children(self.cursor_glide_overlay(editor)))
                     .children(self.marker_navigation_widget(editor, metrics.content_left(), metrics.char_width, cx))
                     .children(self.quick_diff_widget(editor, metrics, window, cx))
                     .children(self.references_peek_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
@@ -2105,12 +2106,14 @@ impl Workbench {
                         tracks.push((window.insert_hitbox(track, HitboxBehavior::BlockMouse), track, axis));
                     }
                 }
+                // Over the tracks, blocking nothing: what a slider's hover color asks.
+                let sliders = tracks.iter().map(|(_, track, axis)| (*axis, window.insert_hitbox(slider_bounds(*track, *axis, bars.iter().find(|(bar_axis, _)| bar_axis == axis).expect("a track per bar").1), HitboxBehavior::Normal))).collect::<Vec<_>>();
                 // Above the tracks: a probe that does not block, for the edge's `elementFromPoint` check.
                 let vertical = Bounds::new(point(bounds.right() - px(viewport.vertical_scrollbar_width), bounds.top()), size(px(viewport.vertical_scrollbar_width), px(bars[0].1.track)));
                 let probe = (edge_group.is_some() && super::edge_scrollbar::at_window_edge(vertical, window)).then(|| window.insert_hitbox(vertical, HitboxBehavior::Normal));
-                (tracks, probe)
+                (tracks, probe, sliders)
             },
-            move |bounds, (tracks, probe), window, cx| {
+            move |bounds, (tracks, probe, slider_hitboxes), window, cx| {
                 let vertical = bars[0].1;
                 let track = Bounds::new(point(bounds.right() - px(viewport.vertical_scrollbar_width), bounds.top()), size(px(viewport.vertical_scrollbar_width), px(vertical.track)));
                 if let Some(group) = edge_group {
@@ -2120,16 +2123,17 @@ impl Workbench {
                 for (axis, bar) in bars {
                     let Some((_, track, _)) = tracks.iter().find(|(_, _, track_axis)| *track_axis == axis) else { continue };
                     let slider = slider_bounds(*track, axis, bar);
+                    let hovered = slider_hitboxes.iter().any(|(slider_axis, hitbox)| *slider_axis == axis && hitbox.is_hovered(window));
                     let color = match drag {
                         Some(drag) if drag.axis == axis => colors[2],
-                        _ if slider.contains(&window.mouse_position()) => colors[1],
+                        _ if hovered => colors[1],
                         _ => colors[0],
                     };
                     // roundedCorners.css: Modern UI rounds the scrollbar sliders 4px.
                     window.paint_quad(fill(slider, color).corner_radii(px(super::list_scroll::SLIDER_RADIUS)));
                     sliders.push(slider);
                 }
-                let hovered_slider = move |window: &Window| sliders.iter().any(|slider| slider.contains(&window.mouse_position()));
+                let hovered_slider = move |window: &Window| slider_hitboxes.iter().any(|(_, hitbox)| hitbox.is_hovered(window));
                 let painted_hover = hovered_slider(window);
                 // The view this paints in draws the slider's hover again, not the whole window.
                 let painted_in = window.current_view();
@@ -2243,7 +2247,7 @@ impl Workbench {
     fn shape_unshaped_editor_line(&self, editor: &OpenEditor, line: usize, metrics: EditorMetrics, window: &mut Window) {
         let tab_size = editor.document().indentation.tab_size;
         let decorations = Self::decorations_on(editor, line..=line);
-        let highlights = editor.document().tokens.highlights(&self.theme, &self.languages, &editor.document().lines, line, tab_size);
+        let highlights = editor.document().tokens.highlights(&self.theme, &self.languages, &editor.document().lines, line, tab_size, self.bracket_pair_colorization(editor));
         let highlights = super::semantic_tokens::overlay_semantic_styles(highlights, &self.semantic_token_styles(editor, line, tab_size));
         let runs = text_decorations::overlay_text_decoration_styles(highlights, &self.text_decoration_styles(editor, &decorations, line, tab_size));
         let default_color = gpui::Hsla::from(self.color("editor.foreground"));
@@ -2294,6 +2298,8 @@ impl Workbench {
             pixel_ratio: window.scale_factor(),
         };
         let cursor_look = if focused { self.focused_cursor_look(editor, layout, window, cx) } else { None };
+        // The glide draws over the text area's lines, which a stacked editor's rows are not.
+        let glide = cursor_look.filter(|_| !stacked).and_then(|look| self.cursor_glide_frame(editor, look.opacity, window, cx));
         let visible_model_lines = (!range.is_empty()).then(|| (editor.model_line(range.start), editor.model_line(range.end - 1)));
         if let Some((start, end)) = visible_model_lines {
             editor.document().tokens.tokenize_viewport(&editor.document().lines, start, end);
@@ -2359,6 +2365,7 @@ impl Workbench {
         let fold_placeholder = self.color("editor.foldPlaceholderForeground");
         let rounded_selection = self.editor_option(editor, &ROUNDED_SELECTION);
         let render_whitespace = self.editor_option(editor, &RENDER_WHITESPACE);
+        let colorization = self.bracket_pair_colorization(editor);
         let render_control_characters = self.editor_option(editor, &RENDER_CONTROL_CHARACTERS);
         let whitespace_color = self.color("editorWhitespace.foreground");
         let line_height = metrics.line_height;
@@ -2507,7 +2514,9 @@ impl Workbench {
                     if max_indent_left.is_some_and(|max| left - guide_shift > max) {
                         break;
                     }
-                    let (inactive_color, active_color) = bracket_guide_colors[guide.level % 30 % bracket_guide_colors.len()];
+                    // `BracketPairGuidesClassNames.getInlineClassName`: one color pool per bracket type when colorization has one.
+                    let level = if colorization.independent_color_pool_per_bracket_type { guide.level_of_type } else { guide.level };
+                    let (inactive_color, active_color) = bracket_guide_colors[level % 30 % bracket_guide_colors.len()];
                     let color = if guide.active { active_color } else { inactive_color };
                     // indentGuides.ts theming: `.vertical` is a 1px inset box shadow, `.horizontal-top`/`-bottom` a 1px border.
                     let line = match guide.horizontal {
@@ -2616,7 +2625,7 @@ impl Workbench {
                     let marks: Vec<_> = marks.into_iter().map(|mark| (layout.char_x(mark) * char_width, text.chars().nth(mark) == Some('\t'))).collect();
                     content = content.child(whitespace_canvas(marks, char_width, line_height, whitespace_color));
                 }
-                let mut highlights = editor.document().tokens.highlights(&self.theme, &self.languages, &editor.document().lines, index, tab_size);
+                let mut highlights = editor.document().tokens.highlights(&self.theme, &self.languages, &editor.document().lines, index, tab_size, colorization);
                 // bracketMatching.ts theming participant: `editorBracketMatch.foreground` over the bracket pair colors.
                 if let Some(color) = self.theme.color("editorBracketMatch.foreground") {
                     let expanded = |byte: usize| expand_tabs(&text[..byte], tab_size).len();
@@ -2701,11 +2710,23 @@ impl Workbench {
                             (chars, width)
                         };
                         let text_color = cursor_background.unwrap_or(gpui::Rgba { r: 1. - color.r, g: 1. - color.g, b: 1. - color.b, a: color.a });
+                        if let Some(frame) = &glide {
+                            content = content.child(cursor_glide::cursor_place(frame, cursor_index, color, x, top, cluster_width, height));
+                            if frame.gliding {
+                                continue;
+                            }
+                        }
                         content = content.child(div().absolute().top(px(top)).left(px(x)).w(px(cluster_width)).h(px(height)).opacity(look.opacity).bg(color).text_color(text_color).child(under));
                         continue;
                     }
                     // viewCursor.ts: a 2px cursor sits 1px left, between the chars.
                     let left = if x >= 1. { x - 1. } else { x };
+                    if let Some(frame) = &glide {
+                        content = content.child(cursor_glide::cursor_place(frame, cursor_index, color, left, top, 2., height));
+                        if frame.gliding {
+                            continue;
+                        }
+                    }
                     content = content.child(div().absolute().top(px(top)).left(px(left)).w(px(2.)).h(px(height)).opacity(look.opacity).bg(color));
                 }
                 if let Some(target) = self.text_drag.as_ref().and_then(|drag| drag.target).or(self.drop_target()).filter(|target| target.line == index) {
@@ -3989,7 +4010,9 @@ struct SliderDrag {
 }
 
 /// The tracks a press reaches, and the vertical track's edge probe (edge_scrollbar.rs).
-type ScrollbarHitboxes = (Vec<(Hitbox, Bounds<Pixels>, Axis)>, Option<Hitbox>);
+/// The tracks, the edge's probe and the sliders (each with its axis): a slider's hover is read from its hitbox, so the
+/// view draws again when that hover changes and not on every pointer move.
+type ScrollbarHitboxes = (Vec<(Hitbox, Bounds<Pixels>, Axis)>, Option<Hitbox>, Vec<(Axis, Hitbox)>);
 
 /// tabs.css: the (focused, hovered) colors of a pill's action column, the active tab's while it is active.
 fn tab_action_overlay(active: bool, strokes: crate::theme::EditorTabStrokes) -> (Rgba, Rgba) {

@@ -53,6 +53,10 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 
 **Editor and workbench**
 - Restored `editor.fontLigatures`.
+- `editor.bracketPairColorization` is honored: turning it off removes the bracket colors, and `independentColorPoolPerBracketType` gives each kind of bracket its own colors (#1506).
+- `editor.cursorSmoothCaretAnimation` animates the cursor to its new place, as in VS Code (#1475).
+- Mouse buttons 4 and 5 go back and forward (#1436).
+- Moving the pointer over the window no longer draws the editor and the side bar again on every move, which kept the CPU and the GPU busy (#1225).
 - The cursor stops blinking while the window is inactive.
 - Reverting a hunk between the diff panes always writes into the modified file (#531).
 - Long file names in the Explorer are shortened, and a Source Control change's action buttons take no room until the row is hovered or selected, so the status letters stay in one column.

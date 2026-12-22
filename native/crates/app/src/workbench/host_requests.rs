@@ -509,7 +509,7 @@ impl Workbench {
         // historyService.ts hears the selection before the active editor changes, so a jump records its origin. The
         // cursor of another file moves from its start (textFileEditor.ts `setInput`), also when it was there before.
         if moved || !at_start && self.navigation_editor_changed() {
-            self.record_navigation(Some(crate::navigation::Reason::of_source(source)));
+            self.record_opened_selection(crate::navigation::Reason::of_source(source));
         }
         self.editors_changed(cx);
         if moved {

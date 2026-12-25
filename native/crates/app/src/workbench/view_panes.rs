@@ -742,7 +742,11 @@ impl Workbench {
     }
 
     /// The pointer is over pane `id` or not: the hovered pane of `container` follows, and a change draws again.
-    fn set_pane_hover(&mut self, container: PaneContainer, id: &'static str, over: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_pane_hover(&mut self, container: PaneContainer, id: &'static str, over: bool, cx: &mut Context<Self>) {
+        // The last frame's probe can report a container whose last view has moved away since.
+        if !self.panes_laid_out(container) {
+            return;
+        }
         let pane = &self.panes(container).hovered;
         let hovered = if over { Some(id) } else { pane.get().filter(|hovered| *hovered != id) };
         if pane.replace(hovered) != hovered {

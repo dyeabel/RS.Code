@@ -4010,9 +4010,8 @@ struct SliderDrag {
     state: Scrollbar,
 }
 
-/// The tracks a press reaches, and the vertical track's edge probe (edge_scrollbar.rs).
-/// The tracks, the edge's probe and the sliders (each with its axis): a slider's hover is read from its hitbox, so the
-/// view draws again when that hover changes and not on every pointer move.
+/// The tracks a press reaches, the vertical track's edge probe (edge_scrollbar.rs) and the sliders: a slider's hover is
+/// read from its hitbox, so the view draws again when that hover changes and not on every pointer move.
 type ScrollbarHitboxes = (Vec<(Hitbox, Bounds<Pixels>, Axis)>, Option<Hitbox>, Vec<(Axis, Hitbox)>);
 
 /// tabs.css: the (focused, hovered) colors of a pill's action column, the active tab's while it is active.

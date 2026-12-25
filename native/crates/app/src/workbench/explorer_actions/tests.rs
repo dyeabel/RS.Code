@@ -11,7 +11,7 @@ use crate::menus::MenuAction;
 use crate::theme::load_theme;
 use crate::uri::Uri;
 use crate::workbench::Workbench;
-use crate::workbench::view_panes::{FILE_VIEW, PaneContainer};
+use crate::workbench::view_panes::{FILE_VIEW, OUTLINE_VIEW, PaneContainer, TIMELINE_VIEW};
 
 fn explorer<'a>(name: &str, cx: &'a mut TestAppContext) -> (PathBuf, gpui::Entity<Workbench>, &'a mut VisualTestContext) {
     let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
@@ -887,6 +887,14 @@ fn view_title_and_file_actions_collapse_reveal_and_copy_the_active_file(cx: &mut
     workbench.update_in(cx, |workbench, window, cx| workbench.open_file(dir.join("sub/inner/x.txt"), true, window, cx));
     cx.run_until_parked();
     assert!(!shows_title_actions(cx), "with the focus in the editor and no hover the actions hide");
+    let toggle_other_views = |cx: &mut VisualTestContext| {
+        workbench.update(cx, |workbench, cx| [OUTLINE_VIEW, TIMELINE_VIEW].map(|id| workbench.toggle_view_visibility("explorer", id, cx)));
+        cx.run_until_parked();
+    };
+    toggle_other_views(cx);
+    assert!(shows_title_actions(cx), "the only view's actions are the container title's, which always show");
+    toggle_other_views(cx);
+    assert!(!shows_title_actions(cx));
     assert_eq!(rows(&workbench, cx), ["sub", "a.txt"], "explorer.autoReveal false leaves the tree");
     run(&workbench, "workbench.files.action.showActiveFileInExplorer", cx);
     assert_eq!(focused(&workbench, cx), Some(dir.join("sub/inner/x.txt")));

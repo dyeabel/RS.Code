@@ -238,11 +238,13 @@ impl Workbench {
         self.action_bar(super::view_panes::FILE_VIEW, false, bar, cx)
     }
 
-    /// Shown without a hover: the focus is in the pane, its header or its actions, or `workbench.view.alwaysShowHeaderActions` is on.
+    /// Shown without a hover: the focus is in the pane, its header or its actions, `workbench.view.alwaysShowHeaderActions` is on, or the
+    /// view is the container's only one: part.css never hides the container title's actions, paneview.css only a pane header's.
     pub(super) fn explorer_title_actions_shown(&self, window: &Window) -> bool {
         let header_focused = self.pane_header_focused(super::view_panes::FILE_VIEW, window);
         let focus_within = self.explorer.focus.is_focused(window) || self.explorer.input_focus.is_focused(window) || self.explorer.find.focus.is_focused(window) || header_focused || self.focused_action_bar(window) == Some(super::view_panes::FILE_VIEW);
-        focus_within || self.setting("workbench.view.alwaysShowHeaderActions") == json!(true)
+        let merged = self.panes(super::view_panes::PaneContainer::Explorer).view.as_ref().is_some_and(|view| view.ids().len() == 1);
+        merged || focus_within || self.setting("workbench.view.alwaysShowHeaderActions") == json!(true)
     }
 
     /// explorerView.ts `previousCompressedStat` and its siblings: moves the focused compact row's current folder.

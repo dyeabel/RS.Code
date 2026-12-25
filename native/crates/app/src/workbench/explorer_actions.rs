@@ -211,10 +211,9 @@ impl Workbench {
         });
     }
 
-    /// The folder section's title actions (explorerView.ts `MenuId.ViewTitle`), shown while the pane is hovered or
-    /// holds the focus, or always with `workbench.view.alwaysShowHeaderActions` (paneview.css).
-    pub(super) fn explorer_title_actions(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let shown = self.explorer_title_actions_shown(window);
+    /// The folder section's title actions (explorerView.ts `MenuId.ViewTitle`). A pane header hides them until it is hovered or
+    /// `explorer_title_actions_shown` (paneview.css); a container title always shows its lone view's (part.css).
+    pub(super) fn explorer_title_actions(&self, shown: bool, cx: &mut Context<Self>) -> Div {
         let refresh_enabled = !self.folder.as_ref().is_some_and(|tree| tree.is_filtering());
         let actions = [
             ("new-file", "New File...", "workbench.files.action.createFileFromExplorer", true),
@@ -224,10 +223,10 @@ impl Workbench {
         ];
         let hover = self.color("toolbar.hoverBackground");
         // 4px from the header's end, measured against the reference with ui-pair (m12/workspace-folders.json).
-        let mut bar = div().ml_auto().mr(px(4.)).flex().gap(px(4.)).when(!shown && !self.pane_hovered(super::view_panes::PaneContainer::Explorer, super::view_panes::FILE_VIEW), |bar| bar.invisible());
+        let mut bar = div().ml_auto().mr(px(4.)).flex().gap(px(4.)).when(!shown, |bar| bar.invisible());
         for (icon, title, command, enabled) in actions {
             let foreground = if enabled { self.foreground_or("icon.foreground") } else { self.color("disabledForeground") };
-            let action = self.icon(icon, 20., 16., foreground).id(command).rounded(px(4.)).when(enabled, |action| {
+            let action = self.icon(icon, 20., 16., foreground).id(command).debug_selector(move || format!("title-action-{icon}")).rounded(px(4.)).when(enabled, |action| {
                 action.cursor_pointer().hover(|action| action.bg(hover)).on_click(cx.listener(move |workbench, _: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
                     workbench.execute_command(command, Vec::new(), window, cx);
@@ -238,13 +237,11 @@ impl Workbench {
         self.action_bar(super::view_panes::FILE_VIEW, false, bar, cx)
     }
 
-    /// Shown without a hover: the focus is in the pane, its header or its actions, `workbench.view.alwaysShowHeaderActions` is on, or the
-    /// view is the container's only one: part.css never hides the container title's actions, paneview.css only a pane header's.
+    /// Shown without a hover: the focus is in the pane, its header or its actions, or `workbench.view.alwaysShowHeaderActions` is on.
     pub(super) fn explorer_title_actions_shown(&self, window: &Window) -> bool {
         let header_focused = self.pane_header_focused(super::view_panes::FILE_VIEW, window);
         let focus_within = self.explorer.focus.is_focused(window) || self.explorer.input_focus.is_focused(window) || self.explorer.find.focus.is_focused(window) || header_focused || self.focused_action_bar(window) == Some(super::view_panes::FILE_VIEW);
-        let merged = self.panes(super::view_panes::PaneContainer::Explorer).view.as_ref().is_some_and(|view| view.ids().len() == 1);
-        merged || focus_within || self.setting("workbench.view.alwaysShowHeaderActions") == json!(true)
+        focus_within || self.setting("workbench.view.alwaysShowHeaderActions") == json!(true)
     }
 
     /// explorerView.ts `previousCompressedStat` and its siblings: moves the focused compact row's current folder.

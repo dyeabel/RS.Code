@@ -864,6 +864,34 @@ fn a_diff_reveals_its_modified_side_and_a_multi_diff_nothing(cx: &mut TestAppCon
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+fn draws_title_actions(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.debug_bounds("title-action-refresh").is_some()
+}
+
+/// The folder view moved beside another one keeps its pane header, whatever the Explorer still holds: its actions hide
+/// until the pointer is over the pane there.
+#[gpui::test]
+fn a_moved_folder_views_actions_follow_the_container_it_is_in(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = explorer("explorer-moved-title-actions", cx);
+    workbench.update_in(cx, |workbench, window, cx| {
+        let profile = std::sync::Arc::new(std::sync::Mutex::new(storage::Storage::in_memory()));
+        workbench.restore_profile_state(profile.clone(), profile);
+        for view in [FILE_VIEW, TIMELINE_VIEW] {
+            workbench.move_view_to_container(view, crate::workbench::view_locations::SCM_CONTAINER, cx);
+        }
+        workbench.open_moved_view(FILE_VIEW, cx);
+        workbench.open_file(dir.join("a.txt"), true, window, cx);
+    });
+    assert!(!draws_title_actions(cx), "the lone Outline in the Explorer does not merge the folder view");
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.panes(PaneContainer::Explorer).view.as_ref().unwrap().ids().to_vec()), [OUTLINE_VIEW]);
+    let header = cx.debug_bounds("pane-header-workbench.explorer.fileView").expect("the folder view has a header");
+    cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
+    assert!(draws_title_actions(cx), "over its pane");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[gpui::test]
 fn view_title_and_file_actions_collapse_reveal_and_copy_the_active_file(cx: &mut TestAppContext) {
     let (dir, workbench, cx) = explorer("explorer-title-actions", cx);
@@ -891,10 +919,11 @@ fn view_title_and_file_actions_collapse_reveal_and_copy_the_active_file(cx: &mut
         workbench.update(cx, |workbench, cx| [OUTLINE_VIEW, TIMELINE_VIEW].map(|id| workbench.toggle_view_visibility("explorer", id, cx)));
         cx.run_until_parked();
     };
+    assert!(!draws_title_actions(cx));
     toggle_other_views(cx);
-    assert!(shows_title_actions(cx), "the only view's actions are the container title's, which always show");
+    assert!(draws_title_actions(cx), "the only view's actions are the container title's, which always show");
     toggle_other_views(cx);
-    assert!(!shows_title_actions(cx));
+    assert!(!draws_title_actions(cx));
     assert_eq!(rows(&workbench, cx), ["sub", "a.txt"], "explorer.autoReveal false leaves the tree");
     run(&workbench, "workbench.files.action.showActiveFileInExplorer", cx);
     assert_eq!(focused(&workbench, cx), Some(dir.join("sub/inner/x.txt")));

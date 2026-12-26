@@ -1,16 +1,16 @@
 //! fontInfo.ts `BareFontInfo._create` and fontInfoFromSettings.ts: the code editor's font family, size and line
-//! height from `editor.fontFamily`, `editor.fontSize` and `editor.lineHeight`, scaled by the editor zoom, and its
-//! weight from `editor.fontWeight`.
+//! height from `editor.fontFamily`, `editor.fontSize` and `editor.lineHeight`, scaled by the editor zoom, its
+//! weight from `editor.fontWeight` and its OpenType features from `editor.fontLigatures`.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-use gpui::{FontFallbacks, FontWeight, Window, font};
+use gpui::{FontFallbacks, FontFeatureTag, FontFeatures, FontWeight, Styled, Window, font};
 
 use super::EDITOR_FONT;
 use crate::editor::OpenEditor;
 use crate::workbench::Workbench;
-use crate::workbench::editor_options::{FONT_FAMILY, FONT_LIGATURES, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT};
+use crate::workbench::editor_options::{FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT};
 
 /// fontInfo.ts `GOLDEN_LINE_HEIGHT_RATIO`.
 const GOLDEN_LINE_HEIGHT_RATIO: f32 = if cfg!(target_os = "macos") { 1.5 } else { 1.35 };
@@ -21,28 +21,43 @@ const MINIMUM_LINE_HEIGHT: f32 = 8.;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(in crate::workbench) struct EditorFont {
     pub(in crate::workbench) family: &'static str,
+    /// The rest of `editor.fontFamily`'s installed families, tried glyph by glyph after `family`. Only the fonts
+    /// `editor_font` and `global_editor_font` resolve carry them; `bare_font_info` leaves `None`.
+    pub(in crate::workbench) fallbacks: EditorFallbacks,
     pub(in crate::workbench) weight: FontWeight,
     pub(in crate::workbench) size: f32,
     pub(in crate::workbench) line_height: f32,
 }
 
+/// The installed families of `editor.fontFamily` after the first, interned like the family names so that
+/// `EditorFont` and `EditorMetrics` stay `Copy`.
+pub(in crate::workbench) type EditorFallbacks = Option<&'static FontFallbacks>;
+
+/// Styles `fontFallbacks` on an element: `Styled` has `font_family` but no setter for the fallbacks.
+pub(in crate::workbench) trait EditorFontStyled: Styled + Sized {
+    fn font_fallbacks(mut self, fallbacks: EditorFallbacks) -> Self {
+        self.text_style().font_fallbacks = fallbacks.cloned();
+        self
+    }
+}
+
+impl<T: Styled> EditorFontStyled for T {}
+
 impl Workbench {
     /// fontInfoFromSettings.ts `createBareFontInfoFromValidatedSettings` of `editor`'s options, with the editor zoom.
     pub(in crate::workbench) fn editor_font(&self, editor: &OpenEditor, window: &Window) -> EditorFont {
-        let family = resolve_family(&self.editor_option(editor, &FONT_FAMILY), window);
-        bare_font_info(family, self.editor_option(editor, &FONT_WEIGHT), self.editor_option(editor, &FONT_SIZE), self.editor_option(editor, &LINE_HEIGHT), self.editor_zoom.multiplier())
-    }
-
-    /// The editor text's `font-feature-settings` (viewLines.ts `applyFontInfo`), from `editor.fontLigatures`: by
-    /// default `liga` and `calt` off, which the shaper otherwise turns on (rscode#421).
-    pub(in crate::workbench) fn editor_font_features(&self, editor: &OpenEditor) -> gpui::FontFeatures {
-        font_features(&self.editor_option(editor, &FONT_LIGATURES))
+        let list = self.editor_option(editor, &FONT_FAMILY);
+        let family = resolve_family(&list, window);
+        let fallbacks = resolve_editor_fallbacks(&list, window);
+        EditorFont { fallbacks, ..bare_font_info(family, self.editor_option(editor, &FONT_WEIGHT), self.editor_option(editor, &FONT_SIZE), self.editor_option(editor, &LINE_HEIGHT), self.editor_zoom.multiplier()) }
     }
 
     /// `editor_font` outside a code editor: no language override.
     pub(in crate::workbench) fn global_editor_font(&self, window: &Window) -> EditorFont {
-        let family = resolve_family(&self.global_editor_option(&FONT_FAMILY), window);
-        bare_font_info(family, self.global_editor_option(&FONT_WEIGHT), self.global_editor_option(&FONT_SIZE), self.global_editor_option(&LINE_HEIGHT), self.editor_zoom.multiplier())
+        let list = self.global_editor_option(&FONT_FAMILY);
+        let family = resolve_family(&list, window);
+        let fallbacks = resolve_editor_fallbacks(&list, window);
+        EditorFont { fallbacks, ..bare_font_info(family, self.global_editor_option(&FONT_WEIGHT), self.global_editor_option(&FONT_SIZE), self.global_editor_option(&LINE_HEIGHT), self.editor_zoom.multiplier()) }
     }
 
     /// `editor_font_info`'s size without its family lookup (a lock and the option's `String`): the em of the
@@ -82,28 +97,6 @@ impl Workbench {
     }
 }
 
-/// CSS `font-feature-settings` as the shaper takes it: each `'tag'` or `"tag"` with `on` (1), `off` (0), a number,
-/// or nothing (1). An entry that is no quoted four-letter tag is skipped, as CSS drops an invalid declaration's part.
-pub(in crate::workbench) fn font_features(settings: &str) -> gpui::FontFeatures {
-    let mut features = Vec::new();
-    for entry in settings.split(',') {
-        let entry = entry.trim();
-        let Some(quote) = entry.chars().next().filter(|quote| *quote == '\'' || *quote == '"') else { continue };
-        let Some((tag, value)) = entry[1..].split_once(quote) else { continue };
-        let Some(tag) = <[u8; 4]>::try_from(tag.as_bytes()).ok().and_then(gpui::FontFeatureTag::new) else { continue };
-        let value = match value.trim() {
-            "" | "on" => 1,
-            "off" => 0,
-            number => match number.parse() {
-                Ok(number) => number,
-                Err(_) => continue,
-            },
-        };
-        features.push((tag, value));
-    }
-    gpui::FontFeatures::new(features)
-}
-
 #[cfg(test)]
 impl Workbench {
     /// For tests that measure in the editor's font: macOS's default Menlo 12px with 18px lines, on every platform
@@ -130,7 +123,7 @@ pub(in crate::workbench) fn bare_font_info(family: &'static str, weight: FontWei
         height => height,
     };
     let line_height = line_height.round().max(MINIMUM_LINE_HEIGHT);
-    EditorFont { family, weight, size: font_size * zoom, line_height: (line_height * zoom).trunc() }
+    EditorFont { family, fallbacks: None, weight, size: font_size * zoom, line_height: (line_height * zoom).trunc() }
 }
 
 /// A generic `monospace`, first installed wins: the Linux and Windows text systems match only installed family
@@ -168,9 +161,12 @@ pub(crate) fn warm_linux_monospace(cx: &mut gpui::App) {
             if LINUX_FONTS.set(fonts).is_ok() {
                 let mut editors = RESOLVED.lock().unwrap();
                 let mut terminals = RESOLVED_WITH_FALLBACKS.lock().unwrap();
-                if !editors.is_empty() || !terminals.is_empty() {
+                let mut fallbacks = RESOLVED_FALLBACKS.lock().unwrap();
+                if !editors.is_empty() || !terminals.is_empty() || !fallbacks.is_empty() {
                     editors.clear();
                     terminals.clear();
+                    fallbacks.clear();
+                    drop(fallbacks);
                     drop(terminals);
                     drop(editors);
                     cx.refresh_windows();
@@ -233,6 +229,7 @@ fn installed_families<'a>(list: &'a str, monospace: &'a [&'a str], installed: im
 }
 
 static RESOLVED: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
+static RESOLVED_FALLBACKS: LazyLock<Mutex<HashMap<String, EditorFallbacks>>> = LazyLock::new(Default::default);
 type TerminalFamily = (&'static str, Option<FontFallbacks>);
 static RESOLVED_WITH_FALLBACKS: LazyLock<Mutex<HashMap<String, TerminalFamily>>> = LazyLock::new(Default::default);
 
@@ -289,6 +286,17 @@ pub(in crate::workbench) fn resolve_family(list: &str, window: &Window) -> &'sta
     family
 }
 
+/// `resolve_family`'s list as the editor draws it: the fallbacks the terminal passes to GPUI, leaked once per distinct
+/// `editor.fontFamily` value like `intern` does the family names (rscode#1422).
+pub(in crate::workbench) fn resolve_editor_fallbacks(list: &str, window: &Window) -> EditorFallbacks {
+    if let Some(fallbacks) = RESOLVED_FALLBACKS.lock().unwrap().get(list) {
+        return *fallbacks;
+    }
+    let fallbacks = resolve_family_with_fallbacks(list, window).1.map(intern_fallbacks);
+    RESOLVED_FALLBACKS.lock().unwrap().insert(list.to_owned(), fallbacks);
+    fallbacks
+}
+
 pub(in crate::workbench) fn resolve_family_with_fallbacks(list: &str, window: &Window) -> TerminalFamily {
     if let Some(resolved) = RESOLVED_WITH_FALLBACKS.lock().unwrap().get(list) {
         return resolved.clone();
@@ -318,6 +326,18 @@ fn resolve_families(list: &str, monospace: &[&str], installed: impl Fn(&str) -> 
     (primary, (!fallbacks.is_empty()).then(|| FontFallbacks::from_fonts(fallbacks)))
 }
 
+/// `intern` for a fallback list: an equal list is leaked once, however many `editor.fontFamily` values or cache clears produce it.
+fn intern_fallbacks(fallbacks: FontFallbacks) -> &'static FontFallbacks {
+    static LISTS: LazyLock<Mutex<Vec<&'static FontFallbacks>>> = LazyLock::new(Default::default);
+    let mut lists = LISTS.lock().unwrap();
+    if let Some(interned) = lists.iter().find(|interned| interned.fallback_list() == fallbacks.fallback_list()) {
+        return interned;
+    }
+    let interned: &'static FontFallbacks = Box::leak(Box::new(fallbacks));
+    lists.push(interned);
+    interned
+}
+
 fn intern(family: &str) -> &'static str {
     static FAMILIES: LazyLock<Mutex<Vec<&'static str>>> = LazyLock::new(Default::default);
     let mut families = FAMILIES.lock().unwrap();
@@ -329,15 +349,141 @@ fn intern(family: &str) -> &'static str {
     interned
 }
 
+/// editorOptions.ts `EditorFontLigatures.OFF`: `editor.fontLigatures` unset, `false` or empty.
+pub(in crate::workbench) const FONT_LIGATURES_OFF: &str = r#""liga" off, "calt" off"#;
+/// editorOptions.ts `EditorFontLigatures.ON`: `editor.fontLigatures` `true`.
+pub(in crate::workbench) const FONT_LIGATURES_ON: &str = r#""liga" on, "calt" on"#;
+
+/// The custom `editor.fontLigatures` strings `font_feature_settings` has parsed, at most `PARSED_CAPACITY`.
+static PARSED: LazyLock<Mutex<HashMap<String, FontFeatures>>> = LazyLock::new(Mutex::default);
+const PARSED_CAPACITY: usize = 32;
+
+/// `editor.fontLigatures` as fontInfo.ts `fontFeatureSettings` takes it, the CSS `font-feature-settings` of the
+/// editor's text (`normal | [<string> [<integer [0,∞]> | on | off]?]#`), as the OpenType features GPUI shapes with: a
+/// tag is 4 printable ASCII characters (one that is not 4 ASCII letters or digits names no feature and is skipped), its
+/// value 1 when left out, and of a tag given twice the last counts; a comment outside a quoted tag is a token boundary, whitespace is CSS's only, and a quoted tag's CSS escapes (`\\6c iga`) are decoded first.
+/// `normal`, and a value the property rejects, leave the font's own features (CSS drops the declaration). Parsed once per value;
+/// `EditorFontLigatures.OFF` and `ON`, the value of every editor that leaves the setting a boolean, without a lock or a
+/// hash, as the text area reads it on each frame (docs/performance.md, rule 3).
+pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeatures {
+    static OFF: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_OFF).unwrap_or_default()));
+    static ON: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_ON).unwrap_or_default()));
+    match settings {
+        FONT_LIGATURES_OFF => return OFF.clone(),
+        FONT_LIGATURES_ON => return ON.clone(),
+        _ => {}
+    }
+    let mut parsed = PARSED.lock().unwrap();
+    if let Some(features) = parsed.get(settings) {
+        return features.clone();
+    }
+    let features = FontFeatures::new(parse_font_feature_settings(settings).unwrap_or_default());
+    // Every string the setting has held, the rejected ones too: bounded, as a settings file edited live passes through
+    // many. Only the insert pays for it; a cleared value is parsed again on its next read.
+    if parsed.len() >= PARSED_CAPACITY {
+        parsed.clear();
+    }
+    parsed.insert(settings.to_owned(), features.clone());
+    features
+}
+
+fn parse_font_feature_settings(settings: &str) -> Option<Vec<(FontFeatureTag, u32)>> {
+    let mut features: Vec<(FontFeatureTag, u32)> = Vec::new();
+    let mut rest = skip_space_and_comments(settings);
+    let (word, after) = css_token(rest);
+    if word.eq_ignore_ascii_case("normal") && skip_space_and_comments(after).is_empty() {
+        return Some(features);
+    }
+    loop {
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (tag, after_tag) = css_string(&rest[1..], quote)?;
+        if tag.len() != 4 || !tag.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+            return None;
+        }
+        let (value, after) = css_token(skip_space_and_comments(after_tag));
+        let value = match value {
+            "" => 1,
+            value if value.eq_ignore_ascii_case("on") => 1,
+            value if value.eq_ignore_ascii_case("off") => 0,
+            value => value.parse().ok()?,
+        };
+        // CSS accepts any 4 printable characters; a tag that is not 4 ASCII letters or digits names no OpenType
+        // feature, so it shapes nothing while the rest of the declaration still counts.
+        if let Ok(tag) = tag.parse::<FontFeatureTag>() {
+            features.retain(|(other, _)| *other != tag);
+            features.push((tag, value));
+        }
+        rest = skip_space_and_comments(after);
+        match rest.strip_prefix(',') {
+            Some(next) => rest = skip_space_and_comments(next),
+            None if rest.is_empty() => return Some(features),
+            None => return None,
+        }
+    }
+}
+
+/// CSS Syntax 4.3.2: a comment is a token boundary, skipped with the whitespace around it; one left open runs to the
+/// end. Only outside a quoted tag, whose contents are a CSS string.
+fn skip_space_and_comments(mut rest: &str) -> &str {
+    loop {
+        rest = rest.trim_start_matches(is_css_whitespace);
+        match rest.strip_prefix("/*") {
+            Some(comment) => rest = comment.find("*/").map_or("", |end| &comment[end + 2..]),
+            None => return rest,
+        }
+    }
+}
+
+/// CSS Syntax 4.2 whitespace: space, tab, line feed, form feed and carriage return, not Unicode's (U+00A0 is not).
+fn is_css_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0c' | '\r')
+}
+
+/// CSS Syntax 4.3.5 consume a string token: the decoded contents of the string that follows its opening `quote`, and what
+/// follows its closing one. `\` escapes: 1 to 6 hex digits are a code point and one whitespace after them ends the escape
+/// and is consumed (`\r\n` counts as one), a backslash before a newline continues the line, and `\x` is `x`; a code
+/// point that is 0, a surrogate or above U+10FFFF is U+FFFD. `None` for a string left open or broken by a bare newline
+/// (CSS's bad-string), where the caller rejects the declaration. A comment marker inside is text.
+fn css_string(rest: &str, quote: char) -> Option<(String, &str)> {
+    let mut decoded = String::new();
+    let mut chars = rest.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            c if c == quote => return Some((decoded, &rest[at + c.len_utf8()..])),
+            '\n' | '\r' | '\x0c' => return None,
+            '\\' => match chars.next() {
+                None => return None,
+                Some((_, '\n' | '\x0c')) => {}
+                Some((_, '\r')) => {
+                    chars.next_if(|&(_, next)| next == '\n');
+                }
+                Some((_, first)) if first.is_ascii_hexdigit() => {
+                    let mut code = first.to_digit(16)?;
+                    for _ in 1..6 {
+                        match chars.next_if(|&(_, next)| next.is_ascii_hexdigit()) {
+                            Some((_, digit)) => code = code * 16 + digit.to_digit(16)?,
+                            None => break,
+                        }
+                    }
+                    if let Some((_, terminator)) = chars.next_if(|&(_, next)| is_css_whitespace(next)) {
+                        if terminator == '\r' {
+                            chars.next_if(|&(_, next)| next == '\n');
+                        }
+                    }
+                    decoded.push(char::from_u32(code).filter(|&c| c != '\0').unwrap_or('\u{fffd}'));
+                }
+                Some((_, escaped)) => decoded.push(escaped),
+            },
+            c => decoded.push(c),
+        }
+    }
+    None
+}
+
+/// The ident or number at the start of `rest`, up to whitespace, a comma or a comment, and what follows it.
+fn css_token(rest: &str) -> (&str, &str) {
+    rest.split_at(rest.find(|c: char| is_css_whitespace(c) || matches!(c, ',' | '/')).unwrap_or(rest.len()))
+}
+
 #[cfg(test)]
 mod tests;
-
-/// rscode#421: `editor.fontLigatures` as `font-feature-settings`.
-#[test]
-fn font_ligatures_become_font_features() {
-    let list = |settings: &str| font_features(settings).tag_value_list().iter().map(|(tag, value)| (tag.as_ref().to_owned(), *value)).collect::<Vec<_>>();
-    let pairs = |pairs: &[(&str, u32)]| pairs.iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>();
-    assert_eq!(list(&crate::webview::font_ligatures(&serde_json::json!(false))), pairs(&[("liga", 0), ("calt", 0)]));
-    assert_eq!(list(&crate::webview::font_ligatures(&serde_json::json!(true))), pairs(&[("liga", 1), ("calt", 1)]));
-    assert_eq!(list("'calt' off, 'cv01', \"ss02\" 3, bogus, 'toolong' on"), pairs(&[("calt", 0), ("cv01", 1), ("ss02", 3)]));
-}

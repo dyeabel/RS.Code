@@ -184,35 +184,32 @@ fn word_ranges(lines: &[String], word_pattern: Option<&onig::Regex>, position: P
 
 /// `getWordAtText` with a language's `wordPattern` and the default config (`maxLen` 1000, `windowSize` 15, `timeBudget` 150 ms): the match that touches char `column`, in chars.
 pub(crate) fn pattern_word_at(pattern: &onig::Regex, line: &str, column: usize) -> Option<std::ops::Range<usize>> {
-    // A stale cursor can be past the end of a line that got shorter.
-    let byte = line.char_indices().map(|(offset, _)| offset).chain([line.len()]).nth(column)?;
-    pattern_word_at_byte(pattern, line, column, byte)
+    let byte = match line.char_indices().nth(column) {
+        Some((offset, _)) => offset,
+        None if column == line.chars().count() => line.len(),
+        None => return None,
+    };
+    pattern_word_at_byte(pattern, line, column, byte).map(|(word, _)| word)
 }
 
-/// `pattern_word_at` of char `column`, which starts at `byte`. Only the window around it is walked: a minified
-/// file's line is megabytes, and the word under the cursor is asked for on every keystroke.
-pub(crate) fn pattern_word_at_byte(pattern: &onig::Regex, line: &str, column: usize, byte: usize) -> Option<std::ops::Range<usize>> {
+/// `pattern_word_at` for a caller that knows the byte offset of char `column` (`byte`), so a line of millions of chars is
+/// never indexed whole: it walks at most 1000 chars around the column. The word comes back in chars and in bytes of `line`.
+pub(crate) fn pattern_word_at_byte(pattern: &onig::Regex, line: &str, column: usize, byte: usize) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
     const MAX_LEN: usize = 1000;
     const WINDOW_SIZE: usize = 15;
+    // Over `MAX_LEN` chars only the `MAX_LEN` around the column are matched: from char `first` to `MAX_LEN / 2` chars after it.
     let long = line.len() > MAX_LEN && line.chars().nth(MAX_LEN).is_some();
-    let (first, first_byte) = match long {
-        true => {
-            let first = (column + 1).saturating_sub(MAX_LEN / 2);
-            let back = column - first;
-            let first_byte = if back == 0 { byte } else { line[..byte].char_indices().rev().nth(back - 1).map_or(0, |(offset, _)| offset) };
-            (first, first_byte)
-        }
-        false => (0, 0),
+    let (first, first_byte, last_byte) = if long {
+        let first = (column + 1).saturating_sub(MAX_LEN / 2);
+        let first_byte = line[..byte].char_indices().rev().take(column - first).last().map_or(byte, |(offset, _)| offset);
+        let last_byte = line[byte..].char_indices().nth(MAX_LEN / 2 + 1).map_or(line.len(), |(offset, _)| byte + offset);
+        (first, first_byte, last_byte)
+    } else {
+        (0, 0, line.len())
     };
-    let span = if long { column + 1 + MAX_LEN / 2 - first } else { usize::MAX };
-    let mut offsets = Vec::new();
-    let mut end = first_byte;
-    for (offset, c) in line[first_byte..].char_indices().take(span) {
-        offsets.push(offset);
-        end = first_byte + offset + c.len_utf8();
-    }
-    offsets.push(end - first_byte);
-    let text = &line[first_byte..end];
+    let text = &line[first_byte..last_byte];
+    let mut offsets: Vec<usize> = text.char_indices().map(|(offset, _)| offset).collect();
+    offsets.push(text.len());
     let pos = column - first;
     let started = std::time::Instant::now();
     let mut stop = None;
@@ -232,7 +229,7 @@ pub(crate) fn pattern_word_at_byte(pattern: &onig::Regex, line: &str, column: us
         }
         stop = Some(window_start as usize);
     }
-    found.map(|word| first + word.start..first + word.end)
+    found.map(|word| (first + word.start..first + word.end, first_byte + offsets[word.start]..first_byte + offsets[word.end]))
 }
 
 /// `_findRegexMatchEnclosingPosition`: searches `text` from char `from` for a match around char `pos`, giving up past char `stop`. `offsets` holds each char's byte offset and the text's length.

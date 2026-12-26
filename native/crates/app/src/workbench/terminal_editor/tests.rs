@@ -647,6 +647,28 @@ fn a_paste_tells_the_host_the_selection_is_cleared(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// terminal.clipboard.contribution.ts `copyAndClearSelection`: the selection is copied and gone, so the next Ctrl+C
+/// interrupts. A selection of blank cells has no text and is cleared too.
+#[gpui::test]
+fn copy_and_clear_selection_copies_the_text_and_clears(cx: &mut TestAppContext) {
+    let (workbench, cx, dir) = paste_workbench(cx, "copy-and-clear", "");
+    let id = workbench.read_with(cx, |workbench, _| workbench.active_terminal_editor().unwrap());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    for (output, copied) in [("", "before"), ("some output", "some output")] {
+        workbench.update_in(cx, |workbench, window, cx| {
+            workbench.terminal_data(id, output.as_bytes(), window, cx);
+            let instance = workbench.terminal_view.instance_mut(id).unwrap();
+            instance.start_selection(ghostty_vt::SelectionType::Simple, 0, 0, ghostty_vt::Side::Left);
+            instance.extend_selection(0, 20, ghostty_vt::Side::Right);
+            assert!(instance.term.has_selection(), "{output:?} is not selected");
+            workbench.execute_command("workbench.action.terminal.copyAndClearSelection", Vec::new(), window, cx);
+            assert!(!workbench.terminal_view.instance(id).unwrap().term.has_selection(), "{output:?} is still selected");
+        });
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref().map(str::trim_end), Some(copied));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// terminal.clipboard.contribution.ts `handleMouseEvent`: `middleClickBehavior: paste` pastes the clipboard through
 /// the paste checks; `default` does not.
 #[gpui::test]
@@ -1479,8 +1501,8 @@ fn set_collection(workbench: &gpui::Entity<Workbench>, value: &str, cx: &mut gpu
 /// environmentVariableService.ts `@throttle(1000) _persistCollectionsEventually`: the first change is written at once,
 /// the changes within the next second once at its end, and a change still waiting at quit is written then.
 #[gpui::test]
-fn environment_collections_are_written_at_most_once_a_second(cx: &mut TestAppContext) {
-    let (workbench, cx) = collections_window(cx);
+fn environment_collections_are_written_at_most_once_a_second(app_cx: &mut TestAppContext) {
+    let (workbench, cx) = collections_window(app_cx);
     let storage = workbench.read_with(cx, |workbench, _| workbench.workspace_storage.clone());
     // The collections written since the last call, `None` when none was: each call clears the key, so a second write
     // of the same value is seen too (`Storage::set` skips a value already stored).
@@ -1513,7 +1535,8 @@ fn environment_collections_are_written_at_most_once_a_second(cx: &mut TestAppCon
     cx.executor().advance_clock(std::time::Duration::from_millis(300));
     set_collection(&workbench, "fifth", cx);
     assert_eq!(written(), None, "within a second of the last write");
-    cx.quit();
+    // Quit through the owning context. Its cleanup drops the visual context returned by collections_window.
+    app_cx.quit();
     assert!(has(written(), "fifth"), "the waiting change is written at quit");
 }
 

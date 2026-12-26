@@ -2,7 +2,7 @@
 //! multi-cursor modifier's opposite (Cmd, Ctrl off macOS, with `editor.multiCursorModifier` alt) a link under the pointer turns
 //! `editorLink.activeForeground` with a pointer cursor and a click opens it (`ClickLinkGesture`).
 
-use gpui::{Context, HighlightStyle, Hsla, Modifiers, Task, UnderlineStyle, Window, px};
+use gpui::{AppContext, Context, HighlightStyle, Hsla, Modifiers, Task, UnderlineStyle, Window, px};
 use serde_json::{Value, json};
 use std::ops::Range;
 use std::time::Duration;
@@ -107,7 +107,7 @@ impl Workbench {
     }
 
     /// `computeLinksNow`: every provider of the model, newest first (`ordered(model).reverse()`).
-    fn request_links(&mut self, cx: &mut Context<Self>) -> Option<(u32, u32, Vec<(u64, futures::channel::oneshot::Receiver<Result<Value, Value>>)>)> {
+    fn request_links(&self, cx: &Context<Self>) -> Option<(u32, u32, Vec<(u64, futures::channel::oneshot::Receiver<Result<Value, Value>>)>)> {
         let editor = self.editors.active()?;
         if !self.links_enabled(editor) {
             return None;
@@ -125,29 +125,19 @@ impl Workbench {
             .map(|registration| registration.handle)
             .filter(|handle| synchronized || matches!(*handle, WORKER_LINK_PROVIDER | OUTPUT_LINK_PROVIDER))
             .collect();
-        let lines = std::sync::Arc::new(editor.document().lines.clone());
-        let folders = self.workspace_folders();
-        // A large model's links are found off the main thread, as upstream's worker finds them: they took long
-        // enough to stall typing. A small one's answer right away, as before.
-        let background = (lines.iter().map(String::len).sum::<usize>() > BACKGROUND_LINKS_SIZE).then(|| cx.background_executor().clone());
-        let answer = move |compute: Box<dyn FnOnce() -> Value + Send>| {
-            let (sender, receiver) = futures::channel::oneshot::channel();
-            match &background {
-                Some(background) => background.spawn(async move { drop(sender.send(Ok(compute()))) }).detach(),
-                None => drop(sender.send(Ok(compute()))),
-            }
-            receiver
-        };
         let calls = handles
             .into_iter()
             .map(|handle| match handle {
-                WORKER_LINK_PROVIDER => {
-                    let lines = lines.clone();
-                    (handle, answer(Box::new(move || worker_links(&lines))))
-                }
-                OUTPUT_LINK_PROVIDER => {
-                    let (lines, folders) = (lines.clone(), folders.clone());
-                    (handle, answer(Box::new(move || crate::output::links::compute_links(&lines, &folders))))
+                WORKER_LINK_PROVIDER | OUTPUT_LINK_PROVIDER => {
+                    let (sender, receiver) = futures::channel::oneshot::channel();
+                    let lines = editor.document().lines.clone();
+                    let folders = self.workspace_folders();
+                    cx.background_spawn(async move {
+                        let links = if handle == WORKER_LINK_PROVIDER { worker_links(&lines) } else { crate::output::links::compute_links(&lines, &folders) };
+                        let _ = sender.send(Ok(links));
+                    })
+                    .detach();
+                    (handle, receiver)
                 }
                 _ => (handle, self.host.call_cancellable("ExtHostLanguageFeatures", "$provideDocumentLinks", vec![json!(handle), uri.clone()])),
             })
@@ -375,7 +365,7 @@ impl Workbench {
         let registrations: Vec<(u64, bool)> = self.language_features.ordered(REGISTER, &candidate).iter().rev().map(|registration| (registration.handle, registration.supports_resolve)).collect();
         let call = self.host.caller();
         let (sender, receiver) = futures::channel::oneshot::channel();
-        cx.spawn(async move |_, _| {
+        cx.background_spawn(async move {
             let mut links: Vec<Link> = Vec::new();
             let mut caches = Vec::new();
             for (handle, _) in &registrations {
@@ -420,9 +410,6 @@ impl Workbench {
         Outcome::Pending(receiver)
     }
 }
-
-/// The model size from which the links are found on a background thread.
-const BACKGROUND_LINKS_SIZE: usize = 1024 * 1024;
 
 /// `EditorWorker.computeLinks` as an `ILinksList`.
 fn worker_links(lines: &[String]) -> Value {

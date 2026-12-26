@@ -147,6 +147,7 @@ pub struct LineLayoutKey {
     len: usize,
     tab_size: usize,
     injections: Vec<(usize, u32, String)>,
+    hidden: Vec<Range<usize>>,
 }
 
 const MAX_SHAPED_LINES: usize = 512;
@@ -287,6 +288,8 @@ pub struct LineLayout {
     injections: Vec<(usize, f32, f32)>,
     /// Valid cursor char stops at grapheme cluster boundaries (`0..=len`), empty when every char is 1 cluster.
     grapheme_stops: Vec<usize>,
+    /// The char columns a decoration hides, by column and apart: they take no width, their tab stops still count.
+    hidden: Vec<Range<usize>>,
 }
 
 impl LineLayout {
@@ -307,7 +310,7 @@ impl LineLayout {
         let grapheme_stops = grapheme_stops(text);
         if uniform {
             let (len, irregular) = irregular_chars(text, tab_size);
-            let mut layout = LineLayout { len, text_x: Rc::from([]), visible: Vec::new(), injected_visible: Vec::new(), irregular, injections: widths, grapheme_stops };
+            let mut layout = LineLayout { len, text_x: Rc::from([]), visible: Vec::new(), injected_visible: Vec::new(), irregular, injections: widths, grapheme_stops, hidden: Vec::new() };
             let mut injected = 0;
             for &(column, _, content) in injections.iter().take_while(|(column, ..)| *column < len) {
                 let start = column + layout.irregular_before(column).1 + injected;
@@ -337,7 +340,7 @@ impl LineLayout {
             visible += char_columns(c, visible, tab_size);
         }
         let text_x = shaped.unwrap_or_else(|| Rc::from(unshaped));
-        LineLayout { len: char_count, text_x, visible: visible_at, injected_visible: Vec::new(), irregular: Vec::new(), injections: widths, grapheme_stops }
+        LineLayout { len: char_count, text_x, visible: visible_at, injected_visible: Vec::new(), irregular: Vec::new(), injections: widths, grapheme_stops, hidden: Vec::new() }
     }
 
     /// The visible column char `column` starts at, the injected chars before it counted.
@@ -364,8 +367,27 @@ impl LineLayout {
         if self.text_x.is_empty() { column as f32 + self.irregular_before(column).0 } else { self.text_x[column] }
     }
 
-    fn injected_before(&self, column: usize, including_column: bool) -> f32 {
-        self.injections.iter().take_while(|(at, ..)| *at < column || (including_column && *at == column)).map(|(_, width, _)| width).sum()
+    /// How far the injected and the hidden text before `column` move it from its model x.
+    fn shift_before(&self, column: usize, including_column: bool) -> f32 {
+        let injected: f32 = self.injections.iter().take_while(|(at, ..)| *at < column || (including_column && *at == column)).map(|(_, width, _)| width).sum();
+        injected - self.hidden_before(column)
+    }
+
+    fn hidden_before(&self, column: usize) -> f32 {
+        self.hidden.iter().take_while(|range| range.start < column).map(|range| self.text_x(range.end.min(column)) - self.text_x(range.start)).sum()
+    }
+
+    /// The layout with the char columns `hidden`, by column and apart, taking no room.
+    pub fn hiding(self, hidden: Vec<Range<usize>>) -> Self {
+        LineLayout { hidden, ..self }
+    }
+
+    pub fn hidden(&self) -> &[Range<usize>] {
+        &self.hidden
+    }
+
+    pub fn is_hidden(&self, column: usize) -> bool {
+        self.hidden.iter().any(|range| range.contains(&column))
     }
 
     /// The model text's x at `column`, without injections.
@@ -392,7 +414,7 @@ impl LineLayout {
     /// `PositionAffinity.None`: a position at an injection is before it, as the cursor draws.
     pub fn x(&self, column: usize) -> f32 {
         let column = column.min(self.len());
-        self.text_x(column) + self.injected_before(column, false)
+        self.text_x(column) + self.shift_before(column, false)
     }
 
     /// A cursor at `column` after `past` of the injections there.
@@ -405,7 +427,7 @@ impl LineLayout {
     /// `PositionAffinity.Right`: where the char at `column` starts, after the injections at it.
     pub fn char_x(&self, column: usize) -> f32 {
         let column = column.min(self.len());
-        self.text_x(column) + self.injected_before(column, true)
+        self.text_x(column) + self.shift_before(column, true)
     }
 
     /// `convertModelRangeToViewRange`: an empty range sits before the injections at it; a range starts after
@@ -432,7 +454,7 @@ impl LineLayout {
     /// it is past): an injection takes the clicks up to the middle of its last char, the char after it the clicks up
     /// to its own middle, both after the injection.
     pub fn position_at(&self, x: f32) -> (usize, usize) {
-        if self.text_x.is_empty() && self.injections.is_empty() && self.grapheme_stops.is_empty() {
+        if self.text_x.is_empty() && self.injections.is_empty() && self.hidden.is_empty() && self.grapheme_stops.is_empty() {
             if self.irregular.is_empty() {
                 // The loop below on a line of one-column chars: the first column whose x plus half a column reaches `x`.
                 return (((x - 0.5).ceil().max(0.) as usize).min(self.len), 0);
@@ -519,26 +541,34 @@ impl LineLayout {
         self.text_x(self.column_at(x))
     }
 
+    /// mouseTarget.ts `_getMouseColumn` (mouseColumn): on the text, the model visible column nearest `x`;
+    /// at or past the last char's midpoint, `x` itself, keeping the pointer's column past the line's end.
+    pub fn mouse_visible(&self, x: f32) -> f32 {
+        let column = self.column_at(x);
+        if column < self.len() { self.text_x(column) } else { x }
+    }
+
     /// `x` in the model text's x for a hover, which takes the char under the mouse (mouseTarget.ts
     /// `createMouseTargetFromHitTestPosition`'s range): an x on an injection is its column's.
     pub fn model_x(&self, x: f32) -> f32 {
-        if self.injections.is_empty() {
+        if self.injections.is_empty() && self.hidden.is_empty() {
             return x;
         }
         let mut injected = 0.;
         let mut injections = self.injections.iter().peekable();
         for column in 0..=self.len() {
+            let hidden = self.hidden_before(column);
             while let Some((_, width, _)) = injections.next_if(|(at, ..)| *at == column) {
-                if x < self.text_x(column) + injected + width {
+                if x < self.text_x(column) + injected - hidden + width {
                     return self.text_x(column);
                 }
                 injected += width;
             }
-            if column < self.len() && x < self.text_x(column + 1) + injected {
-                break;
+            if column < self.len() && x < self.text_x(column + 1) + injected - self.hidden_before(column + 1) {
+                return x - injected + hidden;
             }
         }
-        x - injected
+        x - injected + self.hidden_before(self.len())
     }
 
     pub fn injection_column(&self, index: usize) -> usize {
@@ -547,7 +577,7 @@ impl LineLayout {
 
     /// The injections of the line with their x, for drawing.
     pub fn injection_x(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
-        self.injections.iter().enumerate().map(|(index, &(column, ..))| (index, self.text_x(column.min(self.len())) + self.injections[..index].iter().map(|(_, width, _)| width).sum::<f32>()))
+        self.injections.iter().enumerate().map(|(index, &(column, ..))| (index, self.text_x(column.min(self.len())) - self.hidden_before(column) + self.injections[..index].iter().map(|(_, width, _)| width).sum::<f32>()))
     }
 }
 
@@ -580,6 +610,12 @@ impl OpenEditor {
         let first = self.injected_text.partition_point(|injection| injection.position.line < line);
         let count = self.injected_text[first..].partition_point(|injection| injection.position.line == line);
         &self.injected_text[first..first + count]
+    }
+
+    /// The char columns of model line `line` its decorations hide.
+    fn hidden_text_on(&self, line: usize) -> Vec<Range<usize>> {
+        let first = self.hidden_text.partition_point(|(hidden, _)| *hidden < line);
+        self.hidden_text[first..].iter().take_while(|(hidden, _)| *hidden == line).map(|(_, range)| range.clone()).collect()
     }
 
     /// How many injections at cursor `index`'s head it sits after: set by the last cursor move while the cursors
@@ -745,7 +781,7 @@ impl OpenEditor {
         let tab_size = document.indentation.tab_size;
         // A shaped line is short: `needs_shaping` leaves the long ones alone.
         if text.len() < LONG_LINE_LAYOUT || shaped.is_some() {
-            return Rc::new(LineLayout::with_text_x(text, tab_size, shaped, injections));
+            return Rc::new(LineLayout::with_text_x(text, tab_size, shaped, injections).hiding(self.hidden_text_on(line)));
         }
         // A long line's layout holds an entry per char and is asked for several times a frame: it is kept until
         // the model, the line's injections or the tab size change.
@@ -755,12 +791,13 @@ impl OpenEditor {
             len: text.len(),
             tab_size,
             injections: injections.iter().map(|(column, width, content)| (*column, width.to_bits(), content.to_string())).collect(),
+            hidden: self.hidden_text_on(line),
         };
         let mut cache = self.long_line_layouts.borrow_mut();
         if let Some((_, layout)) = cache.iter().find(|(cached, _)| *cached == key) {
             return layout.clone();
         }
-        let layout = Rc::new(LineLayout::new(text, tab_size, injections));
+        let layout = Rc::new(LineLayout::new(text, tab_size, injections).hiding(key.hidden.clone()));
         cache.retain(|(cached, _)| cached.version == key.version);
         if cache.len() >= LONG_LINE_LAYOUTS_KEPT {
             cache.remove(0);

@@ -260,13 +260,13 @@ impl Tokenization {
         // colorizedBracketPairsDecorationProvider.ts: with colorization off there are no bracket decorations.
         if !colorization.enabled {
             self.tokenize_for_view(lines, index);
-            return token_highlights(&theme.tokens, &lines[index], &self.lines.borrow().tokens[index], tab_size);
+            return token_highlights(&theme.tokens, &self.lines.borrow().tokens[index], &ExpandedOffsets::new(&lines[index], tab_size));
         }
         let brackets = self.colored_brackets(theme, languages, lines, index, colorization);
         self.tokenize_for_view(lines, index);
         let tokenized = self.lines.borrow();
-        let highlights = token_highlights(&theme.tokens, &lines[index], &tokenized.tokens[index], tab_size);
-        let mut expanded = ExpandedOffsets::new(&lines[index], tab_size);
+        let expanded = ExpandedOffsets::new(&lines[index], tab_size);
+        let highlights = token_highlights(&theme.tokens, &tokenized.tokens[index], &expanded);
         let colored: Vec<_> = brackets.into_iter().map(|(range, color)| (expanded.at(range.start)..expanded.at(range.end), color)).collect();
         overlay_colors(highlights, &colored)
     }
@@ -298,7 +298,7 @@ impl Tokenization {
             return Vec::new();
         }
         self.tokenize_to(lines, index);
-        token_highlights(&theme.tokens, &lines[index], &self.lines.borrow().tokens[index], tab_size)
+        token_highlights(&theme.tokens, &self.lines.borrow().tokens[index], &ExpandedOffsets::new(&lines[index], tab_size))
     }
 
     /// The minimap's view of line `index` (`getMinimapLinesRenderingData`): each token's end byte offset with
@@ -404,6 +404,15 @@ impl Tokenization {
         if self.is_cheap_to_tokenize(lines, index) {
             self.tokenize_to(lines, index);
         }
+        self.stored_language_at(index, offset)
+    }
+
+    /// `getLanguageIdAtPosition` from the tokens line `index` has, without tokenizing any line.
+    pub fn stored_language(&self, lines: &[String], index: usize, offset: usize) -> Option<std::rc::Rc<str>> {
+        if !self.has_grammar() {
+            return None;
+        }
+        drop(self.synced(lines));
         self.stored_language_at(index, offset)
     }
 
@@ -935,15 +944,15 @@ pub(crate) fn overlay_colors(highlights: Vec<(Range<usize>, HighlightStyle)>, co
 
 /// The `.mtk*` styles of a line's tokens (`generateTokensCSSForColorMap`) over its tab-expanded text:
 /// token backgrounds are not drawn, as in the editor.
-fn token_highlights(theme: &textmate::Theme, text: &str, tokens: &[Token], tab_size: usize) -> Vec<(Range<usize>, HighlightStyle)> {
-    let mut expanded = ExpandedOffsets::new(text, tab_size);
+fn token_highlights(theme: &textmate::Theme, tokens: &[Token], expanded: &ExpandedOffsets) -> Vec<(Range<usize>, HighlightStyle)> {
+    let len = expanded.text.len();
     let color_map = theme.color_map();
     tokens
         .iter()
-        .filter(|token| token.start < token.end.min(text.len()))
+        .filter(|token| token.start < token.end.min(len))
         .map(|token| {
             let style = theme.style(&token.scopes);
-            let range = expanded.at(token.start)..expanded.at(token.end.min(text.len()));
+            let range = expanded.at(token.start)..expanded.at(token.end.min(len));
             let color = color_map.get(style.foreground).and_then(|hex| Rgba::try_from(hex.as_str()).ok());
             let font_style = style.font_style.max(0);
             let highlight = HighlightStyle {
@@ -959,38 +968,64 @@ fn token_highlights(theme: &textmate::Theme, text: &str, tokens: &[Token], tab_s
         .collect()
 }
 
-/// The offset in `expand_tabs(text, tab_size)` of a byte offset of `text` (one inside a char: the char's), walked
-/// on from the last one asked: offsets asked in rising order cost one pass over the line up to the last, and no
-/// table of the whole line, which a minified file's one long line made costly every frame.
+/// The byte offsets of a line's text in `expand_tabs(text, tab_size)`.
 struct ExpandedOffsets<'a> {
     text: &'a str,
     tab_size: usize,
-    byte: usize,
-    expanded: usize,
-    visible: usize,
+    /// Whether `expand_tabs` moves anything: on most lines nothing, and an offset stays itself.
+    moves: bool,
+    /// Where the walk stands: the byte, its offset and its visible column. Offsets asked in rising order cost one pass
+    /// and no table of the line, which a minified file's one long line made costly on every draw.
+    walked: std::cell::Cell<(usize, usize, usize)>,
 }
 
 impl<'a> ExpandedOffsets<'a> {
     fn new(text: &'a str, tab_size: usize) -> Self {
-        ExpandedOffsets { text, tab_size, byte: 0, expanded: 0, visible: 0 }
+        // `expand_tabs` draws a tab and a bidi format character as spaces, every other char in as many bytes as it has.
+        let moves = text.as_bytes().contains(&b'\t') || (!text.is_ascii() && text.chars().any(crate::editor::is_bidi_format_character));
+        ExpandedOffsets { text, tab_size, moves, walked: Default::default() }
     }
 
-    fn at(&mut self, offset: usize) -> usize {
-        if offset < self.byte {
-            *self = Self::new(self.text, self.tab_size);
+    /// The offset of byte `byte`, of its char's start inside a char.
+    fn at(&self, byte: usize) -> usize {
+        if !self.moves {
+            return self.text.floor_char_boundary(byte);
         }
-        while let Some(c) = self.text[self.byte..].chars().next() {
-            if self.byte + c.len_utf8() > offset {
+        let (mut at, mut expanded, mut visible) = self.walked.get();
+        if byte < at {
+            (at, expanded, visible) = (0, 0, 0);
+        }
+        for c in self.text[at..].chars() {
+            if at + c.len_utf8() > byte {
                 break;
             }
-            let width = crate::editor::char_columns(c, self.visible, self.tab_size);
-            // `expand_tabs` draws a tab and a bidi format character as spaces.
-            self.expanded += if c == '\t' || crate::editor::is_bidi_format_character(c) { width } else { c.len_utf8() };
-            self.visible += width;
-            self.byte += c.len_utf8();
+            let width = crate::editor::char_columns(c, visible, self.tab_size);
+            expanded += if c == '\t' || crate::editor::is_bidi_format_character(c) { width } else { c.len_utf8() };
+            visible += width;
+            at += c.len_utf8();
         }
-        self.expanded
+        self.walked.set((at, expanded, visible));
+        expanded
     }
+}
+
+/// For each byte offset of `text` (and its end), the offset in `expand_tabs(text, tab_size)`: what the tests check
+/// `ExpandedOffsets` against.
+#[cfg(test)]
+fn expanded_offsets(text: &str, tab_size: usize) -> Vec<usize> {
+    let mut offsets = vec![0; text.len() + 1];
+    let (mut expanded, mut visible) = (0, 0);
+    for (index, c) in text.char_indices() {
+        for byte in 0..c.len_utf8() {
+            offsets[index + byte] = expanded;
+        }
+        let width = crate::editor::char_columns(c, visible, tab_size);
+        // `expand_tabs` draws a tab and a bidi format character as spaces.
+        expanded += if c == '\t' || crate::editor::is_bidi_format_character(c) { width } else { c.len_utf8() };
+        visible += width;
+    }
+    offsets[text.len()] = expanded;
+    offsets
 }
 
 #[cfg(test)]
@@ -1615,8 +1650,22 @@ mod tests {
         assert_eq!(normalize_color("#abcdef80").as_deref(), Some("#ABCDEF80"));
         assert_eq!(normalize_color("abcdef"), None);
         assert_eq!(normalize_color("#abcdeg"), None);
-        let mut expanded = ExpandedOffsets::new("\ta\u{e9}", 4);
+        let expanded = ExpandedOffsets::new("\ta\u{e9}", 4);
         assert_eq!((0..=4).map(|offset| expanded.at(offset)).collect::<Vec<_>>(), [0, 4, 5, 5, 7]);
         assert_eq!(expanded.at(1), 4, "an earlier offset walks again from the start");
+    }
+
+    /// The view asks for a line's offsets on every draw: only a line `expand_tabs` changes is walked, and the
+    /// offsets are those of its table either way.
+    #[test]
+    fn a_line_without_tabs_is_not_walked() {
+        let long = "\"\u{4e2d}\u{6587}\":1,".repeat(1000);
+        for (text, moves) in [("", false), ("    let x = 1;", false), ("a\u{7f}\u{e9}\u{4e2d}\u{1f600}\u{200b}b", false), (long.as_str(), false), ("\ta\u{e9}", true), ("a\tb", true), ("a\u{202e}\u{e9}b", true), ("\u{61c}", true)] {
+            let offsets = ExpandedOffsets::new(text, 4);
+            assert_eq!(offsets.moves, moves, "{text:?}");
+            let table = expanded_offsets(text, 4);
+            assert_eq!((0..=text.len()).map(|byte| offsets.at(byte)).collect::<Vec<_>>(), table, "{text:?}");
+            assert_eq!(table[text.len()], crate::editor::expand_tabs(text, 4).len(), "{text:?}");
+        }
     }
 }

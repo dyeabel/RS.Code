@@ -63,19 +63,30 @@ impl super::OpenEditor {
 }
 
 /// The distinct words of `lines` that are not numbers, in the order they first appear (the worker's `words` with
-/// its `isNaN(Number(word))` filter).
-pub fn chunk_words(pattern: &onig::Regex, lines: &[String]) -> ChunkWords {
+/// its `isNaN(Number(word))` filter). `words_of` gives the byte ranges of a line's words.
+pub fn chunk_words(words_of: impl Fn(&str) -> Vec<Range<usize>>, lines: &[String]) -> ChunkWords {
     let mut known = std::collections::HashSet::new();
     let mut words: Vec<Box<str>> = Vec::new();
     for line in lines {
-        for Range { start, end } in super::pattern_word_bytes(pattern, line) {
+        for Range { start, end } in words_of(line) {
             let word = &line[start..end];
-            if word.parse::<f64>().is_err() && known.insert(word) {
+            if !is_number(word) && known.insert(word) {
                 words.push(word.into());
             }
         }
     }
     words.into()
+}
+
+/// `!isNaN(Number(word))`. Rust also parses `nan` and `inf`, which are words here, and no `0x`, `0o` or `0b`.
+fn is_number(word: &str) -> bool {
+    let radix = match word.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => return word.trim_start_matches(['+', '-']) == "Infinity" || (word.contains(|c: char| c.is_ascii_digit()) && word.parse::<f64>().is_ok()),
+    };
+    word.len() > 2 && word[2..].chars().all(|digit| digit.is_digit(radix))
 }
 
 #[cfg(test)]
@@ -89,7 +100,7 @@ mod tests {
             let chunk = match part {
                 WordPart::Words(words) => words,
                 WordPart::Lines { generation, lines } => {
-                    let words = chunk_words(pattern, &lines);
+                    let words = chunk_words(|line| crate::editor::pattern_word_bytes(pattern, line), &lines);
                     index.store(generation, words.clone());
                     words
                 }

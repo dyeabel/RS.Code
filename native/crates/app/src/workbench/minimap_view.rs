@@ -470,11 +470,13 @@ impl Workbench {
         let renderer = CharRenderer::create(info.scale);
         let token_colors = crate::syntax::Tokenization::minimap_colors(&self.theme);
         let mut lines = self.minimap.lines.borrow_mut();
-        let rendered = render_lines(info, layout, &renderer, &colors, tab_size, lines.as_ref(), |minimap_line| {
+        let Some(rendered) = render_lines(info, layout, &renderer, &colors, tab_size, lines.as_ref(), |minimap_line| {
             let view_line = sampled_view_line(sampling, minimap_line);
             let index = editor.model_line(view_line - 1);
             editor.view_line_minimap_data(view_line - 1, document.tokens.minimap_runs(&self.theme, &token_colors, &document.lines, index), crate::editor::minimap::drawn_chars(info))
-        });
+        }) else {
+            return self.minimap.image.borrow().as_ref().expect("cached lines have a minimap image").clone();
+        };
         let (width, height, mut data) = (rendered.image.width, rendered.image.height, rendered.image.data.clone());
         *lines = Some(rendered);
         // RenderImage holds BGRA.

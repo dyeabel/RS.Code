@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use config::configuration::Overrides;
 use futures::channel::oneshot;
-use gpui::{Context, Task, Window};
+use gpui::{AppContext, Context, Task, Window};
 use serde_json::{Value, json};
 
 use super::Workbench;
@@ -17,8 +17,9 @@ use super::snippet_controller::{SNIPPET_CHOICE_PROVIDER, SnippetInsert};
 use super::model_events::Cursor;
 use crate::editor::Reveal;
 use crate::commands::Outcome;
-use crate::editor::{EditReason, OpenEditor, Position, Selection, utf16_column};
 use crate::editor::word_index::{ChunkWords, WordPart, chunk_words};
+use crate::editor::in_place_replace::DEFAULT_WORD_REGEXP;
+use crate::editor::{EditReason, OpenEditor, Position, Selection, pattern_word_bytes, utf16_column, word_definition_source};
 use crate::filters::FuzzyScoreOptions;
 use crate::language_features::Candidate;
 use crate::languages::Languages;
@@ -512,7 +513,7 @@ impl Workbench {
                 }
                 let supports_resolve = registration.supports_resolve;
                 if handle == WORD_BASED_PROVIDER {
-                    calls.push(Call::Words(handle, supports_resolve, editor.selection().head));
+                    calls.push(Call::Words);
                     continue;
                 }
                 let args = vec![json!(handle), uri.clone(), position.clone(), completion_context.clone()];
@@ -520,35 +521,37 @@ impl Workbench {
             }
             groups.push(calls);
         }
+        let head = editor.selection().head;
         self.suggest.request = Some(cx.spawn(async move |workbench, cx| {
             let mut items = Vec::new();
             let mut answers = Vec::new();
             for group in groups {
                 let mut added = false;
                 for call in group {
-                    match call {
+                    let (provider, supports_resolve, receiver) = match call {
                         Call::Reuse(reused) => {
                             added |= !reused.is_empty();
                             items.extend(reused);
+                            continue;
                         }
                         Call::Ready(answer) => {
                             added |= answer.result["b"].as_array().is_some_and(|items| !items.is_empty());
                             answers.push(answer);
+                            continue;
                         }
-                        Call::Host(provider, supports_resolve, receiver) => {
-                            if let Ok(Ok(result)) = receiver.await.map(|answer| answer.map_err(drop)) {
-                                added |= result["b"].as_array().is_some_and(|items| !items.is_empty());
-                                answers.push(ProviderAnswer { provider, supports_resolve, result });
-                            }
+                        Call::Words => {
+                            let words = workbench.update(cx, |workbench, cx| {
+                                let editor = workbench.editors.active().filter(|editor| editor.model_id == model_id)?;
+                                Some(workbench.word_based_completions(editor, head, cx))
+                            });
+                            let Ok(Some(receiver)) = words else { continue };
+                            (WORD_BASED_PROVIDER, false, receiver)
                         }
-                        Call::Words(provider, supports_resolve, head) => {
-                            let query = workbench.update(cx, |workbench, _| workbench.editors.all_editors().find(|editor| editor.model_id == model_id).and_then(|editor| workbench.word_query(editor, head)));
-                            let Ok(Some(query)) = query else { continue };
-                            let (result, split) = cx.background_executor().spawn(async move { query.suggestions() }).await;
-                            let _ = workbench.update(cx, |workbench, _| workbench.store_word_chunks(split));
-                            added |= result["b"].as_array().is_some_and(|items| !items.is_empty());
-                            answers.push(ProviderAnswer { provider, supports_resolve, result });
-                        }
+                        Call::Host(provider, supports_resolve, receiver) => (provider, supports_resolve, receiver),
+                    };
+                    if let Ok(Ok(result)) = receiver.await {
+                        added |= result["b"].as_array().is_some_and(|items| !items.is_empty());
+                        answers.push(ProviderAnswer { provider, supports_resolve, result });
                     }
                 }
                 if added {
@@ -789,18 +792,16 @@ impl Workbench {
     }
 
     /// `WordBasedCompletionItemProvider` with `editorWebWorker.ts` `$textualSuggest`: the words of this model and,
-    /// as `editor.wordBasedSuggestions` says, of the other models of its language or of all of them. The texts are
-    /// taken here; `WordQuery::suggestions` reads them, off the main thread like the worker. Fork: each model hands
-    /// its chunks of words (`editor::word_index`), copying the lines of the chunks edited since alone.
-    fn word_query(&self, editor: &OpenEditor, head: Position) -> Option<WordQuery> {
+    /// as `editor.wordBasedSuggestions` says, of the other models of its language or of all of them. Read off the main
+    /// thread, as upstream's worker does. Fork: each model hands its chunks of words (`editor::word_index`), copying the
+    /// lines of the chunks edited since alone.
+    fn word_based_completions(&self, editor: &OpenEditor, head: Position, cx: &Context<Self>) -> oneshot::Receiver<Result<Value, Value>> {
+        let (sender, receiver) = oneshot::channel();
         let mode = self.suggest_setting(editor, "editor.wordBasedSuggestions");
         let mode = mode.as_str().unwrap_or("matchingDocuments");
-        if mode == "off" {
-            return None;
-        }
         let document = editor.document();
-        let head = Position::new(head.line.min(document.lines.len().saturating_sub(1)), head.column);
-        let text = document.lines.get(head.line).cloned().unwrap_or_default();
+        // The model may have lost the line while the providers before this one answered.
+        let Some(text) = document.lines.get(head.line).filter(|_| mode != "off") else { return receiver };
         let head = Position::new(head.line, head.column.min(text.chars().count()));
         let word = document.word_at(&self.languages, head.line, head.column);
         let current: Option<String> = word.clone().map(|word| text.chars().skip(word.start).take(word.len()).collect());
@@ -813,15 +814,24 @@ impl Workbench {
             }
         }
         let pattern = self.languages.rules(&document.language_id).and_then(|rules| rules.word_pattern.clone());
-        let pattern_key = pattern.as_ref().map_or(0, |pattern| std::sync::Arc::as_ptr(pattern) as usize);
+        let (source, flags) = word_definition_source(&self.languages, &document.language_id);
+        let (source, flags) = (source.to_owned(), flags.to_owned());
         let line_number = head.line + 1;
         let column = |chars: usize| utf16_column(&text, chars) + 1;
         let (start, end) = word.map_or((head.column, head.column), |word| (word.start, word.end));
         let replace = json!({ "startLineNumber": line_number, "startColumn": column(start), "endLineNumber": line_number, "endColumn": column(end) });
         let insert = json!({ "startLineNumber": line_number, "startColumn": column(start), "endLineNumber": line_number, "endColumn": column(head.column) });
-        drop(document);
+        let pattern_key = pattern.as_ref().map_or(0, |pattern| std::sync::Arc::as_ptr(pattern) as usize);
         let models = models.iter().map(|model| (model.model_id, model.word_parts(pattern_key))).collect();
-        Some(WordQuery { models, pattern, current, insert, replace })
+        let query = WordQuery { models, pattern, source, flags, current };
+        cx.spawn(async move |workbench, cx| {
+            let (words, split) = cx.background_spawn(async move { query.words() }).await;
+            let suggestions: Vec<Value> = words.into_iter().map(|word| json!({ "a": word, "b": KIND_TEXT, "j": { "insert": insert, "replace": replace } })).collect();
+            let _ = workbench.update(cx, |workbench, _| workbench.store_word_chunks(split));
+            let _ = sender.send(Ok(json!({ "a": { "insert": insert, "replace": replace }, "b": suggestions })));
+        })
+        .detach();
+        receiver
     }
 
     /// Keeps the chunks' words a `WordQuery` split, in their models.
@@ -831,14 +841,6 @@ impl Workbench {
                 editor.store_words(generation, words);
             }
         }
-    }
-
-    /// `word_query` answered on the main thread.
-    fn word_based_completions(&self, editor: &OpenEditor, head: Position) -> Value {
-        let Some(query) = self.word_query(editor, head) else { return Value::Null };
-        let (result, split) = query.suggestions();
-        self.store_word_chunks(split);
-        result
     }
 
     fn accept_selected_suggestion(&mut self, alternative: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -993,9 +995,7 @@ impl Workbench {
             for registration in group {
                 let supports_resolve = registration.supports_resolve;
                 if registration.handle == WORD_BASED_PROVIDER {
-                    let (sender, receiver) = oneshot::channel();
-                    let _ = sender.send(Ok(self.word_based_completions(editor, model_position)));
-                    calls.push((registration.handle, false, receiver));
+                    calls.push((registration.handle, false, self.word_based_completions(editor, model_position, cx)));
                     continue;
                 }
                 let call_args = vec![json!(registration.handle), document_uri.clone(), position.clone(), context.clone()];
@@ -1051,37 +1051,79 @@ impl Workbench {
     }
 }
 
+/// The `regex` automaton of a JavaScript word pattern, four times as fast as Oniguruma over a whole document. `None` for
+/// a pattern it has no equal for: a lookaround, a flag, or `&&`, `--` and `~~`, which are set operators in its classes.
+fn word_automaton(source: &str, flags: &str) -> Option<regex::Regex> {
+    if flags.contains(|flag| !matches!(flag, 'g' | 'u')) || ["&&", "--", "~~"].iter().any(|operator| source.contains(operator)) {
+        return None;
+    }
+    // `\<` and `\>` are the characters in JavaScript, word boundaries in `regex`.
+    let mut pattern = String::new();
+    let mut chars = source.chars();
+    while let Some(c) = chars.next() {
+        match (c, chars.as_str().chars().next()) {
+            ('\\', Some(angle @ ('<' | '>'))) => pattern.push(angle),
+            // Oniguruma's `\w`: without the two joiners, with the Latin-1 superscripts and fractions.
+            ('\\', Some('w')) => pattern.push_str(r"[[\w--[\x{200c}\x{200d}]]\xb2\xb3\xb9\xbc-\xbe]"),
+            ('\\', Some('W')) => return None,
+            ('\\', Some(escaped)) => pattern.extend(['\\', escaped]),
+            _ => {
+                pattern.push(c);
+                continue;
+            }
+        }
+        chars.next();
+    }
+    regex::Regex::new(&pattern).ok()
+}
+
+/// `pattern_word_bytes` with an automaton.
+fn automaton_words(automaton: &regex::Regex, line: &str) -> Vec<std::ops::Range<usize>> {
+    let mut words = Vec::new();
+    let mut from = 0;
+    while let Some(word) = automaton.find_at(line, from).filter(|word| !word.is_empty()) {
+        from = word.end();
+        words.push(word.range());
+    }
+    words
+}
+
 enum Call {
     Reuse(Vec<CompletionItem>),
     Ready(ProviderAnswer),
+    /// The word based provider, asked only once every group before it came back empty (suggest.ts `orderedGroups`).
+    Words,
     Host(u64, bool, oneshot::Receiver<Result<Value, Value>>),
-    /// The word-based provider, asked only when the groups before it gave nothing.
-    Words(u64, bool, Position),
 }
 
 /// The inputs of `$textualSuggest`: the chunks of the models to read, each with its model's id, the language's word
-/// pattern (the default when none), the word at the cursor, which is left out, and the ranges every item takes.
+/// pattern (the default when none) with its source and flags, and the word at the cursor, which is left out.
 struct WordQuery {
     models: Vec<(u32, Vec<WordPart>)>,
     pattern: Option<std::sync::Arc<onig::Regex>>,
+    source: String,
+    flags: String,
     current: Option<String>,
-    insert: Value,
-    replace: Value,
 }
 
 impl WordQuery {
-    /// The suggestions, and the words of the chunks it split, by model id and chunk generation, for the models to keep.
-    fn suggestions(self) -> (Value, Vec<(u32, u64, ChunkWords)>) {
-        let pattern = self.pattern.as_deref().unwrap_or(&crate::editor::in_place_replace::DEFAULT_WORD_REGEXP);
+    /// Each word once, and the words of the chunks it split, by model id and chunk generation, for the models to keep.
+    fn words(self) -> (Vec<String>, Vec<(u32, u64, ChunkWords)>) {
+        // Built for the first chunk to split: a request that finds every chunk's words needs none.
+        let automaton = std::cell::LazyCell::new(|| word_automaton(&self.source, &self.flags));
+        let words_of = |line: &str| match &*automaton {
+            Some(automaton) => automaton_words(automaton, line),
+            None => pattern_word_bytes(self.pattern.as_deref().unwrap_or(&DEFAULT_WORD_REGEXP), line),
+        };
         let mut seen: Vec<String> = Vec::new();
         let mut known: std::collections::HashSet<Box<str>> = std::collections::HashSet::new();
         let mut split = Vec::new();
-        'models: for (model_id, parts) in self.models {
+        for (model_id, parts) in self.models {
             for part in parts {
                 let words = match part {
                     WordPart::Words(words) => words,
                     WordPart::Lines { generation, lines } => {
-                        let words = chunk_words(pattern, &lines);
+                        let words = chunk_words(words_of, &lines);
                         split.push((model_id, generation, words.clone()));
                         words
                     }
@@ -1093,14 +1135,12 @@ impl WordQuery {
                     known.insert(word.clone());
                     seen.push(word.to_string());
                     if seen.len() > WORD_SUGGESTIONS_LIMIT {
-                        break 'models;
+                        return (seen, split);
                     }
                 }
             }
         }
-        let (insert, replace) = (self.insert, self.replace);
-        let suggestions: Vec<Value> = seen.into_iter().map(|word| json!({ "a": word, "b": KIND_TEXT, "j": { "insert": insert, "replace": replace } })).collect();
-        (json!({ "a": { "insert": insert, "replace": replace }, "b": suggestions }), split)
+        (seen, split)
     }
 }
 

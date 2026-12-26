@@ -284,15 +284,9 @@ fn highlighted_chars(lines: &[String], highlighter: &CodePointHighlighter, mut e
             if !highlighter.is_candidate(c) {
                 continue;
             }
-            // The word does not count when it ends before the character.
-            let word = pattern_word_at_byte(&DEFAULT_WORD_REGEXP, line, column, byte).filter(|word| word.end > column);
-            // From the character's byte, not the line's start: a minified line is megabytes.
-            let word: Option<String> = word.map(|word| {
-                let back = column - word.start;
-                let start = if back == 0 { byte } else { line[..byte].char_indices().rev().nth(back - 1).map_or(0, |(offset, _)| offset) };
-                line[start..].chars().take(word.len()).collect()
-            });
-            let Some(reason) = highlighter.reason(c, word.as_deref()) else { continue };
+            // `reason` reads no word with `nonBasicASCII`. The word does not count when it ends before the character.
+            let word = if highlighter.options.non_basic_ascii { None } else { pattern_word_at_byte(&DEFAULT_WORD_REGEXP, line, column, byte).filter(|(word, _)| word.end > column).map(|(_, bytes)| &line[bytes]) };
+            let Some(reason) = highlighter.reason(c, word) else { continue };
             if !each(index, column, reason) {
                 return;
             }

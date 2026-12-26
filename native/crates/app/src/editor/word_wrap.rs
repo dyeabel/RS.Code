@@ -924,8 +924,8 @@ impl OpenEditor {
     }
 
     /// `getViewLineContent`: the wrapped indent's spaces, then the segment's text; an unwrapped line's only up to its
-    /// `max_chars`th char. Fork: the minimap draws a line's start alone, and copying a minified file's line of
-    /// megabytes on each of its draws cost a frame.
+    /// `max_chars`th char: the minimap draws a line's start alone, and copying a minified file's line of megabytes on
+    /// each of its draws cost a frame.
     pub fn view_line_text_prefix(&self, view_line: usize, max_chars: usize) -> Cow<'_, str> {
         let segment = self.segment(view_line);
         let document = self.document();

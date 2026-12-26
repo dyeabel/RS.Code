@@ -55,7 +55,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: native/target/app-part
-          key: rscode-app-part-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup/action.yml', 'port/*.json', 'port/patches/**', 'port/tools/**', 'native/Cargo.lock') }}
+          key: rscode-app-part-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup/action.yml', 'port/*.json', 'port/patches/**', 'port/tools/**', 'extensions/builtin/**', 'native/Cargo.lock') }}
       # The Rust cache is saved by runs on main only (the releases); a pull request restores the last one.
       - uses: ./.github/actions/setup
         with:

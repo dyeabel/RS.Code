@@ -37,7 +37,7 @@ pub(super) struct MarkdownStyle {
 }
 
 /// The selectable markdown's texts in the window's `TextSelection`.
-pub(super) const MARKDOWN_TEXTS: TextSurface = "markdown";
+pub(super) const MARKDOWN_TEXTS: TextSurface = TextSurface::TestResults;
 impl Workbench {
     /// The blocks stacked with `p, .code, ul` 8px apart (hoverWidget.css `margin: 8px 0`, none at the ends); a code
     /// block without a language takes `model_language` (`editor.getModel().getLanguageId()`).
@@ -118,7 +118,7 @@ impl Workbench {
         };
         let tokens = crate::syntax::Tokenization::new(self.languages.grammars.grammar(&language));
         let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
-        let font = style.code_font.unwrap_or(EditorFont { family: EDITOR_FONT, weight: gpui::FontWeight::NORMAL, size: EDITOR_FONT_SIZE, line_height: crate::editor::LINE_HEIGHT });
+        let font = style.code_font.unwrap_or(EditorFont { family: EDITOR_FONT, fallbacks: None, weight: gpui::FontWeight::NORMAL, size: EDITOR_FONT_SIZE, line_height: crate::editor::LINE_HEIGHT });
         let line_height = font.line_height;
         let mut code = div().flex().flex_col().font_family(font.family).font_weight(font.weight).text_size(px(font.size)).line_height(px(line_height));
         for index in 0..lines.len() {

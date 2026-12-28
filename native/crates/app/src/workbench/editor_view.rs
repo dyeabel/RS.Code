@@ -4379,6 +4379,62 @@ mod tests {
         drag_selection_onto_text(cx, true);
     }
 
+    fn drag_across_editor_groups(cx: &mut TestAppContext, move_after_switch: bool) {
+        use crate::editor::{Position, Selection};
+        use gpui::{Modifiers, MouseButton, point, px};
+
+        let (dir, workbench, cx) = workbench_in(if move_after_switch { "drag-focus-move" } else { "drag-focus-release" }, "{}", cx);
+        let (left, right) = (dir.join("left.txt"), dir.join("right.txt"));
+        std::fs::write(&left, "abcXYZghi\n123456").unwrap();
+        std::fs::write(&right, "abcDEFghi\n123456").unwrap();
+        let (left_id, right_id, metrics) = workbench.update_in(cx, |workbench, window, cx| {
+            workbench.open_file(left, true, window, cx);
+            let left_id = workbench.editors.active().unwrap().model_id;
+            workbench.execute_command("workbench.action.splitEditor", vec![], window, cx);
+            workbench.open_file(right, true, window, cx);
+            workbench.editors.active_mut().unwrap().set_selections(vec![Selection { anchor: Position::new(0, 3), head: Position::new(0, 6) }]);
+            let right = workbench.editors.active().unwrap();
+            (left_id, right.model_id, workbench.editor_metrics(right, window))
+        });
+        cx.run_until_parked();
+        let right = cx.debug_bounds(format!("text-area-{right_id}").leak()).unwrap();
+        let at = |line: f32, column: f32| point(px(metrics.content_left() + column * metrics.char_width), px((line + 0.5) * metrics.line_height));
+        cx.simulate_mouse_down(right.origin + at(0., 4.), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(right.origin + at(0., 5.), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(right.origin + at(1., 3.), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        workbench.update_in(cx, |workbench, window, cx| {
+            assert_eq!(workbench.text_drag.as_ref().unwrap().target, Some(Position::new(1, 3)));
+            // An extension can focus another group without sending a key press.
+            workbench.execute_command("workbench.action.focusPreviousGroup", vec![], window, cx);
+            assert_eq!(workbench.editors.active().unwrap().model_id, left_id);
+        });
+        cx.run_until_parked();
+        let left = cx.debug_bounds(format!("text-area-{left_id}").leak()).unwrap();
+        if move_after_switch {
+            cx.simulate_mouse_move(left.origin + at(1., 3.), MouseButton::Left, Modifiers::none());
+            workbench.read_with(cx, |workbench, _| assert!(workbench.text_drag.is_none()));
+        }
+        cx.simulate_mouse_up(left.origin + at(1., 3.), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        workbench.read_with(cx, |workbench, _| {
+            assert!(workbench.text_drag.is_none());
+            assert_eq!(workbench.editors.active().unwrap().document().lines, ["abcXYZghi", "123456"]);
+            assert_eq!(workbench.editors.all_editors().find(|editor| editor.model_id == right_id).unwrap().document().lines, ["abcDEFghi", "123456"]);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui::test]
+    fn changing_editor_groups_during_a_drag_does_not_move_text_in_the_other_file(cx: &mut TestAppContext) {
+        drag_across_editor_groups(cx, true);
+    }
+
+    #[gpui::test]
+    fn releasing_immediately_after_a_group_switch_cancels_the_drag(cx: &mut TestAppContext) {
+        drag_across_editor_groups(cx, false);
+    }
+
     /// #886: a click on the right half of the letter before a zero-width non-joiner puts the caret before the joiner, so
     /// typed text lands there and Backspace deletes the letter, not the invisible character.
     #[gpui::test]

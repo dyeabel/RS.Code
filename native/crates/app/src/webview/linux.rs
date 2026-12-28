@@ -48,6 +48,8 @@ mod pump;
 
 thread_local! {
     static SUPPORTED: OnceCell<bool> = const { OnceCell::new() };
+    /// GPUI receives the physical events, so GTK may never see a touchpad of its own.
+    static TOUCHPAD: Option<gdk::Device> = touchpad_source();
     /// Every live view, for `pump_gtk` to upload what GTK painted and to hand keys to the one with the keyboard.
     static VIEWS: RefCell<Vec<Weak<Offscreen>>> = const { RefCell::new(Vec::new()) };
     /// The style of the views' GTK popups for the workbench's theme (`set_popup_theme`), and the provider that holds it
@@ -743,7 +745,7 @@ impl Offscreen {
             move |event| {
                 let Some(y) = view.state.borrow_mut().pinch_wheel.take() else { return };
                 view.sync_control(event.modifiers);
-                view.send_scroll(event.position - origin, 0., y, gpui::Modifiers { control: true, ..event.modifiers });
+                view.send_scroll(event.position - origin, 0., y, None, gpui::Modifiers { control: true, ..event.modifiers });
             },
         );
         let (view, boxes) = (self.clone(), hitboxes);
@@ -753,8 +755,10 @@ impl Offscreen {
             }
             cx.stop_propagation();
             let (x, y) = gdk_scroll_delta(event.delta);
+            // GPUI supplies momentum itself for touchscreen pans. Only a touchpad needs WebKit to start it.
+            let touchpad = (event.source == gpui::ScrollSource::Pointer && event.delta.precise()).then_some(event.touch_phase);
             view.sync_control(event.modifiers);
-            view.send_scroll(event.position - origin, x, y, event.modifiers);
+            view.send_scroll(event.position - origin, x, y, touchpad, event.modifiers);
         });
     }
 
@@ -907,16 +911,26 @@ impl Offscreen {
         }
     }
 
-    fn send_scroll(&self, position: gpui::Point<Pixels>, delta_x: f64, delta_y: f64, modifiers: gpui::Modifiers) {
+    fn send_scroll(&self, position: gpui::Point<Pixels>, delta_x: f64, delta_y: f64, touchpad: Option<TouchPhase>, modifiers: gpui::Modifiers) {
         let Some(target) = self.web.window() else { return };
         let zoom = self.state.borrow().zoom;
         let (x, y) = (f64::from(f32::from(position.x)) * zoom, f64::from(f32::from(position.y)) * zoom);
-        // SAFETY: a new scroll event, filled through its union member; it owns the window reference.
+        // SAFETY: a new scroll event owns the window reference. GDK takes its own reference to the source device.
         unsafe {
             let event = gdk::ffi::gdk_event_new(gdk::ffi::GDK_SCROLL);
             let scroll = &mut (*event).scroll;
             (scroll.window, scroll.send_event, scroll.x, scroll.y, scroll.state) = (target.to_glib_full(), 1, x, y, gdk_state(modifiers));
             (scroll.direction, scroll.delta_x, scroll.delta_y) = (gdk::ffi::GDK_SCROLL_SMOOTH, delta_x, delta_y);
+            // WebKitGTK's webkitWebViewBaseScrollEvent needs both a precise source and the final
+            // zero-delta stop to let WebCore compute the glide from the recent scroll events.
+            if let Some(phase) = touchpad {
+                scroll.is_stop = u32::from(phase == TouchPhase::Ended);
+                TOUCHPAD.with(|source| {
+                    if let Some(device) = source {
+                        gdk::ffi::gdk_event_set_source_device(event, device.to_glib_none().0);
+                    }
+                });
+            }
             dispatch(event, false);
         }
     }
@@ -1824,6 +1838,25 @@ fn pinch_wheel_delta(scale: f32, delta: f32, height: i32) -> Option<f64> {
     (delta != 0. && ratio.is_finite() && ratio > 0.).then(|| -100. * ratio.ln() / page_pixels_per_unit)
 }
 
+/// As in GTK 3's gdkdevice-wayland.c `get_scroll_device`, give finger scrolling its own source.
+/// Only its input source matters to WebKit. The seat pointer still delivers the event in `dispatch`.
+fn touchpad_source() -> Option<gdk::Device> {
+    let display = gdk::Display::default()?;
+    let seat = display.default_seat()?;
+    let pointer = seat.pointer()?;
+    glib::Object::builder_with_type(ObjectExt::type_(&pointer))
+        .property("name", "RSCode Touchpad")
+        .property("type", gdk::DeviceType::Slave)
+        .property("input-source", gdk::InputSource::Touchpad)
+        .property("input-mode", gdk::InputMode::Screen)
+        .property("display", display)
+        .property("device-manager", pointer.device_manager())
+        .property("seat", seat)
+        .build()
+        .downcast()
+        .ok()
+}
+
 /// gpui_platform_linux's `SCROLL_LINES`: the lines GPUI's X11 and Wayland backends scroll per wheel notch.
 const GPUI_LINES_PER_NOTCH: f64 = 3.;
 
@@ -2003,6 +2036,50 @@ mod tests {
             }
             assert!(css.lines().all(|line| !line.contains("border-radius") || line.contains("border-radius: 0;")), "{name}: a rounded rule in\n{css}");
         }
+    }
+
+    /// WebKit starts kinetic scrolling only when the last precise event is a stop.
+    #[gpui::test]
+    fn a_touchpad_scroll_reaches_webkit_with_its_source_and_stop(cx: &mut gpui::TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        use gpui::{Bounds, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, canvas, point, px, size, prelude::*};
+        use gtk::prelude::*;
+
+        if !in_gtk_child("a_touchpad_scroll_reaches_webkit_with_its_source_and_stop") {
+            return;
+        }
+        struct Page(super::View);
+        impl gpui::Render for Page {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let view = self.0.clone();
+                let bounds = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.)));
+                canvas(move |_, window, cx| super::place(&view, window, bounds, cx), |_, _, _, _| {}).size_full()
+            }
+        }
+        let view = super::Offscreen::new(webkit2gtk::WebView::new());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = events.clone();
+        view.web.connect_scroll_event(move |_, event| {
+            let touchpad = event.source_device().is_some_and(|device| device.source() == gdk::InputSource::Touchpad);
+            received.borrow_mut().push((touchpad, event.is_scroll_stop_event(), event.delta()));
+            gtk::glib::Propagation::Stop
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Page(view));
+        cx.update(|window, cx| drop(window.draw(cx)));
+        let position = point(px(50.), px(50.));
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        let pixels = ScrollDelta::Pixels(point(px(-4.), px(-20.)));
+        let stop = ScrollDelta::Pixels(Default::default());
+        for (delta, touch_phase, source) in [
+            (pixels, TouchPhase::Moved, ScrollSource::Pointer),
+            (stop, TouchPhase::Ended, ScrollSource::Pointer),
+            (ScrollDelta::Lines(point(0., -3.)), TouchPhase::Moved, ScrollSource::Pointer),
+            (stop, TouchPhase::Ended, ScrollSource::Touch),
+        ] {
+            cx.simulate_event(ScrollEvent { position, delta, touch_phase, source, modifiers: Modifiers::none() });
+        }
+        assert_eq!(*events.borrow(), [(true, false, (0.1, 0.5)), (true, true, (0., 0.)), (false, false, (0., 1.)), (false, false, (0., 0.))]);
     }
 
     /// GTK lives on the one thread that initialized it, and a test of dialog/linux.rs initializes it in this binary too,

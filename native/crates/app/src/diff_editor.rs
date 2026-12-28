@@ -219,8 +219,8 @@ impl DiffInput {
     pub fn name(&self) -> String {
         match &self.label {
             Some(label) => label.clone(),
-            None if self.custom.as_ref().is_some_and(|custom| custom.inline) => format!("{} - {}", self.original.name(), self.modified.name()),
-            None => format!("{} \u{2194} {}", self.original.name(), self.modified.name()),
+            None if self.custom.as_ref().is_some_and(|custom| custom.inline) => crate::nls::localize_args("vs/workbench/contrib/customEditor/browser/customEditorDiffInput#customEditorDiffLabel", "{0} - {1}", &[&self.original.name(), &self.modified.name()]),
+            None => crate::nls::localize_args("vs/workbench/common/editor/diffEditorInput#sideBySideLabels", "{0} \u{2194} {1}", &[&self.original.name(), &self.modified.name()]),
         }
     }
 

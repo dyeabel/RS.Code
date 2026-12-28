@@ -1472,6 +1472,7 @@ fn scm_repositories_pane_virtualizes_offscreen_rows(cx: &mut TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("scm-repositories-row-0").is_some(), "top repository row is drawn");
     assert!(cx.debug_bounds("scm-repositories-row-59").is_none(), "offscreen bottom repository row is virtualized");
+    assert!(cx.debug_bounds("scm-repositories-row-30").is_none(), "a row below the pane but within the window's height is virtualized");
 
     workbench.update(cx, |workbench, cx| workbench.set_list_scroll(ListId::Scrollable("scm-repositories"), gpui::point(0., 1e6), cx));
     draw(cx);

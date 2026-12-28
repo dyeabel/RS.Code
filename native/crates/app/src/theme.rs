@@ -1,6 +1,7 @@
 //! Color themes as `ColorThemeData` resolves them: the theme file's `include` chain merged, then the
 //! color registry default for every key the theme leaves out (src/vs/platform/theme/common/colorUtils.ts).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -459,10 +460,26 @@ impl Theme {
             // `parseColorValue`: a `#` value is a color, anything else the id of another color.
             return match defaults[index].as_deref()? {
                 hex if hex.starts_with('#') => parse_hex(hex),
-                id => self.resolve(id),
+                id => self.referenced_color(key, id),
             };
         }
         self.evaluate(&registry_default(key, self.kind))
+    }
+
+    /// The color `id`, which the contributed color `key` has as its default. None when it leads back to `key` or is too
+    /// far away: upstream's `getColor` runs out of stack on those and throws, which here ends the app.
+    fn referenced_color(&self, key: &str, id: &str) -> Option<Rgba> {
+        const MOST: usize = 32;
+        thread_local! {
+            static FOLLOWED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        }
+        if FOLLOWED.with_borrow(|keys| keys.len() == MOST || keys.iter().any(|followed| followed == key)) {
+            return None;
+        }
+        FOLLOWED.with_borrow_mut(|keys| keys.push(key.to_owned()));
+        let color = self.resolve(id);
+        FOLLOWED.with_borrow_mut(|keys| keys.pop());
+        color
     }
 
     /// `ColorThemeData.defines`: the theme file or a customization sets the color, `"default"` unsets it.
@@ -652,6 +669,11 @@ impl Theme {
     /// colorExtensionPoint.ts: reloads the `contributes.colors` defaults from the running extensions.
     pub fn set_extension_colors(&mut self, extensions: &[ScannedExtension]) {
         self.extension_colors = Arc::new(extension_colors(extensions));
+    }
+
+    /// The color ids that colorExtensionPoint.ts adds to the color registry.
+    pub fn extension_color_ids(&self) -> impl Iterator<Item = &str> {
+        self.extension_colors.keys().map(String::as_str)
     }
 
     /// `ColorThemeData.setCustomColors` and `setCustomTokenColors`: the settings' values, then those of every
@@ -1172,6 +1194,7 @@ fn registry_default_uncached(key: &str, kind: ThemeKind) -> ColorValue {
         "editorIndentGuide.background1" => (Key("editorIndentGuide.background"), Key("editorIndentGuide.background"), Key("editorIndentGuide.background")),
         "editorIndentGuide.activeBackground" => (Key("editorWhitespace.foreground"), Key("editorWhitespace.foreground"), Key("editorWhitespace.foreground")),
         "editorIndentGuide.activeBackground1" => (Key("editorIndentGuide.activeBackground"), Key("editorIndentGuide.activeBackground"), Key("editorIndentGuide.activeBackground")),
+        "editorRuler.foreground" => (Hex("#5A5A5A"), Hex("#D3D3D3"), Hex("#FFFFFF")),
         "editorOverviewRuler.border" => (Hex("#7f7f7f4d"), Hex("#7f7f7f4d"), Hex("#7f7f7f4d")),
         "editorOverviewRuler.selectionHighlightForeground" => (Hex("#A0A0A0CC"), Hex("#A0A0A0CC"), Hex("#A0A0A0CC")),
         "editorOverviewRuler.findMatchForeground" => (Hex("#d186167e"), Hex("#d186167e"), Hex("#AB5A00")),
@@ -1619,6 +1642,7 @@ fn hc_light_default(key: &str) -> ColorValue {
         "editorIndentGuide.background1" => Key("editorIndentGuide.background"),
         "editorIndentGuide.activeBackground" => Key("editorWhitespace.foreground"),
         "editorIndentGuide.activeBackground1" => Key("editorIndentGuide.activeBackground"),
+        "editorRuler.foreground" => Hex("#292929"),
         "editorOverviewRuler.border" => Hex("#666666"),
         "editorOverviewRuler.selectionHighlightForeground" => Hex("#A0A0A0CC"),
         "editorOverviewRuler.findMatchForeground" => Hex("#AB5A00"),
@@ -2234,6 +2258,30 @@ mod tests {
         assert_eq!(hex(darken(color("#3794ff80"), 0.3)), "#0065d980");
     }
 
+    /// The webviews get every contributed color, so one that names itself, or the first of a very long row, must not end
+    /// the app. `editorInlayHint.foreground` names itself through a core color, whose default it is.
+    #[test]
+    fn contributed_colors_that_name_each_other_have_no_color() {
+        let defaults = scan_extension(&Path::new(env!("VSCODE_SRC")).join("extensions/theme-defaults"), true).unwrap();
+        let mut extension = defaults.clone();
+        let color = |id: &str, default: &str| json!({ "id": id, "description": "", "defaults": { "dark": default, "light": default } });
+        let mut colors = vec![
+            color("ext.itself", "ext.itself"),
+            color("ext.one", "ext.two"),
+            color("ext.two", "ext.one"),
+            color("ext.chain", "ext.end"),
+            color("ext.end", "#010203"),
+            color("editorInlayHint.foreground", "editorInlayHint.typeForeground"),
+        ];
+        colors.extend((0..20_000).map(|index| color(&format!("ext.far{index}"), &format!("ext.far{}", index + 1))));
+        extension.description = Arc::new(json!({ "contributes": { "colors": colors } }));
+        let theme = load_theme(&[defaults, extension], "Dark Modern").unwrap();
+        for id in ["ext.itself", "ext.one", "ext.two", "editorInlayHint.foreground", "editorInlayHint.typeForeground", "ext.far0"] {
+            assert_eq!(theme.color(id), None, "{id}");
+        }
+        assert_eq!(theme.color("ext.chain").map(hex).as_deref(), Some("#010203ff"));
+    }
+
     /// colorExtensionPoint.ts: git's `gitDecoration.modifiedResourceForeground` default for dark themes, and a default
     /// naming another color resolves through it.
     #[test]
@@ -2305,6 +2353,7 @@ mod tests {
             ("Default High Contrast", "editorLineNumber.activeForeground", "#f38518ff"),
             ("Default High Contrast", "editor.wordHighlightTextBorder", "#f38518ff"),
             ("Default High Contrast", "editorOverviewRuler.border", "#7f7f7f4d"),
+            ("Default High Contrast", "editorRuler.foreground", "#ffffffff"),
             ("Default High Contrast", "editorLineNumber.foreground", "#ffffffff"),
             ("Default High Contrast", "breadcrumb.foreground", "#ffffffcc"),
             ("Dark Modern", "breadcrumb.focusForeground", "#e0e0e0ff"),

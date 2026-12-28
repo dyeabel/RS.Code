@@ -647,7 +647,7 @@ impl Workbench {
     pub(super) fn reserve_draft_close(&mut self, origin: &Rc<CloseOrigin>) -> bool {
         self.text_files.closing_drafts.retain(|save| save.strong_count() > 0);
         if self.text_files.closing_drafts.iter().filter_map(Weak::upgrade).any(|save| save.path == origin.path && save.is_current(self)) {
-            self.notify_error("This draft is already being saved.");
+            self.notify_error(crate::nls::localize_args("rscode/workbench/textFiles#draftSaving", "This draft is already being saved.", &[]));
             return false;
         }
         self.text_files.closing_drafts.push(Rc::downgrade(origin));
@@ -703,10 +703,10 @@ impl Workbench {
             Err(error) => {
                 let reason = match error {
                     SaveError::Other(text) => text,
-                    SaveError::ModifiedSince => "The destination changed on disk.".to_string(),
-                    _ => "The destination is not writable.".to_string(),
+                    SaveError::ModifiedSince => crate::nls::localize_args("rscode/workbench/textFiles#destinationChanged", "The destination changed on disk.", &[]),
+                    _ => crate::nls::localize_args("rscode/workbench/textFiles#destinationNotWritable", "The destination is not writable.", &[]),
                 };
-                self.notify_error(format!("Could not save '{}'. {reason}", target.display()));
+                self.notify_error(crate::nls::localize_args("rscode/workbench/textFiles#couldNotSave", "Could not save '{0}'. {1}", &[&target.to_string_lossy(), &reason]));
                 false
             }
         };
@@ -716,7 +716,7 @@ impl Workbench {
 
     fn close_destination_unavailable(&mut self, path: &Path) {
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-        self.notify_error(format!("Cannot safely save '{name}' while closing. The destination is open, read-only, or has changed. Try Save As or choose a different destination."));
+        self.notify_error(crate::nls::localize_args("rscode/workbench/textFiles#destinationUnavailable", "Cannot safely save '{0}' while closing. The destination is open, read-only, or has changed. Try Save As or choose a different destination.", &[&name]));
     }
 
     /// `doSaveAsTextFile` and `editorService.saveAs`: the target's model takes the source's text, encoding, more
@@ -788,9 +788,18 @@ impl Workbench {
             }
             None => {
                 self.editors.activate(index);
-                let model = self.editors.models.iter().position(|model| model.document().is("file", target)).expect("opened by the save");
-                self.editors.show_model(model, false);
-                self.editors.close(index);
+                match self.editors.models.iter().position(|model| model.document().is("file", target)) {
+                    Some(model) => {
+                        self.editors.show_model(model, false);
+                        self.editors.close(index);
+                    }
+                    // Only another group shows it: one model for both.
+                    None => {
+                        let model = self.editors.model("file", target).expect("opened by the save").model.clone();
+                        self.editors.replace_model(index, model);
+                        self.editors.pin(index);
+                    }
+                }
             }
         }
     }

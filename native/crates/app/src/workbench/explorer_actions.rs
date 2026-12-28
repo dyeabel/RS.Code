@@ -582,7 +582,7 @@ impl Workbench {
     fn new_explorer_item(&mut self, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         let Some(tree) = self.folder.as_ref() else {
             if is_dir {
-                return Outcome::error("Open a folder or workspace first.");
+                return Outcome::error(crate::nls::localize_args("rscode/workbench/errors#openFolderFirst", "Open a folder or workspace first.", &[]));
             }
             return self.execute_command("workbench.action.files.newUntitledFile", Vec::new(), window, cx);
         };

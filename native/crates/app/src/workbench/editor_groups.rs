@@ -1184,6 +1184,16 @@ impl Workbench {
         if outermost {
             self.editor_groups.really_active = None;
         }
+        // A macOS NativeView blocks the parent body's hitbox. Observe the press above the
+        // panel without consuming it, so AppKit still gives the same press and focus to WebKit.
+        // The text editor wheel guard must not consume the panel's scroll either (rscode#414).
+        #[cfg(target_os = "macos")]
+        if self.editors.group_active(group).is_some_and(|(editor, _)| editor.document().scheme == WEBVIEW_PANEL_SCHEME) {
+            return body.child(div().absolute().inset_0().capture_any_mouse_down(cx.listener(move |workbench, _: &MouseDownEvent, _, cx| {
+                workbench.activate_group(group);
+                workbench.editors_changed(cx);
+            })));
+        }
         let workbench = cx.entity();
         let guard = canvas(
             // A hitbox, not the bounds: the modal part's overlay over the group takes the mouse and the wheel.

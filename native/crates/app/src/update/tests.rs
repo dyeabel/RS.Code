@@ -513,3 +513,18 @@ fn a_portable_install_downloads_and_extracts_the_parts_of_its_feed(cx: &mut gpui
     assert_eq!(paths.try_iter().collect::<Vec<_>>(), [format!("/latest/download/{platform}.json"), "/latest/download/core.zip".to_owned(), "/latest/download/app.zip".to_owned()]);
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn a_refused_feed_is_explained_in_the_display_language() {
+    let _pack = crate::nls::test_pack::set(crate::nls::test_pack::gaps("de"));
+    let refused = |status, key: &str, value: Value| {
+        let mut feed: Value = serde_json::from_slice(&entry("bbbb", 2_000)).unwrap();
+        feed[key] = value;
+        parse_feed(FEED, status, feed.to_string().as_bytes(), &build()).unwrap_err().to_string()
+    };
+    assert_eq!(refused(500, "release", json!(1)), "Der Server hat 500 zurückgegeben");
+    assert_eq!(refused(200, "sha256hash", json!("ab")), "Der Updatefeed enthält keinen SHA-256-Hash");
+    assert_eq!(refused(200, "url", json!("http://example.com/a.zip")), "Die Update-URL muss https verwenden: http://example.com/a.zip");
+    assert_eq!(refused(200, "productVersion", json!("next")), "Die Version next des Updates ist keine semantische Version");
+    assert_eq!(refused(200, "release", json!(-1)), "Die Releasenummer -1 des Updates ist keine nicht negative ganze Zahl");
+}

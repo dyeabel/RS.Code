@@ -262,3 +262,23 @@ fn a_failed_portable_update_puts_the_install_back() {
     assert_eq!(read(&installed, "resources/app/package.json").as_deref(), Some("old package"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_update_relaunches_through_launch_services() {
+    let app = Path::new("/Applications/RSCode Insiders.app");
+    let dir = scratch("launch");
+    let cwd = dir.join("start here");
+    std::fs::create_dir(&cwd).unwrap();
+    let command = relaunch_command(app, &["--user-data-dir".into(), "test profile".into(), "--args".into()], &cwd);
+    let reference = command.get_envs().find(|(key, _)| *key == RELAUNCH_CWD).unwrap().1.unwrap();
+    let moved = dir.join("moved");
+    std::fs::rename(&cwd, &moved).unwrap();
+    assert_eq!(relaunch_command(app, &[], &cwd).get_current_dir(), Some(Path::new("/")));
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::write(moved.join("marker"), "original").unwrap();
+    assert_eq!(std::fs::read_to_string(Path::new(reference).join("marker")).unwrap(), "original");
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(command.get_program(), "/usr/bin/open");
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["-n", "-a", "/Applications/RSCode Insiders.app", "--args", "--user-data-dir", "test profile", "--args"]);
+}

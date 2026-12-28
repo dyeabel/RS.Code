@@ -224,11 +224,11 @@ impl Workbench {
         self.list_scrolls.handles.borrow_mut().entry(id).or_default().clone()
     }
 
-    /// The part of list `id`'s content to build rows for, listView.ts `render`'s range: the window's height bounds the
+    /// The part of list `id`'s content to build rows for, listView.ts `render`'s range: `height` bounds the
     /// view, and 110px (five 22px rows) above it make up for content above the rows in the same scrollable (the SCM input).
-    pub(super) fn list_view_range(&self, id: &'static str, window: &Window) -> std::ops::Range<f32> {
+    pub(super) fn list_view_range(&self, id: &'static str, height: f32) -> std::ops::Range<f32> {
         let scroll_top = -f32::from(self.scrollable_handle(id).offset().y);
-        scroll_top - 110.0..scroll_top + f32::from(window.viewport_size().height)
+        scroll_top - 110.0..scroll_top + height
     }
 
     /// `Scrollable.validateScrollPosition`: clamped to the content. Returns whether it moved.

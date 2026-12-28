@@ -177,7 +177,7 @@ impl Workbench {
             let detail = crate::nls::localize_key(Some("vs/workbench/services/textfile/browser/textFileService#fileBinaryError"), "File seems to be binary and cannot be opened as text");
             serialized_error(&format!("cannot open {}. Detail: {detail}", uri_string(scheme, path)))
         };
-        let unreadable = |error: std::io::Error| serialized_error(&format!("cannot open {}. Detail: Unable to read file '{}' ({error})", uri_string(scheme, path), path.display()));
+        let unreadable = |error: std::io::Error| serialized_error(&format!("cannot open {}. Detail: {}", uri_string(scheme, path), crate::nls::localize_args("vs/platform/files/common/fileService#err.read", "Unable to read file '{0}' ({1})", &[&path.to_string_lossy(), &error.to_string()])));
         let requested = options["encoding"].as_str();
         // Open Anyway gives one group a text model of its own, and a workspace edit can reach a placeholder's: neither is replaced.
         let is_placeholder = |editor: &OpenEditor| matches!(editor.document().open_error, Some(OpenError::Binary(_))) && !editor.is_dirty();
@@ -282,7 +282,7 @@ impl Workbench {
         // Before the read, as `read_bytes`.
         let stat = on_disk(scheme).then(|| super::text_files::stat(path)).flatten();
         let bytes = match on_disk(scheme) {
-            true => Some(std::fs::read(path).map_err(|error| format!("Unable to read file '{}' ({error})", path.display()))?),
+            true => Some(std::fs::read(path).map_err(|error| crate::nls::localize_args("vs/platform/files/common/fileService#err.read", "Unable to read file '{0}' ({1})", &[&path.to_string_lossy(), &error.to_string()]))?),
             false => provider_bytes,
         };
         if let Some(stat) = stat {
@@ -527,7 +527,7 @@ impl Workbench {
             let document = self.layout_settings_document(path).map_err(|error| serialized_error(&error))?;
             self.editors.open(document, !pinned);
         } else if on_disk(scheme) {
-            let document = self.read_document(scheme, path).map_err(|error| serialized_error(&format!("Unable to read file '{}' ({error})", path.display())))?;
+            let document = self.read_document(scheme, path).map_err(|error| serialized_error(&crate::nls::localize_args("vs/platform/files/common/fileService#err.read", "Unable to read file '{0}' ({1})", &[&path.to_string_lossy(), &error.to_string()])))?;
             self.editors.open(document, !pinned);
         } else {
             return Err(serialized_error(&format!("Unable to resolve resource {scheme}:{}", path.display())));

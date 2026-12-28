@@ -596,13 +596,13 @@ impl Workbench {
                 entries.push((localize_key(Some("vs/workbench/contrib/extensions/browser/extensionEditor#size"), "Size"), format_size(size), false));
             }
             if let Some(authors) = authors(extension) {
-                entries.push(("Authors".into(), authors, false));
+                entries.push((crate::nls::localize_args("rscode/workbench/extensions#authors", "Authors", &[]).into(), authors, false));
             }
             match self.stores.installed_store(local) {
                 exthost::stores::InstalledStore::None => {}
-                exthost::stores::InstalledStore::Enabled(store) => entries.push(("Store".into(), store.name.clone(), false)),
-                exthost::stores::InstalledStore::Disabled(store) => entries.push(("Store".into(), format!("{} (disabled)", store.name), false)),
-                exthost::stores::InstalledStore::Removed(_) => entries.push(("Store".into(), "removed".into(), false)),
+                exthost::stores::InstalledStore::Enabled(store) => entries.push((crate::nls::localize_args("rscode/workbench/extensions#store", "Store", &[]).into(), store.name.clone(), false)),
+                exthost::stores::InstalledStore::Disabled(store) => entries.push((crate::nls::localize_args("rscode/workbench/extensions#store", "Store", &[]).into(), crate::nls::localize_args("rscode/workbench/extensions#storeDisabled", "{0} (disabled)", &[&store.name]), false)),
+                exthost::stores::InstalledStore::Removed(_) => entries.push((crate::nls::localize_args("rscode/workbench/extensions#store", "Store", &[]).into(), crate::nls::localize_args("rscode/workbench/extensions#storeRemoved", "removed", &[]), false)),
             }
             sections.push(rows(&localize_key(Some("vs/workbench/contrib/extensions/browser/extensionEditor#Install Info"), "Installation"), entries));
         }
@@ -610,12 +610,12 @@ impl Workbench {
             let mut entries = Vec::new();
             if extension.local.is_none() {
                 if let Some(authors) = authors(extension) {
-                    entries.push(("Authors".into(), authors, false));
+                    entries.push((crate::nls::localize_args("rscode/workbench/extensions#authors", "Authors", &[]).into(), authors, false));
                 }
                 entries.push((localize_key(Some("vs/workbench/contrib/extensions/browser/extensionEditor#id"), "Identifier"), gallery.id.clone(), true));
                 entries.push((localize_key(Some("vs/workbench/contrib/extensions/browser/extensionEditor#Version"), "Version"), gallery.version.clone(), true));
                 if let Some(store) = self.stores.get(&gallery.store) {
-                    entries.push(("Store".into(), store.name.clone(), false));
+                    entries.push((crate::nls::localize_args("rscode/workbench/extensions#store", "Store", &[]).into(), store.name.clone(), false));
                 }
             }
             if let Some(published) = super::extensions_view::iso_millis(&gallery.release_date) {
@@ -926,7 +926,7 @@ fn not_available(extension: &Extension) -> Option<String> {
         (None, Some(local)) => exthost::zed_manifest::left_out_parts(&exthost::zed_manifest::provides(&local.description[exthost::zed_manifest::MANIFEST_KEY])),
         (None, None) => Vec::new(),
     };
-    (!parts.is_empty()).then(|| format!("Not available in RSCode: {}", parts.join(", ")))
+    (!parts.is_empty()).then(|| crate::nls::localize_args("rscode/workbench/extensions#notAvailable", "Not available in RSCode: {0}", &[&parts.join(", ")]))
 }
 
 #[cfg(test)]

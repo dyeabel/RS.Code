@@ -79,7 +79,7 @@ pub struct ContextMenu {
     /// entry, the pointer on it focuses that entry, and the entry picked is remembered.
     pub(super) add_tab_button: Option<Bounds<Pixels>>,
     /// `.add-tab-menu-entry-description` after the first entry's label.
-    pub(super) first_description: Option<&'static str>,
+    pub(super) first_description: Option<std::borrow::Cow<'static, str>>,
     /// commentNode.ts `REACTION_PICKER_MENU_CLASS`: a menu of emoji (review.css `.comment-reaction-picker-menu`).
     pub(super) reaction_picker: bool,
     /// A menu of the custom menu bar, whose hiding leaves the bar's focus (menubar.ts `onWillRun`, its blur).
@@ -191,16 +191,16 @@ impl Workbench {
     /// editorAddTabControl.ts's dropdown with `recentFirst` and `defaultEntry`: below the button, the first entry
     /// focused while the pointer is on it (`highlightDefault`), `description` after its label.
     #[allow(clippy::too_many_arguments, reason = "the entries, the description, the button, the anchor, the arguments")]
-    pub(super) fn show_add_tab_context_menu(&mut self, actions: Vec<MenuAction>, description: Option<&'static str>, button: Bounds<Pixels>, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_add_tab_context_menu(&mut self, actions: Vec<MenuAction>, description: Option<std::borrow::Cow<'static, str>>, button: Bounds<Pixels>, anchor: Bounds<Pixels>, args: Vec<Value>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_context_menu_actions(actions, &Default::default(), anchor, args, window, cx);
         let Some(menu) = self.context_menu.as_mut() else { return };
         menu.add_tab_button = Some(button);
-        menu.first_description = description;
         let level = &mut menu.levels[0];
         level.focused = Some(0);
-        if let Some(description) = description {
+        if let Some(description) = &description {
             level.width += text_width(description, window);
         }
+        menu.first_description = description;
     }
 
     /// review.css `.comment-reaction-picker-menu`: the emoji neither need a general menu's 160px nor room for checks
@@ -643,7 +643,7 @@ impl Workbench {
                     .when(menu.mnemonics, |label| label.child(super::menubar::underlined_mnemonic(title))),
             )
             // editorAddTabControl.css: `flex: 0 0 auto` at 0.7 opacity, right after the label's padding.
-            .children(menu.first_description.filter(|_| level == 0 && index == 0).map(|description| div().flex_none().opacity(0.7).child(description)))
+            .children(menu.first_description.clone().filter(|_| level == 0 && index == 0).map(|description| div().flex_none().opacity(0.7).child(description)))
             .child(trailing)
             .on_mouse_move(cx.listener(move |workbench, _, window, cx| {
                 if workbench.context_menu.as_ref().is_some_and(|menu| menu.levels.get(level).is_some_and(|open| open.focused != Some(index)) || menu.keyboard_navigation) {

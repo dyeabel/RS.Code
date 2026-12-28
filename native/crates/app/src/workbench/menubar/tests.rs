@@ -471,6 +471,13 @@ fn press_alt(cx: &mut gpui::VisualTestContext) {
 fn alt_arrows_and_mnemonics_drive_the_custom_menu_bar(cx: &mut TestAppContext) {
     let (workbench, cx) = workbench(None, cx);
     cx.run_until_parked();
+    // dom.ts ModifierKeyEmitter: a click cancels a lone Alt press.
+    cx.simulate_modifiers_change(gpui::Modifiers::alt());
+    cx.simulate_click(gpui::point(gpui::px(400.), gpui::px(300.)), gpui::Modifiers::alt());
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(menubar_state(&workbench, cx), (MenubarState::Visible, None, false));
+
     press_alt(cx);
     assert_eq!(menubar_state(&workbench, cx), (MenubarState::Focused, Some(0), true));
     cx.simulate_keystrokes("right");

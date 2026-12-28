@@ -148,6 +148,7 @@ pub(super) const RENAME_ENABLE_PREVIEW: EditorOption<bool> = EditorOption { key:
 pub(super) const RENDER_CONTROL_CHARACTERS: EditorOption<bool> = EditorOption { key: "editor.renderControlCharacters", validate: |value| boolean(value, true) };
 pub(super) const RENDER_WHITESPACE: EditorOption<&str> = EditorOption { key: "editor.renderWhitespace", validate: |value| string_set(value, "selection", &["none", "boundary", "selection", "trailing", "all"]) };
 pub(super) const ROUNDED_SELECTION: EditorOption<bool> = EditorOption { key: "editor.roundedSelection", validate: |value| boolean(value, true) };
+pub(super) const RULERS: EditorOption<Vec<Ruler>> = EditorOption { key: "editor.rulers", validate: rulers };
 pub(crate) const SCROLL_BEYOND_LAST_LINE: EditorOption<bool> = EditorOption { key: "editor.scrollBeyondLastLine", validate: |value| boolean(value, true) };
 pub(super) const SCROLL_ON_MIDDLE_CLICK: EditorOption<bool> = EditorOption { key: "editor.scrollOnMiddleClick", validate: |value| boolean(value, false) };
 /// `EditorScrollbar.validate`: clamped to 0 to 1000.
@@ -205,6 +206,27 @@ fn boolean(value: &Value, default: bool) -> bool {
         Value::String(text) => !text.is_empty() && text != "false",
         Value::Array(_) | Value::Object(_) => true,
     }
+}
+
+/// editorOptions.ts `IRulerOption`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Ruler {
+    pub column: usize,
+    /// Any CSS color; without one the ruler is `editorRuler.foreground`.
+    pub color: Option<String>,
+}
+
+/// `EditorRulers.validate`: columns or `{ column, color }`, sorted by column.
+fn rulers(value: &Value) -> Vec<Ruler> {
+    let column = |value: &Value| clamped_int(value, 0, 0, 10000);
+    let ruler = |value: &Value| match value {
+        Value::Number(_) => Some(Ruler { column: column(value), color: None }),
+        Value::Object(ruler) => Some(Ruler { column: column(ruler.get("column").unwrap_or(&Value::Null)), color: ruler.get("color").and_then(Value::as_str).map(str::to_owned) }),
+        _ => None,
+    };
+    let mut rulers: Vec<Ruler> = value.as_array().map_or_else(Vec::new, |values| values.iter().filter_map(ruler).collect());
+    rulers.sort_by_key(|ruler| ruler.column);
+    rulers
 }
 
 /// editorOptions.ts `clampedInt`: a string is `parseInt`, a number is clamped then truncated.

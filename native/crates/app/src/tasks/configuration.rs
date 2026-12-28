@@ -104,7 +104,7 @@ impl Task {
         };
         Some(Task {
             id,
-            label: format!("{}: {name}", source["label"].as_str().unwrap_or_default()),
+            label: crate::nls::localize_args("vs/workbench/api/browser/mainThreadTask#task.label", "{0}: {1}", &[source["label"].as_str().unwrap_or_default(), name]),
             name: name.to_owned(),
             definition: identifier,
             execution: Some(execution),

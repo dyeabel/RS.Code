@@ -1191,8 +1191,9 @@ impl OpenEditor {
             return;
         }
         let mut element = SingleModelEditStackElement::new(Self::undo_resource(&service, key, &uri, &scheme, path), alternative_before, eol_before, selections_before);
+        element.typing = true;
         element.append(edits, eol, version_id, self.selections.clone());
-        service.push(super::edit_stack::TYPING_LABEL.into(), vec![element.resource()], 0, 0, false, UndoElement::Model(element));
+        service.push(super::edit_stack::typing_label().into_owned(), vec![element.resource()], 0, 0, false, UndoElement::Model(element));
     }
 
     /// The resource of the stack's last element when it is this model's, so the elements of a typing session share one.

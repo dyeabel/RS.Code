@@ -441,7 +441,7 @@ impl Workbench {
     /// (`GLASS_BUTTON_BAR`), so Tab focuses it, Enter and Space press it, and the `glass.showMenu` command opens the
     /// same menu from the keyboard.
     fn glass_button(&self, foreground: Rgba, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label = crate::nls::localize_key(None, "Glass Transparency and Blur").into_owned();
+        let label = crate::nls::localize_args("rscode/workbench/glass#button", "Glass Transparency and Blur", &[]);
         let button = div()
             .id("glass-settings")
             .debug_selector(|| "glass-settings".into())

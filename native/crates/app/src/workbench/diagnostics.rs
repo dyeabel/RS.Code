@@ -347,7 +347,7 @@ fn markers_tooltip(stats: MarkerStatistics) -> String {
 /// `packNumber`.
 fn pack_number(count: usize) -> String {
     match count {
-        10000.. => "10K+".into(),
+        10000.. => crate::nls::localize_key(Some("vs/workbench/contrib/markers/browser/markers.contribution#manyProblems"), "10K+").into_owned(),
         1000.. => format!("{}K", count.to_string().chars().next().unwrap_or('0')),
         _ => count.to_string(),
     }

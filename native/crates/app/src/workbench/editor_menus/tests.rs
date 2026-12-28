@@ -395,7 +395,7 @@ fn the_floating_menu_shows_contributed_editor_content_items(cx: &mut TestAppCont
     };
     workbench.update(cx, |workbench, _| workbench.menus.extend(crate::menus::extension_menus(&[extension])));
     let commands = workbench.update_in(cx, |workbench, window, _| {
-        workbench.floating_menu_actions(workbench.editors.active().unwrap(), window).into_iter().map(|action| action.command).collect::<Vec<_>>()
+        workbench.floating_menu_actions(workbench.editors.active().unwrap(), &workbench.key_context(window)).into_iter().map(|action| action.command).collect::<Vec<_>>()
     });
     assert_eq!(commands, ["content.txt"]);
     std::fs::remove_dir_all(dir).unwrap();

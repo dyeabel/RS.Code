@@ -368,7 +368,7 @@ impl Workbench {
                 let mut item = Item { description: Some(description), ..label_item(&label) };
                 // Files of the same name show their source and path.
                 if let Some(source) = file.data.first().map(|snippet| snippet.source.clone()) {
-                    let detail = format!("({source}) {}", crate::quick_input::path_label(location, workspace.as_ref()));
+                    let detail = crate::nls::localize_args("vs/workbench/contrib/snippets/browser/commands/configureSnippets#detail.label", "({0}) {1}", &[&source, &crate::quick_input::path_label(location, workspace.as_ref())]);
                     if let Some((index, other_detail)) = global_details.get(&label) {
                         item.detail = Some(detail.clone());
                         existing[*index].0.detail = Some(other_detail.clone());
@@ -417,9 +417,9 @@ impl Workbench {
         }
         rows.extend(existing.into_iter().map(|(item, pick)| (Some(item), Some(pick))));
         rows.push((None, Some(ConfigurePick::New(PathBuf::new(), crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.global.sep"), "New Snippets").into_owned()))));
-        rows.push((Some(label_item(&crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.global"), "New Global Snippets file..."))), Some(ConfigurePick::New(user_folder.clone(), "global".into()))));
+        rows.push((Some(label_item(&crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.global"), "New Global Snippets file..."))), Some(ConfigurePick::New(user_folder.clone(), crate::nls::localize_key(Some("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.global_scope"), "global").into_owned()))));
         for (name, path) in folders {
-            rows.push((Some(label_item(&crate::nls::localize_args("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.folder", "New Snippets file for '{0}'...", &[&name]))), Some(ConfigurePick::New(path.join(".vscode"), format!("{name} workspace")))));
+            rows.push((Some(label_item(&crate::nls::localize_args("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.folder", "New Snippets file for '{0}'...", &[&name]))), Some(ConfigurePick::New(path.join(".vscode"), crate::nls::localize_args("vs/workbench/contrib/snippets/browser/commands/configureSnippets#new.workspace_scope", "{0} workspace", &[&name])))));
         }
         rows.extend(future.into_iter().map(|(item, pick)| (Some(item), Some(pick))));
         let mut entries = Vec::new();
@@ -448,7 +448,7 @@ impl Workbench {
                     if !path.exists() {
                         let _ = std::fs::create_dir_all(path.parent().expect("in the snippets folder"));
                         if let Err(error) = std::fs::write(&path, language_snippets_template(&label)) {
-                            return workbench.notify_error(format!("Unable to write '{}': {error}", path.display()));
+                            return workbench.notify_error(crate::nls::localize_args("rscode/workbench/errors#write", "Unable to write '{0}': {1}", &[&path.to_string_lossy(), &error.to_string()]));
                         }
                     }
                     workbench.open_snippets_file(path, window, cx);
@@ -492,7 +492,7 @@ impl Workbench {
                 self.hide_quick_input_by_id(id, window, cx);
                 let path = snippet_file_path(&folder, &value);
                 if let Err(error) = std::fs::write(&path, global_snippets_template(&scope)) {
-                    return self.notify_error(format!("Unable to write '{}': {error}", path.display()));
+                    return self.notify_error(crate::nls::localize_args("rscode/workbench/errors#write", "Unable to write '{0}': {1}", &[&path.to_string_lossy(), &error.to_string()]));
                 }
                 self.open_snippets_file(path, window, cx);
             }

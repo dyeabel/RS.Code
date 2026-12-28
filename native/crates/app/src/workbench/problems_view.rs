@@ -836,7 +836,7 @@ impl Workbench {
         let selected = |row: Row| self.problems.selection.contains(&row);
         let is_focus = |row: &Row| self.problems.selected.as_ref() == Some(row);
         // listView.ts renders only the rows in view: one built per marker made a frame of 3000 markers take 27 ms.
-        let view = self.list_view_range("problems-tree", window);
+        let view = self.list_view_range("problems-tree", f32::from(window.viewport_size().height));
         let mut top = 0.;
         let mut in_view = |height: f32| {
             let shown = top + height > view.start && top < view.end;

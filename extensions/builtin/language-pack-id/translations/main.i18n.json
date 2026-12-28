@@ -7,6 +7,174 @@
 	],
 	"version": "1.0.0",
 	"contents": {
+		"rscode/configuration": {
+			"extensions.stores": "RSCode: toko ekstensi, yang dicari bersama dan ditanyai tentang suatu ekstensi dalam urutan ini. Ekstensi yang terinstal hanya diperbarui dari toko asalnya. Toko produk tercantum secara default: entri dengan `id` salah satunya hanya mengubah bidang yang disebutkan, dan `\"enabled\": false` menonaktifkannya. Entri lain menambahkan toko serta memerlukan `type` dan `url`. Gunakan **Pindahkan ke Atas** dan **Pindahkan ke Bawah** di **Ekstensi: Kelola Toko...** untuk mengatur prioritas. Toko aktif pertama yang memiliki ekstensi yang diminta akan digunakan. Toko produk yang tidak ada dalam daftar ini berada di urutan pertama.",
+			"window.appIcon": "RSCode: tampilan ikon Dock. Ikon mengikuti tampilan terang atau gelap sistem; Finder dan Launchpad tetap memakai ikon default.",
+			"window.appIcon.bars": "Tiga bilah gradien miring, menjorok seperti baris kode, di atas latar belakang hitam.",
+			"window.appIcon.barsCream": "Tiga bilah di atas latar belakang krem, hitam dalam mode gelap.",
+			"window.appIcon.default": "Ikon RSCode: kursor blok miring dengan dua mata di atas latar belakang oranye.",
+			"window.glass.blur": "RSCode: **kekuatan keburaman** KWin (Pengaturan Sistem → Efek Desktop → Buram, `1` hingga `15`) saat tema kaca aktif. Nilai lebih rendah berarti lebih sedikit buram; `0` tidak mengubah pengaturan desktop. Nilai desktop sendiri kembali saat penimpaan berakhir. Hanya KDE Plasma.",
+			"window.glass.opacity": "RSCode: persentase transparansi tema kaca yang dipertahankan jendela. `100` mempertahankan warna tema; nilai lebih rendah membuat desktop di balik keburaman lebih terlihat. Hanya memengaruhi tema dengan `modernUI.shellBackground` yang tembus cahaya."
+		},
+		"rscode/editor/comment": {
+			"blockCommentLines": "Alihkan Komentar Blok di Sekitar Baris"
+		},
+		"rscode/update": {
+			"downloadCanceled": "Unduhan dibatalkan",
+			"downloadFailed": "Tidak dapat mengunduh pembaruan: {0}",
+			"extractFailed": "Tidak dapat mengekstrak pembaruan",
+			"feedNoHash": "Umpan pembaruan tidak memiliki hash SHA-256",
+			"feedNotJson": "Umpan pembaruan bukan JSON",
+			"hashMismatch": "SHA-256 pembaruan {0} tidak sama dengan milik umpan {1}",
+			"installedNotSigned": "{0} tidak ditandatangani dengan Developer ID, sehingga pembaruan tidak dapat diverifikasi",
+			"noIdentifier": "codesign tidak menampilkan Identifier",
+			"noRequirement": "codesign tidak menampilkan persyaratan yang ditetapkan (designated requirement)",
+			"noStatus": "curl tidak menulis status",
+			"noTeamId": "tanpa Team ID",
+			"notSigned": "{0} tidak ditandatangani",
+			"readOnlyVolume": "Tidak dapat memperbarui saat berjalan di volume baca-saja. Aplikasi berada di volume baca-saja. Pindahkan aplikasi dan coba lagi. Di macOS Sierra atau yang lebih baru, Anda perlu memindahkan aplikasi keluar dari direktori Unduhan. Lihat {0} untuk informasi selengkapnya.",
+			"releaseInvalid": "Nomor rilis pembaruan {0} bukan bilangan bulat non-negatif",
+			"serverStatus": "Server mengembalikan {0}",
+			"signatureInvalid": "Tanda tangan kode pembaruan tidak valid atau tidak memenuhi {0}",
+			"signedByAnother": "Pembaruan ditandatangani sebagai {0} ({1}), bukan sebagai {2} ({3})",
+			"urlNotHttps": "URL pembaruan harus menggunakan https: {0}",
+			"versionInvalid": "Versi pembaruan {0} bukan versi semantik",
+			"zipNotOneApp": "File zip pembaruan tidak berisi tepat satu bundel aplikasi"
+		},
+		"rscode/workbench/addGitignore": {
+			"append": "Tambahkan",
+			"appendDetail": "Tambahkan ke file .gitignore yang ada",
+			"appended": "{0} ditambahkan ke .gitignore yang ada di root proyek",
+			"command": "Tambahkan Gitignore",
+			"created": "File .gitignore dibuat di root proyek berdasarkan {0}",
+			"downloadFailed": "Gagal mengunduh templat .gitignore dengan kode status {0}",
+			"noFolder": "Tidak ada ruang kerja/direktori yang terbuka",
+			"notOnDisk": "{0} bukan folder di disk ini",
+			"overwrite": "Timpa",
+			"overwriteDetail": "Timpa file .gitignore yang ada",
+			"selectTemplate": "Pilih templat .gitignore",
+			"symbolicLink": "{0} adalah tautan simbolis, yang tidak dibaca Git",
+			"write": "menulis {0}"
+		},
+		"rscode/workbench/errors": {
+			"createLocalHistoryEntry": "Tidak dapat membuat entri riwayat lokal untuk '{0}' ({1})",
+			"customEditorCanceled": "Aktivasi editor kustom dibatalkan",
+			"deleteLocalHistory": "Tidak dapat menghapus riwayat lokal ({0})",
+			"externalTerminal": "Tidak dapat membuka '{0}' di terminal eksternal: {1}",
+			"notLaunchJson": "Target bukan launch.json milik folder ruang kerja.",
+			"onlyDiskFiles": "Tidak dapat membuka '{0}': hanya file di disk yang dibuka bersama folder",
+			"openEditor": "Tidak dapat membuka editor",
+			"openFolderFirst": "Buka folder atau ruang kerja terlebih dahulu.",
+			"openFolderToDebug": "Buka folder atau ruang kerja untuk mengonfigurasi debugging.",
+			"replacedEditorClosed": "Editor yang akan diganti telah ditutup",
+			"sourceEditorClosed": "Editor sumber telah ditutup",
+			"sourceGroupLocked": "Grup editor sumber terkunci",
+			"untitledWorkspace": "Tidak dapat membuka ruang kerja tanpa judul tanpa folder data pengguna",
+			"write": "Tidak dapat menulis '{0}': {1}"
+		},
+		"rscode/workbench/extensions": {
+			"authors": "Penulis",
+			"couldNotConnect": "{0}: tidak dapat terhubung.",
+			"hostNotRunning": "Host ekstensi tidak berjalan.",
+			"invalidGalleryId": "Galeri mengirim ID atau versi ekstensi yang tidak valid: '{0}'.",
+			"languageServers": "Server Bahasa",
+			"manyUpdates": "{0} ekstensi memiliki pembaruan yang tersedia.",
+			"noStoreForInstall": "Ekstensi '{0}' tidak dapat diinstal karena tidak ada toko ekstensi yang diaktifkan. Aktifkan salah satu di Ekstensi: Kelola Toko...",
+			"noStores": "Tidak ada toko yang diaktifkan.",
+			"notAvailable": "Tidak tersedia di RSCode: {0}",
+			"oneUpdate": "1 ekstensi memiliki pembaruan yang tersedia.",
+			"profileNotInstalled": "Ekstensi profil yang tidak terinstal:\n{0}",
+			"publisherOnRegistry": "{0} di {1}",
+			"recommends": "RSCode merekomendasikan ekstensi '{0}' dari '{1}'.",
+			"registryChanged": "Registri berubah saat menginstal. Pilih ekstensi lagi.",
+			"signaturesOff": "Toko '{0}' tidak lagi memeriksa tanda tangan: ekstensinya diinstal tanpa pemeriksaan tanda tangan.",
+			"signedCatalog": "Registri '{0}' menandatangani katalog. Tinjau penerbit secara terpisah.",
+			"sourceChanged": "Sumber '{0}' berubah atau dinonaktifkan.",
+			"store": "Toko",
+			"storeDisabled": "{0} (dinonaktifkan)",
+			"storeIsDisabled": "Ekstensi '{0}' tidak dapat diinstal karena tokonya '{1}' dinonaktifkan.",
+			"storeLink": "Tautan {0}: {1}",
+			"storeRemoved": "dihapus",
+			"storeWasRemoved": "Ekstensi '{0}' tidak dapat diinstal karena tokonya '{1}' telah dihapus.",
+			"trustForWasm": "Percayai ruang kerja untuk menjalankan perintah WebAssembly.",
+			"trustForZed": "Percayai ruang kerja untuk memulai server bahasa dan adaptor debug Zed.",
+			"zedNoCode": "'{0}' tidak memiliki kode",
+			"zedNotRunning": "'{0}' bukan ekstensi Zed yang sedang berjalan"
+		},
+		"rscode/workbench/fileDialog": {
+			"format": "Format:"
+		},
+		"rscode/workbench/glass": {
+			"blur": "Buram",
+			"button": "Transparansi dan Keburaman Kaca",
+			"lessBlur": "Kurangi Keburaman",
+			"lessTransparent": "Kurangi Transparansi",
+			"moreBlur": "Tambah Keburaman",
+			"moreTransparent": "Tambah Transparansi",
+			"opacity": "Opasitas",
+			"settings": "Pengaturan Kaca..."
+		},
+		"rscode/workbench/manageStores": {
+			"addStore": "Tambahkan Toko",
+			"addStoreButton": "Tambahkan Toko...",
+			"confirmAdd": "Ekstensi dari '{0}' berjalan dengan hak pengguna Anda. Hanya tambahkan toko yang Anda percayai.",
+			"confirmRemove": "Hapus toko '{0}'?",
+			"invalidKey": "Masukkan kunci publik heksadesimal 32 byte.",
+			"invalidUrl": "Ketik URL https, atau URL http di localhost.",
+			"keyPlaceholder": "64 digit heksadesimal",
+			"keyPrompt": "Masukkan Kunci Publik Ed25519 dari Sumber Independen",
+			"listChanged": "Daftar toko berubah. Tambahkan toko lagi.",
+			"manageStores": "Kelola Toko...",
+			"moveDown": "Pindahkan ke Bawah",
+			"moveUp": "Pindahkan ke Atas",
+			"namePrompt": "Nama yang ditampilkan tampilan Ekstensi untuk toko",
+			"nameQuote": "Nama toko tidak boleh berisi '\"'.",
+			"nameRequired": "Ketik nama untuk toko.",
+			"nameTaken": "Toko bernama '{0}' sudah ada.",
+			"noAnswer": "Tidak ada toko ekstensi yang menjawab di URL ini.",
+			"placeholder": "Prioritas tertinggi lebih dulu · {0} untuk Menambahkan Toko",
+			"policyLock": "Toko ekstensi diatur oleh kebijakan organisasi Anda dan tidak dapat diubah.",
+			"publicKeyDetail": "{0}\nKunci publik: {1}\nTanda tangan registri memverifikasi paket. Tinjau setiap penerbit secara terpisah.",
+			"registryNotVerified": "Tidak dapat memverifikasi registri ini atau ID-nya sudah digunakan.",
+			"removeManyDetail": "{0} ekstensi profil ini yang diinstal dari toko tersebut tetap terinstal dan tidak akan diperbarui.",
+			"removeOneDetail": "1 ekstensi profil ini yang diinstal dari toko tersebut tetap terinstal dan tidak akan diperbarui.",
+			"removeStore": "Hapus Toko",
+			"serviceUrlLock": "Toko ekstensi diatur oleh {0} dan tidak dapat diubah di sini.",
+			"title": "Kelola Toko",
+			"unsignedDetail": "Toko ini tidak menandatangani ekstensinya: ekstensi diinstal tanpa pemeriksaan tanda tangan, sehingga paket yang diubah di perjalanan atau di toko terinstal tanpa disadari.",
+			"urlPrompt": "Masukkan URL toko atau URL index.json yang ditandatangani",
+			"urlTaken": "Toko '{0}' memiliki URL ini."
+		},
+		"rscode/workbench/settingsImport": {
+			"command": "Impor dari VS Code (Stable atau Insiders), Cursor atau VSCodium...",
+			"copyFailed": "{0} Gagal menyalinnya dari {1}: {2}",
+			"done": "Diimpor dari {0}: {1} pengaturan, {2} pintasan papan ketik, {3} file snippet, {4} entri status UI, {5} entri yang baru dibuka; menginstal {6} ekstensi dari Open VSX, atau jika tidak ada, dari folder ekstensi {0}.",
+			"import": "Impor",
+			"noSource": "Tidak ditemukan data pengguna VS Code (Stable atau Insiders), Cursor atau VSCodium.",
+			"notInstalled": "Ekstensi dari {0} yang tidak terinstal:\n{1}",
+			"notNow": "Jangan Sekarang",
+			"nothing": "{0} tidak memiliki apa pun untuk diimpor.",
+			"offer": "Impor pengaturan, pintasan papan ketik, snippet, dan ekstensi dari VS Code (Stable atau Insiders), Cursor atau VSCodium?",
+			"recentlyOpened": "Baru Dibuka",
+			"selectContents": "Pilih yang akan diimpor ke profil saat ini",
+			"selectSource": "Pilih editor asal impor",
+			"title": "Impor dari {0}"
+		},
+		"rscode/workbench/testing": {
+			"moreTests": "{0} +{1} lainnya",
+			"testRun": "Proses Pengujian"
+		},
+		"rscode/workbench/textFiles": {
+			"couldNotSave": "Tidak dapat menyimpan '{0}'. {1}",
+			"destinationChanged": "Tujuan berubah di disk.",
+			"destinationNotWritable": "Tujuan tidak dapat ditulisi.",
+			"destinationUnavailable": "Tidak dapat menyimpan '{0}' dengan aman saat menutup. Tujuan sedang terbuka, baca-saja, atau telah berubah. Coba Simpan Sebagai atau pilih tujuan lain.",
+			"draftSaving": "Draf ini sedang disimpan.",
+			"sourceActionStopped": "Simpan Sebagai dihentikan karena tindakan sumber tidak dapat diterapkan dengan aman ke draf ini."
+		},
+		"vs/base/browser/ui/button/button": {
+			"button dropdown more actions": "Tindakan Lainnya..."
+		},
 		"vs/base/browser/ui/dialog/dialog": {
 			"dialogClose": "Tutup Dialog"
 		},
@@ -19,6 +187,8 @@
 			"label.preserveCaseToggle": "Pertahankan Huruf Besar/Kecil"
 		},
 		"vs/base/browser/ui/icons/iconSelectBox": {
+			"iconSelect.iconName": "Nama ikon: {0}",
+			"iconSelect.noResults": "Tidak ada hasil",
 			"iconSelect.placeholder": "Cari ikon",
 			"iconSelect.search": "Cari ikon"
 		},
@@ -26,11 +196,17 @@
 			"history.inputbox.hint.suffix.inparens": " ({0} untuk riwayat)",
 			"history.inputbox.hint.suffix.noparens": " atau {0} untuk riwayat"
 		},
+		"vs/base/browser/ui/menu/menubar": {
+			"mAppMenu": "Menu Aplikasi",
+			"mMore": "Lainnya"
+		},
 		"vs/base/browser/ui/toolbar/toolbar": {
 			"moreActions": "Tindakan Lainnya..."
 		},
 		"vs/base/browser/ui/tree/abstractTree": {
-			"not found": "Tidak ada hasil yang ditemukan."
+			"not found": "Tidak ada hasil yang ditemukan.",
+			"type to filter": "Ketik untuk memfilter",
+			"type to search": "Ketik untuk mencari"
 		},
 		"vs/base/common/date": {
 			"date.fromNow.days.plural": "{0} hari",
@@ -98,6 +274,20 @@
 			"error.moreErrors": "{0} ({1} kesalahan secara total)",
 			"nodeExceptionMessage": "Terjadi kesalahan sistem ({0})",
 			"stackTrace.format": "{0}: {1}"
+		},
+		"vs/base/common/keybindingLabels": {
+			"altKey": "Alt",
+			"altKey.long": "Alt",
+			"cmdKey.long": "Command",
+			"ctrlKey": "Ctrl",
+			"ctrlKey.long": "Control",
+			"optKey.long": "Option",
+			"shiftKey": "Shift",
+			"shiftKey.long": "Shift",
+			"superKey": "Super",
+			"superKey.long": "Super",
+			"windowsKey": "Windows",
+			"windowsKey.long": "Windows"
 		},
 		"vs/code/electron-main/app": {
 			"cancel": "&&Tidak",
@@ -660,6 +850,12 @@
 			"TypeParameter": "parameter tipe",
 			"Variable": "variabel"
 		},
+		"vs/editor/common/languages/modesRegistry": {
+			"plainText.alias": "Teks Biasa"
+		},
+		"vs/editor/common/model/editStack": {
+			"edit": "Mengetik"
+		},
 		"vs/editor/common/standaloneStrings": {
 			"acceptSuggestAction": "Terima saran{0} untuk menerima saran yang sedang dipilih.",
 			"announceCursorPosition": "Jalankan perintah: Umumkan Posisi Kursor{0} untuk mendengar baris dan kolom saat ini.",
@@ -1079,7 +1275,9 @@
 			"links.navigate.kb.alt.mac": "option + klik",
 			"links.navigate.kb.meta.mac": "cmd + klik",
 			"missing.url": "Gagal membuka tautan ini karena targetnya tidak ada.",
-			"tooltip.explanation": "Jalankan perintah {0}"
+			"tooltip.explanation": "Jalankan perintah {0}",
+			"links.navigate.kb.alt": "alt + klik",
+			"links.navigate.kb.meta": "ctrl + klik"
 		},
 		"vs/editor/contrib/multicursor/browser/multicursor": {
 			"addSelectionToNextFindMatch": "Tambahkan Seleksi ke Kecocokan Pencarian Berikutnya",
@@ -1103,6 +1301,9 @@
 			"mutlicursor.insertAtEndOfEachLineSelected": "Tambahkan Kursor ke Akhir Baris",
 			"mutlicursor.insertBelow": "Tambahkan Kursor di Bawah",
 			"selectAllOccurrencesOfFindMatch": "Pilih Semua Kemunculan Kecocokan Pencarian"
+		},
+		"vs/editor/contrib/parameterHints/browser/parameterHintsWidget": {
+			"hint": "{0}, petunjuk"
 		},
 		"vs/editor/contrib/peekView/browser/peekView": {
 			"label.close": "Tutup"
@@ -1306,11 +1507,19 @@
 			"test": "Uji",
 			"view": "Tampilan"
 		},
+		"vs/platform/actions/browser/menuEntryActionViewItem": {
+			"content": "{0} ({1})"
+		},
+		"vs/platform/actions/browser/toolbar": {
+			"hide": "Sembunyikan",
+			"resetThisMenu": "Atur Ulang Menu"
+		},
 		"vs/platform/actions/common/menuResetAction": {
 			"title": "Atur Ulang Semua Menu"
 		},
 		"vs/platform/actions/common/menuService": {
-			"configure keybinding": "Konfigurasikan Pengikatan Tombol"
+			"configure keybinding": "Konfigurasikan Pengikatan Tombol",
+			"hide.label": "Sembunyikan '{0}'"
 		},
 		"vs/platform/chat/common/sessionArchiveActions": {
 			"chatSession.markAllAsDone": "Tandai Semua sebagai Selesai"
@@ -1398,7 +1607,8 @@
 		"vs/platform/keybinding/common/abstractKeybindingService": {
 			"first.chord": "({0}) ditekan. Menunggu tombol kedua dari chord...",
 			"missing.chord": "Kombinasi tombol ({0}, {1}) bukan perintah.",
-			"next.chord": "({0}) ditekan. Menunggu tombol berikutnya dari chord..."
+			"next.chord": "({0}) ditekan. Menunggu tombol berikutnya dari chord...",
+			"keybindingLabel": "{0} ({1})"
 		},
 		"vs/platform/keyboardLayout/common/keyboardConfig": {
 			"dispatch": "Mengatur logika pengiriman penekanan tombol untuk menggunakan `code` (disarankan) atau `keyCode`.",
@@ -1633,7 +1843,8 @@
 			"confirmClearRecentsMessage": "Apakah Anda ingin menghapus semua berkas dan ruang kerja yang baru dibuka?"
 		},
 		"vs/workbench/api/browser/mainThreadCustomEditors": {
-			"vetoExtHostRestart": "Editor yang disediakan ekstensi untuk '{0}' masih terbuka dan akan tertutup jika tidak."
+			"vetoExtHostRestart": "Editor yang disediakan ekstensi untuk '{0}' masih terbuka dan akan tertutup jika tidak.",
+			"defaultEditLabel": "Edit"
 		},
 		"vs/workbench/api/browser/mainThreadExtensionService": {
 			"disabledDep": "Tidak dapat mengaktifkan ekstensi '{0}' karena bergantung pada ekstensi '{1}' yang dinonaktifkan. Apakah Anda ingin mengaktifkan ekstensi tersebut dan memuat ulang jendela?",
@@ -1680,6 +1891,9 @@
 		},
 		"vs/workbench/api/browser/mainThreadProgress": {
 			"manageExtension": "Kelola Ekstensi"
+		},
+		"vs/workbench/api/browser/mainThreadTask": {
+			"task.label": "{0}: {1}"
 		},
 		"vs/workbench/api/browser/mainThreadUriOpeners": {
 			"openerFailedMessage": "Tidak dapat membuka uri dengan '{0}': {1}",
@@ -1865,7 +2079,10 @@
 			"toggleStatusbar": "Alihkan Visibilitas Bilah Status",
 			"toggleVisibility": "Visibilitas",
 			"top": "Atas",
-			"zenMode": "Mode Zen"
+			"zenMode": "Mode Zen",
+			"miMenuBar": "Bilah &&Menu",
+			"miMenuBarNoMnemonic": "Bilah Menu",
+			"toggleMenuBar": "Alihkan Bilah Menu"
 		},
 		"vs/workbench/browser/actions/layoutDensityActions": {
 			"layoutDensityCompact": "Ringkas",
@@ -1953,6 +2170,9 @@
 			"name": "Nama",
 			"resetToDefault": "Atur ulang ke default"
 		},
+		"vs/workbench/browser/download": {
+			"downloadFile.title": "Unduh"
+		},
 		"vs/workbench/browser/parts/activitybar/activitybarPart": {
 			"activity bar position": "Posisi Bilah Aktivitas",
 			"activity bar size": "Ukuran Bilah Aktivitas",
@@ -1969,7 +2189,9 @@
 			"positionActivityBarBottom": "Pindahkan Bilah Aktivitas ke Bawah",
 			"positionActivityBarDefault": "Pindahkan Bilah Aktivitas ke Sisi",
 			"positionActivityBarTop": "Pindahkan Bilah Aktivitas ke Atas",
-			"previousSideBarView": "Tampilan Bilah Sisi Utama Sebelumnya"
+			"previousSideBarView": "Tampilan Bilah Sisi Utama Sebelumnya",
+			"hideMenu": "Sembunyikan Menu",
+			"menu": "Menu"
 		},
 		"vs/workbench/browser/parts/auxiliarybar/auxiliaryBarActions": {
 			"closeSecondarySideBar": "Sembunyikan Bilah Sisi Sekunder",
@@ -2329,7 +2551,8 @@
 			"unpinEditor": "Lepas Sematan Editor"
 		},
 		"vs/workbench/browser/parts/editor/editorAddTabControl": {
-			"addTab": "Tambahkan Tab"
+			"addTab": "Tambahkan Tab",
+			"addTabRecentlyUsed": "baru digunakan"
 		},
 		"vs/workbench/browser/parts/editor/editorCommands": {
 			"closeModalEditor": "Tutup Editor Modal",
@@ -2458,7 +2681,8 @@
 			"editorType.openToSide": "{0} (Buka ke Samping)",
 			"editorType.setDefault": "Atur Default untuk '{0}'",
 			"editorType.setDefaultDiff": "Atur Default (Hanya Diff) untuk '{0}'",
-			"textDiffEditor": "Editor Diff Teks"
+			"textDiffEditor": "Editor Diff Teks",
+			"editorType.labelWithSource": "{0} - {1}"
 		},
 		"vs/workbench/browser/parts/globalCompositeBar": {
 			"accounts": "Akun",
@@ -2649,9 +2873,6 @@
 			"alwaysShowEditorActions": "Mengontrol apakah selalu menampilkan tindakan editor, bahkan saat grup editor tidak aktif.",
 			"appName": "`${appName}`: misalnya VS Code.",
 			"appearanceCustomization.enabled": "Mengontrol apakah grup sesi dan terminal menggunakan kontrol kustomisasi warna dan ikon gabungan, sebagai pengganti pemilih warna dan ikon terpisah.",
-			"appearanceCustomization.layout": "Mengatur cara mengubah warna dan ikon di menu konteks grup sesi dan terminal.",
-			"appearanceCustomization.layout.combined": "Menu konteks menampilkan satu pilihan Tampilan untuk mengubah warna sekaligus ikon.",
-			"appearanceCustomization.layout.separate": "Menu konteks menampilkan pilihan terpisah untuk Ubah Warna dan Ubah Ikon.",
 			"browser": "Konfigurasikan browser yang digunakan untuk membuka tautan http atau https secara eksternal. Ini bisa berupa nama browser (`edge`, `chrome`, `firefox`) atau jalur absolut ke executable browser. Akan menggunakan default sistem jika tidak diatur.",
 			"centeredLayoutAutoResize": "Mengontrol apakah tata letak terpusat harus otomatis mengubah ukuran ke lebar maksimum saat lebih dari satu grup terbuka. Setelah hanya satu grup yang terbuka, ukurannya akan kembali ke lebar terpusat semula.",
 			"centeredLayoutDynamicWidth": "Mengontrol apakah tata letak terpusat mencoba mempertahankan lebar yang konstan saat jendela diubah ukurannya.",
@@ -2867,7 +3088,14 @@
 			"workbench.secondarySideBar.defaultVisibility.visible": "Bilah sisi sekunder terlihat secara bawaan.",
 			"workbench.secondarySideBar.defaultVisibility.visibleInWorkspace": "Bilah sisi sekunder terlihat secara bawaan jika ruang kerja dibuka.",
 			"workbench.view.showQuietly": "Jika ekstensi meminta tampilan tersembunyi untuk ditampilkan, tampilkan indikator bilah status yang bisa diklik sebagai gantinya.",
-			"wrapTabs": "Mengontrol apakah tab harus dilipat ke beberapa baris saat melebihi ruang yang tersedia atau apakah bilah gulir yang muncul sebagai gantinya. Nilai ini diabaikan ketika {0} tidak diatur ke '{1}'."
+			"wrapTabs": "Mengontrol apakah tab harus dilipat ke beberapa baris saat melebihi ruang yang tersedia atau apakah bilah gulir yang muncul sebagai gantinya. Nilai ini diabaikan ketika {0} tidak diatur ke '{1}'.",
+			"menuBarVisibility": "Mengontrol visibilitas bilah menu. Pengaturan 'toggle' berarti bilah menu disembunyikan dan satu kali penekanan tombol Alt akan menampilkannya. Pengaturan 'compact' akan memindahkan menu ke bilah sisi.",
+			"window.menuBarVisibility.classic": "Menu ditampilkan di bagian atas jendela dan hanya disembunyikan dalam mode layar penuh.",
+			"window.menuBarVisibility.compact": "Menu ditampilkan sebagai tombol ringkas di bilah sisi. Nilai ini diabaikan jika {0} adalah {1} dan {2} adalah {3} atau {4}.",
+			"window.menuBarVisibility.hidden": "Menu selalu disembunyikan.",
+			"window.menuBarVisibility.toggle": "Menu disembunyikan tetapi dapat ditampilkan di bagian atas jendela melalui tombol Alt.",
+			"window.menuBarVisibility.visible": "Menu selalu terlihat di bagian atas jendela, bahkan dalam mode layar penuh.",
+			"openLinksInModalOnMiddleClick": "Mengontrol apakah klik tengah pada tautan di chat atau editor Markdown membuka target dalam overlay editor modal."
 		},
 		"vs/workbench/browser/workbench.zenMode.contribution": {
 			"miToggleZenMode": "Mode Zen",
@@ -2907,6 +3135,9 @@
 		"vs/workbench/common/editor": {
 			"configureEditorLargeFileConfirmation": "Konfigurasikan Batas",
 			"openLargeFile": "Tetap Buka"
+		},
+		"vs/workbench/common/editor/diffEditorInput": {
+			"sideBySideLabels": "{0} ↔ {1}"
 		},
 		"vs/workbench/contrib/accessibility/browser/accessibilityConfiguration": {
 			"accessibility.debugWatchVariableAnnouncements": "Mengontrol apakah perubahan variabel harus diumumkan di tampilan Watch debug.",
@@ -3540,7 +3771,8 @@
 			"announceCursorPosition": "Umumkan Posisi Kursor",
 			"announceCursorPosition.description": "Umumkan posisi kursor saat ini (baris dan kolom) melalui pembaca layar.",
 			"toggleScreenReaderMode": "Alihkan Mode Aksesibilitas Pembaca Layar",
-			"toggleScreenReaderModeDescription": "Mengalihkan mode yang dioptimalkan untuk penggunaan dengan pembaca layar, perangkat braille, dan teknologi bantu lainnya."
+			"toggleScreenReaderModeDescription": "Mengalihkan mode yang dioptimalkan untuk penggunaan dengan pembaca layar, perangkat braille, dan teknologi bantu lainnya.",
+			"screenReader.lineColPosition": "Baris {0}, Kolom {1}"
 		},
 		"vs/workbench/contrib/codeEditor/browser/dictation/editorDictation": {
 			"startDictation": "Mulai Dikte di Editor",
@@ -3575,7 +3807,8 @@
 			"placeholder.find": "Temukan"
 		},
 		"vs/workbench/contrib/codeEditor/browser/inspectEditorTokens/inspectEditorTokens": {
-			"inspectEditorTokens": "Pengembang: Periksa Token dan Cakupan Editor"
+			"inspectEditorTokens": "Pengembang: Periksa Token dan Cakupan Editor",
+			"inspectTMScopesWidget.loading": "Memuat..."
 		},
 		"vs/workbench/contrib/codeEditor/browser/inspectKeybindings": {
 			"workbench.action.inspectKeyMap": "Periksa Pemetaan Tombol",
@@ -3682,7 +3915,8 @@
 			"confirmOnCollapse.whenHasUnsubmittedComments": "Tampilkan dialog konfirmasi saat utas komentar dengan komentar yang belum dikirim diciutkan.",
 			"openComments": "Mengontrol kapan panel komentar harus dibuka.",
 			"reply": "Balas",
-			"useRelativeTime": "Menentukan apakah waktu relatif digunakan dalam stempel waktu komentar (mis. '1 hari yang lalu')."
+			"useRelativeTime": "Menentukan apakah waktu relatif digunakan dalam stempel waktu komentar (mis. '1 hari yang lalu').",
+			"totalUnresolvedComments": "{0} Komentar Belum Terselesaikan"
 		},
 		"vs/workbench/contrib/comments/browser/commentsAccessibility": {
 			"addCommentNoKb": "- Tambahkan Komentar pada Pilihan Saat Ini{0}.",
@@ -3724,7 +3958,8 @@
 			"commentsCountReply": "1 balasan",
 			"image": "Gambar",
 			"imageWithLabel": "Gambar: {0}",
-			"lastReplyFrom": "Balasan terakhir dari {0}"
+			"lastReplyFrom": "Balasan terakhir dari {0}",
+			"comments.view.title": "Komentar"
 		},
 		"vs/workbench/contrib/comments/browser/commentsView": {
 			"comments.filter.placeholder": "Filter (mis. teks, penulis)",
@@ -3743,6 +3978,9 @@
 			"comment.reactionLessThanTen": "{0}{1} bereaksi dengan {2}",
 			"comment.reactionMoreThanTen": "{0}{1} dan {2} lainnya bereaksi dengan {3}",
 			"comment.toggleableReaction": "Alihkan reaksi, "
+		},
+		"vs/workbench/contrib/customEditor/browser/customEditorDiffInput": {
+			"customEditorDiffLabel": "{0} - {1}"
 		},
 		"vs/workbench/contrib/customEditor/common/contributedCustomEditors": {
 			"builtinProviderDisplayName": "Bawaan"
@@ -4031,7 +4269,8 @@
 			"debugTypeNotSupported": "Tipe debug '{0}' yang dikonfigurasi tidak didukung.",
 			"launchJsonDoesNotExist": "'launch.json' tidak ada untuk folder ruang kerja yang diberikan.",
 			"nActiveSessions": "{0} sesi aktif",
-			"noConfigurationNameInWorkspace": "Tidak dapat menemukan konfigurasi peluncuran '{0}' di ruang kerja."
+			"noConfigurationNameInWorkspace": "Tidak dapat menemukan konfigurasi peluncuran '{0}' di ruang kerja.",
+			"installAdditionalDebuggers": "Instal Ekstensi {0}"
 		},
 		"vs/workbench/contrib/debug/browser/debugSession": {
 			"noDebugAdapter": "Tidak ada debugger yang tersedia, tidak dapat mengirim '{0}'"
@@ -4065,7 +4304,8 @@
 		"vs/workbench/contrib/debug/browser/debugViewlet": {
 			"miOpenConfigurations": "Buka &&Konfigurasi",
 			"openLaunchConfigDescription": "Membuka berkas yang digunakan untuk mengonfigurasi cara program Anda di-debug.",
-			"startAdditionalSession": "Mulai Sesi Tambahan"
+			"startAdditionalSession": "Mulai Sesi Tambahan",
+			"debugPanel": "Konsol Debug"
 		},
 		"vs/workbench/contrib/debug/browser/disassemblyView": {
 			"instructionNotAvailable": "Disassembly tidak tersedia."
@@ -4817,10 +5057,16 @@
 		},
 		"vs/workbench/contrib/imageCarousel/browser/imageCarousel.contribution": {
 			"folderReadError": "Tidak dapat membaca isi folder.",
-			"imageCarousel.explorerContextMenu.enabled": "Mengatur apakah opsi **Buka di Pratinjau Gambar** muncul di menu konteks Penjelajah.",
-			"imageCarouselConfigurationTitle": "Pratinjau Gambar",
 			"noImagesFound": "Tidak ada gambar dalam folder ini.",
-			"openImagesInCarousel": "Buka di Pratinjau Gambar"
+			"openImagesInCarousel": "Buka di Pratinjau Gambar",
+			"imageCarousel.explorerTitle": "Pratinjau Gambar"
+		},
+		"vs/workbench/contrib/imageCarousel/browser/imageCarouselEditor": {
+			"imageCarousel.downloadError": "Gagal mengunduh {0}: {1}"
+		},
+		"vs/workbench/contrib/imageCarousel/common/imageCarouselConfiguration": {
+			"imageCarousel.explorerContextMenu.enabled": "Mengatur apakah opsi **Buka di Pratinjau Gambar** muncul di menu konteks Penjelajah.",
+			"imageCarouselConfigurationTitle": "Pratinjau Gambar"
 		},
 		"vs/workbench/contrib/inlayHints/browser/inlayHintsAccessibilty": {
 			"read.title": "Baca Baris dengan Inlay Hints",
@@ -5000,7 +5246,8 @@
 			"totalErrors": "Kesalahan: {0}",
 			"totalInfos": "Info: {0}",
 			"totalProblems": "Total {0} masalah",
-			"totalWarnings": "Peringatan: {0}"
+			"totalWarnings": "Peringatan: {0}",
+			"manyProblems": "10K+"
 		},
 		"vs/workbench/contrib/markers/browser/markersFileDecorations": {
 			"markers.showOnFile": "Tampilkan Kesalahan & Peringatan pada berkas dan folder. Ditimpa oleh {0} saat dinonaktifkan.",
@@ -5141,6 +5388,13 @@
 			"diffAlgorithm.advancedExternal": "Menggunakan algoritma diff tingkat lanjut dari paket `@vscode/diff` eksternal (JavaScript murni).",
 			"diffAlgorithm.advancedWasm": "Menggunakan algoritma diff tingkat lanjut dari paket `@vscode/diff` eksternal (WebAssembly).",
 			"diffAlgorithm.legacy": "Menggunakan algoritma diff warisan."
+		},
+		"vs/workbench/contrib/mergeEditor/browser/mergeEditorAccessibilityHelp": {
+			"msg1": "Anda berada di editor gabungan.",
+			"msg2": "Bernavigasi di antara konflik penggabungan menggunakan perintah Buka Konflik Berikutnya yang Belum Ditangani{0} dan Buka Konflik Sebelumnya yang Belum Ditangani{1}.",
+			"msg3": "Jalankan perintah Editor Gabungan: Terima Semua Perubahan Masuk dari Kiri{0} dan Editor Gabungan: Terima Semua Perubahan Saat Ini dari Kanan{1}",
+			"msg4": "Selesaikan Penggabungan{0}.",
+			"msg5": "Beralih di antara input editor gabungan, perubahan masuk dan perubahan saat ini {0}."
 		},
 		"vs/workbench/contrib/mergeEditor/browser/mergeEditorInput": {
 			"name": "Menggabungkan: {0}"
@@ -5552,6 +5806,9 @@
 			"showFoldingControls.mouseover": "Kontrol pelipatan hanya terlihat saat kursor mouse berada di atasnya.",
 			"showFoldingControls.never": "Jangan pernah tampilkan kontrol pelipatan dan perkecil ukuran gutter."
 		},
+		"vs/workbench/contrib/notebook/browser/notebookAccessibleView": {
+			"notebook.accessibleView.cellOutputHeader": "Sel {0} dari {1}"
+		},
 		"vs/workbench/contrib/notebook/browser/notebookExtensionPoint": {
 			"Notebook id": "ID",
 			"Notebook mimetypes": "Mimetypes",
@@ -5710,6 +5967,9 @@
 			"show.label": "Performa Startup",
 			"telemetry.performance.inputLatencySamplingProbability": "Peluang (0 sampai 1) telemetri latensi input dilaporkan untuk sesi ini. Atur ke 0 untuk menonaktifkan, 1 untuk selalu melaporkan."
 		},
+		"vs/workbench/contrib/performance/browser/perfviewEditor": {
+			"name": "Performa Startup"
+		},
 		"vs/workbench/contrib/performance/electron-browser/performance.contribution": {
 			"experimental.rendererProfiling": "Jika diaktifkan, perender yang lambat otomatis diprofilkan."
 		},
@@ -5827,7 +6087,8 @@
 			"previewLabel": "Pratinjau",
 			"user": "Pengguna",
 			"workspace": "Ruang Kerja",
-			"workspaceUntrustedLabel": "Memerlukan kepercayaan ruang kerja"
+			"workspaceUntrustedLabel": "Memerlukan kepercayaan ruang kerja",
+			"policyLabelText": "Dikelola oleh organisasi Anda"
 		},
 		"vs/workbench/contrib/preferences/browser/settingsLayout": {
 			"accessibility": "Aksesibilitas",
@@ -5902,7 +6163,8 @@
 			"extensions": "Ekstensi",
 			"modified": "Pengaturan telah dikonfigurasi dalam cakupan saat ini.",
 			"resetSettingLabel": "Atur Ulang Pengaturan",
-			"settingsContextMenuTitle": "Tindakan Lainnya... "
+			"settingsContextMenuTitle": "Tindakan Lainnya... ",
+			"showExtension": "Tampilkan Ekstensi"
 		},
 		"vs/workbench/contrib/preferences/browser/settingsWidgets": {
 			"addItem": "Tambahkan Item",
@@ -6057,7 +6319,8 @@
 			"multiChange": "{0} dari {1} perubahan",
 			"multiChanges": "{0} dari {1} perubahan",
 			"show next change": "Tampilkan Perubahan Berikutnya",
-			"show previous change": "Tampilkan Perubahan Sebelumnya"
+			"show previous change": "Tampilkan Perubahan Sebelumnya",
+			"label.close": "Tutup"
 		},
 		"vs/workbench/contrib/scm/browser/scm.contribution": {
 			"alwaysShowActions": "Mengatur apakah tindakan sebaris selalu terlihat di tampilan Kontrol Sumber.",
@@ -6476,7 +6739,10 @@
 			"new.global.sep": "Snippet Baru",
 			"openSnippet.label": "Konfigurasi Snippet",
 			"openSnippet.pickLanguage": "Pilih Berkas Snippet atau Buat Snippet",
-			"userSnippets": "Snippet"
+			"userSnippets": "Snippet",
+			"detail.label": "({0}) {1}",
+			"new.global_scope": "global",
+			"new.workspace_scope": "ruang kerja {0}"
 		},
 		"vs/workbench/contrib/snippets/browser/commands/fileTemplateSnippets": {
 			"label": "Isi Berkas dengan Snippet",
@@ -6514,7 +6780,8 @@
 			"invalid.language": "Bahasa tidak dikenal di `contributes.{0}.language`. Nilai yang diberikan: {1}",
 			"invalid.language.0": "Jika bahasa tidak dicantumkan, nilai `contributes.{0}.path` harus berupa berkas `.code-snippets`. Nilai yang diberikan: {1}",
 			"invalid.path.0": "Diharapkan berupa string di `contributes.{0}.path`. Nilai yang diberikan: {1}",
-			"invalid.path.1": "Diharapkan `contributes.{0}.path` ({1}) berada di dalam folder ekstensi ({2}). Ini dapat membuat ekstensi tidak portabel."
+			"invalid.path.1": "Diharapkan `contributes.{0}.path` ({1}) berada di dalam folder ekstensi ({2}). Ini dapat membuat ekstensi tidak portabel.",
+			"badVariableUse": "Satu atau beberapa cuplikan dari ekstensi '{0}' kemungkinan besar tertukar antara variabel cuplikan dan placeholder cuplikan (lihat https://code.visualstudio.com/docs/editor/userdefinedsnippets#_snippet-syntax untuk detail selengkapnya)"
 		},
 		"vs/workbench/contrib/surveys/browser/survey.contribution": {
 			"openSurvey": "Buka Survei"
@@ -6555,7 +6822,8 @@
 			"selectProblemMatcher": "Pilih jenis kesalahan dan peringatan yang akan digunakan untuk memindai keluaran tugas",
 			"taskQuickPick.userSettings": "Pengguna",
 			"taskRunningRemovingFolder": "Tugas '{0}' sedang berjalan.",
-			"tasksJsonComment": "\t// Lihat https://go.microsoft.com/fwlink/?LinkId=733558 \n\t// untuk dokumentasi tentang format tasks.json"
+			"tasksJsonComment": "\t// Lihat https://go.microsoft.com/fwlink/?LinkId=733558 \n\t// untuk dokumentasi tentang format tasks.json",
+			"TaskService.noConfiguration": "Kesalahan: Deteksi tugas {0} tidak menyediakan tugas untuk konfigurasi berikut:\n{1}\nTugas akan diabaikan."
 		},
 		"vs/workbench/contrib/tasks/browser/runAutomaticTasks": {
 			"workbench.action.tasks.manageAutomaticRunning": "Kelola Tugas Otomatis"
@@ -6634,7 +6902,8 @@
 			"task.executing.shell-integration": "Menjalankan tugas: {0}",
 			"task.executing.shellIntegration": "Menjalankan tugas: {0}",
 			"task.executingInFolder": "Menjalankan tugas di folder {0}: {1}",
-			"unknownProblemMatcher": "Pencocok masalah {0} tidak dapat diselesaikan. Pencocok akan diabaikan"
+			"unknownProblemMatcher": "Pencocok masalah {0} tidak dapat diselesaikan. Pencocok akan diabaikan",
+			"dependencyFailed": "Tidak dapat menemukan tugas dependen '{0}' di folder ruang kerja '{1}'"
 		},
 		"vs/workbench/contrib/tasks/common/problemMatcher": {
 			"ProblemMatcherParser.noDefinedPatter": "Kesalahan: pola dengan pengenal {0} tidak ada.",
@@ -6758,7 +7027,14 @@
 			"workbench.action.terminal.renameInstance": "Ganti nama...",
 			"workbench.action.terminal.runActiveFile": "Jalankan Berkas Aktif",
 			"workbench.action.terminal.runSelectedText": "Jalankan Teks Terpilih",
-			"workbench.action.terminal.selectAll": "Pilih Semua"
+			"workbench.action.terminal.selectAll": "Pilih Semua",
+			"defaultTerminalProfile": "{0} (Bawaan)",
+			"split.profile": "Pisahkan Terminal dengan Profil",
+			"workbench.action.tasks.configureTaskRunner": "Konfigurasikan Tugas...",
+			"workbench.action.tasks.runTask": "Jalankan Tugas...",
+			"workbench.action.terminal.newWithProfile.short": "Terminal Baru dengan Profil...",
+			"workbench.action.terminal.openSettings": "Konfigurasikan Pengaturan Terminal",
+			"workbench.action.terminal.selectDefaultProfile": "Pilih Profil Bawaan"
 		},
 		"vs/workbench/contrib/terminal/browser/terminalProfileQuickpick": {
 			"ICreateContributedTerminalProfileOptions": "disumbangkan",
@@ -7127,7 +7403,9 @@
 			"followLink": "Ikuti tautan",
 			"followLinkUrl": "Tautan",
 			"terminalLinkHandler.followLinkAlt.mac": "option + klik",
-			"terminalLinkHandler.followLinkCmd": "cmd + klik"
+			"terminalLinkHandler.followLinkCmd": "cmd + klik",
+			"terminalLinkHandler.followLinkAlt": "alt + klik",
+			"terminalLinkHandler.followLinkCtrl": "ctrl + klik"
 		},
 		"vs/workbench/contrib/terminalContrib/notification/browser/terminalNotificationHandler": {
 			"terminalNotificationDisable": "Nonaktifkan Notifikasi Terminal",
@@ -7576,7 +7854,8 @@
 			"restartToUpdate": "Mulai Ulang untuk Memperbarui",
 			"showReleaseNotes": "Tampilkan Catatan Rilis",
 			"showReleaseNotesCurrentFile": "Buka Berkas Saat Ini sebagai Catatan Rilis",
-			"showUpdateInfo": "Tampilkan Info Pembaruan"
+			"showUpdateInfo": "Tampilkan Info Pembaruan",
+			"releaseNotesFromFileNone": "Tidak dapat membuka file saat ini sebagai Catatan Rilis"
 		},
 		"vs/workbench/contrib/update/browser/updateTitleBarEntry": {
 			"updateIndicator.checking": "Memeriksa...",
@@ -7711,6 +7990,7 @@
 			"importProfile": "Impor Profil...",
 			"keybindings": "Pintasan Papan Ketik",
 			"localAuthority": "Lokal",
+			"mcp": "Server MCP",
 			"name": "Nama",
 			"newProfile": "Profil Baru",
 			"no_folder_description": "Tidak ada folder atau ruang kerja yang menggunakan profil ini.",
@@ -7928,6 +8208,9 @@
 			"notebook": "Notebook",
 			"welcome.newFile": "Berkas Baru..."
 		},
+		"vs/workbench/contrib/welcomeViews/common/viewsWelcomeContribution": {
+			"ViewsWelcomeExtensionPoint.proposedAPI": "Kontribusi viewsWelcome di '{0}' memerlukan 'enabledApiProposals: [\"contribViewsWelcome\"]' untuk menggunakan properti yang diusulkan 'group'."
+		},
 		"vs/workbench/contrib/welcomeWalkthrough/browser/editor/editorWalkThrough": {
 			"editorWalkThrough": "Playground Editor Interaktif",
 			"editorWalkThrough.title": "Playground Editor",
@@ -7935,6 +8218,9 @@
 		},
 		"vs/workbench/contrib/welcomeWalkthrough/browser/walkThrough.contribution": {
 			"miPlayground": "Playgrou&&nd Editor"
+		},
+		"vs/workbench/contrib/welcomeWalkthrough/browser/walkThroughPart": {
+			"walkThrough.unboundCommand": "tidak terikat"
 		},
 		"vs/workbench/contrib/workspace/browser/workspace.contribution": {
 			"cancelWorkspaceTrustButton": "Batal",
@@ -8155,6 +8441,9 @@
 		"vs/workbench/services/configuration/browser/configurationService": {
 			"setting description": "Konfigurasikan pengaturan yang akan diterapkan untuk semua profil."
 		},
+		"vs/workbench/services/configuration/common/configurationEditing": {
+			"open": "Buka Pengaturan"
+		},
 		"vs/workbench/services/configurationResolver/browser/baseConfigurationResolverService": {
 			"commandVariable.noStringType": "Tidak dapat mengganti variabel perintah '{0}' karena perintah tidak mengembalikan hasil bertipe string.",
 			"inputVariable.command.noStringType": "Tidak dapat mengganti variabel input '{0}' karena perintah '{1}' tidak mengembalikan hasil bertipe string.",
@@ -8313,7 +8602,12 @@
 		},
 		"vs/workbench/services/extensions/electron-browser/nativeExtensionService": {
 			"restartExtensionHost": "Mulai Ulang Host Ekstensi",
-			"restartExtensionHost.reason": "Permintaan eksplisit"
+			"restartExtensionHost.reason": "Permintaan eksplisit",
+			"extensionService.autoRestart": "Host ekstensi berhenti secara tidak terduga. Memulai ulang...",
+			"extensionService.crash": "Host ekstensi berhenti secara tidak terduga 3 kali dalam 5 menit terakhir.",
+			"learnMore": "Pelajari Selengkapnya",
+			"restart": "Mulai Ulang Host Ekstensi",
+			"startBisect": "Mulai Bisect Ekstensi"
 		},
 		"vs/workbench/services/filesConfiguration/common/filesConfigurationService": {
 			"configuredReadonly": "Editor hanya bisa dibaca karena berkas disetel hanya-baca lewat pengaturan. [Klik di sini](command:{0}) untuk mengatur atau [alihkan untuk sesi ini](command:{1}).",
@@ -8325,12 +8619,14 @@
 			"invalid.keybindings": "`contributes.{0}` tidak valid: {1}",
 			"nonempty": "diharapkan nilai yang tidak kosong.",
 			"optstring": "properti `{0}` dapat dihilangkan atau harus bertipe `string`",
-			"requirestring": "properti `{0}` wajib ada dan harus bertipe `string`"
+			"requirestring": "properti `{0}` wajib ada dan harus bertipe `string`",
+			"unboundCommands": "Berikut perintah lain yang tersedia: "
 		},
 		"vs/workbench/services/keybinding/common/keybindingEditing": {
 			"errorInvalidConfiguration": "Tidak dapat menulis ke berkas konfigurasi keybindings. Berkas tersebut memiliki objek yang bukan bertipe Array. Harap buka berkas untuk membersihkannya dan coba lagi.",
 			"errorKeybindingsFileDirty": "Tidak dapat menulis karena berkas konfigurasi keybindings memiliki perubahan yang belum disimpan. Simpan terlebih dahulu, lalu coba lagi.",
-			"parseErrors": "Tidak dapat menulis ke berkas konfigurasi keybindings. Harap buka berkas untuk memperbaiki galat/peringatan di dalamnya dan coba lagi."
+			"parseErrors": "Tidak dapat menulis ke berkas konfigurasi keybindings. Harap buka berkas untuk memperbaiki galat/peringatan di dalamnya dan coba lagi.",
+			"emptyKeybindingsHeader": "Letakkan pintasan keyboard Anda di file ini untuk menimpa bawaan"
 		},
 		"vs/workbench/services/label/common/labelService": {
 			"workspaceNameVerbose": "{0} (Ruang Kerja)"
@@ -8350,7 +8646,8 @@
 			"opt.icon": "properti `{0}` bersifat opsional dan harus berjenis `object` dengan properti `{1}` dan `{2}` berjenis `string`",
 			"opt.mimetypes": "properti `{0}` bersifat opsional dan harus berjenis `string[]`",
 			"require.id": "properti `{0}` wajib ada dan harus berjenis `string`",
-			"snippets": "Snippet"
+			"snippets": "Snippet",
+			"invalid": "`contributes.{0}` tidak valid. Diperlukan sebuah array."
 		},
 		"vs/workbench/services/localization/electron-browser/localeService": {
 			"installing": "Memasang dukungan bahasa {0}...",
@@ -8378,6 +8675,9 @@
 		},
 		"vs/workbench/services/preferences/common/preferencesEditorInput": {
 			"settingsEditor2InputName": "Pengaturan"
+		},
+		"vs/workbench/services/preferences/common/preferencesModels": {
+			"defaultKeybindingsHeader": "Timpa pintasan keyboard dengan meletakkannya di file pintasan keyboard Anda."
 		},
 		"vs/workbench/services/preferences/common/preferencesValidation": {
 			"invalidTypeError": "Pengaturan memiliki tipe yang tidak valid, diharapkan {0}. Perbaiki di JSON.",
@@ -8435,7 +8735,8 @@
 			"confirmOverwrite": "'{0}' sudah ada. Apakah Anda ingin menggantinya?",
 			"makeWriteableButtonLabel": "&&Tetap Simpan",
 			"overwriteIrreversible": "Berkas atau folder dengan nama '{0}' sudah ada di folder '{1}'. Menggantinya akan menimpa isi yang ada saat ini.",
-			"replaceButtonLabel": "&&Ganti"
+			"replaceButtonLabel": "&&Ganti",
+			"fileBinaryError": "File tampaknya biner dan tidak dapat dibuka sebagai teks"
 		},
 		"vs/workbench/services/themes/common/colorExtensionPoint": {
 			"colors": "Warna",
@@ -8519,6 +8820,9 @@
 		"vs/workbench/services/userDataProfile/browser/iconPicker": {
 			"changeIcon": "Ubah ikon"
 		},
+		"vs/workbench/services/userDataProfile/browser/iconSelectBox": {
+			"resetIcon": "Atur ulang ke default"
+		},
 		"vs/workbench/services/userDataProfile/browser/keybindingsResource": {
 			"keybindings": "Pintasan Papan Ketik"
 		},
@@ -8545,10 +8849,15 @@
 			"download sync activity title": "Unduh Aktivitas Sinkronisasi Pengaturan",
 			"sync category": "Sinkronisasi Pengaturan"
 		},
+		"vs/workbench/services/views/browser/viewDescriptorService": {
+			"hideView": "Sembunyikan '{0}'",
+			"resetViewLocation": "Atur Ulang Lokasi"
+		},
 		"vs/workbench/services/views/browser/viewsService": {
 			"focus view": "Fokus ke tampilan {0}",
 			"show view": "Tampilkan {0}",
-			"toggle view": "Alihkan {0}"
+			"toggle view": "Alihkan {0}",
+			"resetViewLocation": "Atur Ulang Lokasi"
 		},
 		"vs/workbench/services/workingCopy/common/workingCopyHistoryService": {
 			"default.source": "Berkas Disimpan",

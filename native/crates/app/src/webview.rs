@@ -643,10 +643,11 @@ pub fn theme_data(theme: &Theme, theme_label: &str, editor: &Value, underline_li
     let font_size = editor["fontSize"].as_f64().filter(|size| *size != 0.).unwrap_or(f64::from(crate::workbench::editor_options::DEFAULT_FONT_SIZE));
     styles.insert("vscode-editor-font-size".into(), json!(format!("{font_size}px")));
     styles.insert("text-link-decoration".into(), json!(if underline_links { "underline" } else { "none" }));
-    for id in include_str!("webview/color_ids.txt").lines() {
+    // `getColorRegistry().getColors()`: the core colors and those that extensions contribute.
+    for id in include_str!("webview/color_ids.txt").lines().chain(theme.extension_color_ids()) {
         if let Some(color) = theme.color(id) {
-            // colorUtils.ts `asCssVariableName`: every dot.
-            styles.insert(format!("vscode-{}", id.replace('.', "-")), json!(css_color(color)));
+            // Only the first dot, unlike `asCssVariableName`: GitLens reads `--vscode-gitlens-decorations\.branchAheadForegroundColor`.
+            styles.insert(format!("vscode-{}", id.replacen('.', "-", 1)), json!(css_color(color)));
         }
     }
     for (id, value) in SIZES {
@@ -1145,6 +1146,29 @@ mod tests {
             let customized = styles(&theme);
             let values: Vec<_> = keys.iter().map(|key| customized[format!("vscode-editor-{key}")].as_str().unwrap().to_owned()).collect();
             assert_eq!(values, ["#123456", "#ffffff", "rgba(35, 69, 103, 0.5)", "#eeeeee"], "{id}");
+        }
+    }
+
+    /// themeing.ts `getWebviewThemeData` exports the whole color registry, the `contributes.colors` of extensions
+    /// included, with the first dot of an id replaced (rscode#1944).
+    #[test]
+    fn webviews_get_the_colors_that_extensions_contribute() {
+        let root = std::path::Path::new(env!("VSCODE_SRC")).join("extensions");
+        let scan = |name: &str| exthost::scan::scan_extension(&root.join(name), true).unwrap();
+        let (defaults, git) = (scan("theme-defaults"), scan("git"));
+        let mut gitlens = git.clone();
+        let color = json!({ "id": "gitlens.decorations.branchAheadForegroundColor", "description": "", "defaults": { "dark": "#010203", "light": "#040506" } });
+        gitlens.description = std::sync::Arc::new(json!({ "contributes": { "colors": [color] } }));
+        // git's values are the reference's, port/fixtures/theme-colors.
+        for (id, added, dotted) in [("Dark Modern", "#81b88b", "#010203"), ("Light Modern", "#587c0c", "#040506")] {
+            let mut theme = crate::theme::load_theme(&[defaults.clone(), git.clone(), gitlens.clone()], id).unwrap();
+            let styles = |theme: &Theme| theme_data(theme, id, &json!({}), false, false)["styles"].clone();
+            let exported = styles(&theme);
+            assert_eq!(exported["vscode-gitDecoration-addedResourceForeground"], added, "{id}");
+            assert_eq!(exported["vscode-gitlens-decorations.branchAheadForegroundColor"], dotted, "{id}");
+            assert!(exported["vscode-editorBracketHighlight-unexpectedBracket.foreground"].is_string(), "{id}: a core color with two dots");
+            theme.set_customizations(&json!({ "gitDecoration.addedResourceForeground": "#123456" }), &json!({}));
+            assert_eq!(styles(&theme)["vscode-gitDecoration-addedResourceForeground"], "#123456", "{id}");
         }
     }
 }

@@ -1468,7 +1468,7 @@ impl Workbench {
                     .flex()
                     .items_center()
                     .child(self.icon("briefcase", 16., 14., self.foreground_or("foreground")))
-                    .child("\u{a0}Managed by your organization")
+                    .child(format!("\u{a0}{}", crate::nls::localize_key(Some("vs/workbench/contrib/preferences/browser/settingsEditorSettingIndicators#policyLabelText"), "Managed by your organization")))
                     // `defaultHoverOptions`: HoverStyle.Pointer below the indicator.
                     .child(div().absolute().inset_0().child(self.hover_target(gpui::ElementId::Name(format!("setting-policy-{}", setting.key).into()), hover, HoverOptions::action_item())))
                     .into_any_element(),

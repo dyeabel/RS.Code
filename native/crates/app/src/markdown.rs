@@ -2,9 +2,10 @@
 //! marked) into the blocks and styled text the views draw.
 
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream};
+use regex::Regex;
 use serde_json::Value;
 
 #[cfg(test)]
@@ -149,8 +150,12 @@ fn parse_blocks(markdown: &MarkdownString, label_images: bool) -> Vec<Block> {
         None => markdown.value.to_owned(),
     };
     let mut builder = Builder { markdown, stack: vec![Container::Root(Vec::new())], styles: Vec::new(), html_spans: Vec::new(), html_span_count: 0, links: 0, image_alt: None, label_images };
-    for event in Parser::new_ext(&value, Options::ENABLE_STRIKETHROUGH) {
-        builder.event(event);
+    let parser = Parser::new_ext(&value, Options::ENABLE_STRIKETHROUGH);
+    if value.contains("://") {
+        // Escapes and character references can split one URL across consecutive text events.
+        TextMergeStream::new(parser).for_each(|event| builder.event(event));
+    } else {
+        parser.for_each(|event| builder.event(event));
     }
     match builder.stack.pop() {
         Some(Container::Root(blocks)) => blocks,
@@ -173,6 +178,7 @@ enum Style {
     Bold,
     Italic,
     Strike,
+    Image,
     Link(Option<Arc<str>>, usize),
 }
 
@@ -196,7 +202,7 @@ impl Builder<'_, '_> {
         match event {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
-            Event::Text(text) => self.text(&text, false),
+            Event::Text(text) => self.text_with_links(&text),
             Event::Code(text) => self.text(&text, true),
             Event::SoftBreak => self.text(" ", false),
             Event::HardBreak => self.text("\n", false),
@@ -225,10 +231,8 @@ impl Builder<'_, '_> {
             Tag::Emphasis => return self.styles.push(Style::Italic),
             Tag::Strikethrough => return self.styles.push(Style::Strike),
             Tag::Image { .. } if self.label_images => return self.image_alt = Some(String::new()),
-            Tag::Link { dest_url, .. } => {
-                self.links += 1;
-                return self.styles.push(Style::Link(self.allowed_link(&dest_url), self.links));
-            }
+            Tag::Image { .. } => return self.styles.push(Style::Image),
+            Tag::Link { dest_url, .. } => return self.start_link(&dest_url),
             _ => return,
         };
         self.stack.push(container);
@@ -237,6 +241,7 @@ impl Builder<'_, '_> {
     fn end(&mut self, tag: TagEnd) {
         match tag {
             TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link => drop(self.styles.pop()),
+            TagEnd::Image if !self.label_images => drop(self.styles.pop()),
             TagEnd::Image => {
                 if let Some(alt) = self.image_alt.take() {
                     let label = if alt.is_empty() {
@@ -282,6 +287,37 @@ impl Builder<'_, '_> {
         }
     }
 
+    fn start_link(&mut self, href: &str) {
+        self.links += 1;
+        self.styles.push(Style::Link(self.allowed_link(href), self.links));
+    }
+
+    /// marked.js `Tokenizer.url`: bare HTTP(S) URLs in ordinary text get the same checks as explicit links.
+    fn text_with_links(&mut self, text: &str) {
+        if !text.contains("://")
+            || self.image_alt.is_some()
+            || matches!(self.stack.last(), Some(Container::Code { .. }))
+            || self.styles.iter().any(|style| matches!(style, Style::Link(..) | Style::Image))
+        {
+            return self.text(text, false);
+        }
+        static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i:https?)://[a-zA-Z0-9-][^\s<]*").unwrap());
+        let mut offset = 0;
+        for found in URL.find_iter(text) {
+            let href = trim_web_url(found.as_str());
+            if offset < found.start() {
+                self.text(&text[offset..found.start()], false);
+            }
+            self.start_link(href);
+            self.text(href, false);
+            self.styles.pop();
+            offset = found.start() + href.len();
+        }
+        if offset < text.len() {
+            self.text(&text[offset..], false);
+        }
+    }
+
     /// Text of a tight list item has no paragraph around it, so it opens one.
     fn text(&mut self, text: &str, code: bool) {
         if let Some(alt) = &mut self.image_alt {
@@ -324,6 +360,7 @@ impl Builder<'_, '_> {
                 Style::Bold => span.bold = true,
                 Style::Italic => span.italic = true,
                 Style::Strike => span.strike = true,
+                Style::Image => {}
                 Style::Link(link, index) => (span.link, span.link_index) = (link.clone(), *index),
             }
         }
@@ -394,6 +431,24 @@ impl Builder<'_, '_> {
         }
         Some(href.into())
     }
+}
+
+/// marked.js `inlineGfm._backpedal`: keep parenthesized parts through the next closing parenthesis,
+/// leaving sentence punctuation and unmatched trailing parentheses outside the link.
+fn trim_web_url(url: &str) -> &str {
+    let mut chars = url.char_indices();
+    let mut end = 0;
+    while let Some((at, ch)) = chars.next() {
+        match ch {
+            '(' => match chars.find(|&(_, ch)| ch == ')') {
+                Some((close, _)) => end = close + 1,
+                None => break,
+            },
+            '?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '\'' | '"' | '~' | ')' => {}
+            _ => end = at + ch.len_utf8(),
+        }
+    }
+    &url[..end]
 }
 
 /// The first `$(name)` or `$(name~modifier)` of `text`: the text before it, the codicon id, the rest.

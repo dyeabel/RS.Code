@@ -23,6 +23,39 @@ fn parses_a_typescript_hover() {
 }
 
 #[test]
+fn bare_web_links_keep_their_text_styles_and_order() {
+    let parsed = blocks("See **https://react.dev/**, [docs](https://example.org) and (http://example.org/a(b)?x=1&amp;y=2).");
+    let inline = paragraph(&parsed[0]);
+    assert_eq!(inline.text, "See https://react.dev/, docs and (http://example.org/a(b)?x=1&y=2).");
+    let links: Vec<_> = inline.spans.iter().filter_map(|span| Some((span.link_index, &inline.text[span.range.clone()], span.link.as_deref()?, span.bold))).collect();
+    assert_eq!(links, [
+        (1, "https://react.dev/", "https://react.dev/", true),
+        (2, "docs", "https://example.org", false),
+        (3, "http://example.org/a(b)?x=1&y=2", "http://example.org/a(b)?x=1&y=2", false),
+    ]);
+}
+
+#[test]
+fn bare_web_links_stop_at_sentence_punctuation_and_keep_escaped_url_parts() {
+    let parsed = blocks(r"文 (https://example.org/a\_b\#例). http://example.org/a(b(c))!");
+    let inline = paragraph(&parsed[0]);
+    let links: Vec<_> = inline.spans.iter().filter_map(|span| span.link.as_deref()).collect();
+    assert_eq!(links, ["https://example.org/a_b#例", "http://example.org/a(b(c)"]);
+}
+
+#[test]
+fn bare_web_links_skip_code_images_and_existing_link_labels() {
+    let parsed = blocks(concat!(
+        "`https://code.test` ![https://alt.test](img) [https://label.test](https://target.test) ",
+        "[https://blocked.test](command:run) <https://angle.test> command:run file:///tmp/a ",
+        "https://example.org/javascript:blocked\n\n```\nhttps://code.test\n```",
+    ));
+    let links: Vec<_> = paragraph(&parsed[0]).spans.iter().filter_map(|span| span.link.as_deref()).collect();
+    assert_eq!(links, ["https://target.test", "https://angle.test"]);
+    assert_eq!(parsed[1], Block::Code { language: String::new(), text: "https://code.test".into() });
+}
+
+#[test]
 fn tight_list_items_keep_one_paragraph() {
     let parsed = blocks("- one *two*\n- three");
     let Block::List { start: None, items } = &parsed[0] else { panic!("{parsed:?}") };

@@ -136,7 +136,7 @@ impl Workbench {
                     // fileCommands.ts `openWindowCommand`: an untitled workspace is its file in `untitledWorkspacesHome`.
                     "untitled" if index == 0 => match &user_data {
                         Some(user_data) => Openable::Workspace(user_data.join("Workspaces").join(uri.path.trim_start_matches('/')).join(UNTITLED_WORKSPACE_NAME)),
-                        None => return Outcome::error("Unable to open an untitled workspace without a user data folder"),
+                        None => return Outcome::error(crate::nls::localize_args("rscode/workbench/errors#untitledWorkspace", "Unable to open an untitled workspace without a user data folder", &[])),
                     },
                     // A folder of another scheme opens as a virtual workspace, in this window unless `forceNewWindow`.
                     _ if index == 0 => {
@@ -149,7 +149,7 @@ impl Workbench {
                         return workbench.relaunch_with(ShutdownReason::Load, request.workspace, FilesToOpen::default(), &config, window, cx);
                     }
                     // shortcut: a `filesToOpen` entry of another scheme is refused; open it through its provider when one is needed.
-                    _ => return Outcome::error(format!("Unable to open '{}': only files on the disk open with a folder", uri.to_string(false))),
+                    _ => return Outcome::error(crate::nls::localize_args("rscode/workbench/errors#onlyDiskFiles", "Unable to open '{0}': only files on the disk open with a folder", &[&uri.to_string(false)])),
                 });
             }
             workbench.open_window_with(openables, None, config, window, cx);
@@ -185,7 +185,7 @@ impl Workbench {
                 let Ok(Some(file)) = picked.await else { return };
                 let _ = workbench.update_in(cx, |workbench, window, cx| match std::fs::write(&file, "") {
                     Ok(()) => workbench.open_file(file, true, window, cx),
-                    Err(error) => workbench.notify_error(&format!("Unable to create '{}': {error}", file.display())),
+                    Err(error) => workbench.notify_error(crate::nls::localize_args("rscode/workbench/errors#write", "Unable to write '{0}': {1}", &[&file.to_string_lossy(), &error.to_string()])),
                 });
             })
             .detach();

@@ -5,6 +5,174 @@
 	],
 	"version": "1.0.0",
 	"contents": {
+		"rscode/configuration": {
+			"extensions.stores": "RSCode: utvidelsesbutikkene, som søkes i samlet og spørres om en utvidelse i denne rekkefølgen. En installert utvidelse oppdateres bare fra butikken den kom fra. Produktets butikker er oppført som standard: en oppføring med `id` til en av dem endrer bare feltene den angir, og `\"enabled\": false` slår den av. Alle andre oppføringer legger til en butikk og trenger `type` og `url`. Bruk **Flytt opp** og **Flytt ned** i **Utvidelser: Administrer butikker...** for å angi prioritet. Den første aktiverte butikken som har den forespurte utvidelsen, brukes. Produktets butikker som mangler i denne listen, kommer først.",
+			"window.appIcon": "RSCode: utseendet til Dock-ikonet. Det følger systemets lyse eller mørke utseende; Finder og Launchpad beholder standardikonet.",
+			"window.appIcon.bars": "Tre skrå gradientstriper, rykket inn som kodelinjer, på svart bakgrunn.",
+			"window.appIcon.barsCream": "De tre stripene på kremfarget bakgrunn, svart i mørk modus.",
+			"window.appIcon.default": "RSCode-ikonet: en skrå blokkmarkør med to øyne på oransje bakgrunn.",
+			"window.glass.blur": "RSCode: KWins **uskarphetsstyrke** (Systeminnstillinger → Skrivebordseffekter → Uskarphet, `1` til `15`) mens et glasstema er aktivt. Lavere verdi gir mindre uskarphet; `0` lar skrivebordets innstilling være i fred. Skrivebordets egen verdi kommer tilbake når overstyringen er slutt. Bare KDE Plasma.",
+			"window.glass.opacity": "RSCode: prosentandelen av et glasstemas egen gjennomsiktighet som vinduet beholder. `100` beholder temaets farger; en lavere verdi slipper gjennom mer av skrivebordet bak uskarpheten. Påvirker bare et tema med gjennomskinnelig `modernUI.shellBackground`."
+		},
+		"rscode/editor/comment": {
+			"blockCommentLines": "Veksle blokkommentar rundt linjer"
+		},
+		"rscode/update": {
+			"downloadCanceled": "Nedlastingen ble avbrutt",
+			"downloadFailed": "Kunne ikke laste ned oppdateringen: {0}",
+			"extractFailed": "Kunne ikke pakke ut oppdateringen",
+			"feedNoHash": "Oppdateringsfeeden har ingen SHA-256-hash",
+			"feedNotJson": "Oppdateringsfeeden er ikke JSON",
+			"hashMismatch": "Oppdateringens SHA-256 {0} er ikke den samme som feedens {1}",
+			"installedNotSigned": "{0} er ikke signert med en Developer ID, så en oppdatering kan ikke bekreftes",
+			"noIdentifier": "codesign skrev ikke ut noen Identifier",
+			"noRequirement": "codesign skrev ikke ut noe angitt krav (designated requirement)",
+			"noStatus": "curl skrev ingen status",
+			"noTeamId": "ingen Team ID",
+			"notSigned": "{0} er ikke signert",
+			"readOnlyVolume": "Kan ikke oppdatere mens programmet kjører på et skrivebeskyttet volum. Programmet ligger på et skrivebeskyttet volum. Flytt programmet og prøv igjen. På macOS Sierra eller nyere må du flytte programmet ut av Nedlastinger-mappen. Se {0} for mer informasjon.",
+			"releaseInvalid": "Oppdateringens utgivelsesnummer {0} er ikke et ikke-negativt heltall",
+			"serverStatus": "Serveren returnerte {0}",
+			"signatureInvalid": "Oppdateringens kodesignatur er ikke gyldig eller oppfyller ikke {0}",
+			"signedByAnother": "Oppdateringen er signert som {0} ({1}), ikke som {2} ({3})",
+			"urlNotHttps": "Oppdaterings-URL-en må bruke https: {0}",
+			"versionInvalid": "Oppdateringens versjon {0} er ikke en semantisk versjon",
+			"zipNotOneApp": "Oppdateringens zip-fil inneholder ikke nøyaktig én programpakke"
+		},
+		"rscode/workbench/addGitignore": {
+			"append": "Legg til på slutten",
+			"appendDetail": "Legg til på slutten av den eksisterende .gitignore-filen",
+			"appended": "La til {0} i den eksisterende .gitignore-filen i prosjektroten",
+			"command": "Legg til Gitignore",
+			"created": "Opprettet .gitignore-filen i prosjektroten basert på {0}",
+			"downloadFailed": "Nedlasting av .gitignore-malene mislyktes med statuskode {0}",
+			"noFolder": "Ingen arbeidsområde/mappe er åpen",
+			"notOnDisk": "{0} er ikke en mappe på denne disken",
+			"overwrite": "Overskriv",
+			"overwriteDetail": "Overskriv den eksisterende .gitignore-filen",
+			"selectTemplate": "Velg en .gitignore-mal",
+			"symbolicLink": "{0} er en symbolsk lenke, som Git ikke leser",
+			"write": "skriving av {0}"
+		},
+		"rscode/workbench/errors": {
+			"createLocalHistoryEntry": "Kan ikke opprette en oppføring i lokal historikk for «{0}» ({1})",
+			"customEditorCanceled": "Aktiveringen av det egendefinerte redigeringsprogrammet ble avbrutt",
+			"deleteLocalHistory": "Kan ikke slette den lokale historikken ({0})",
+			"externalTerminal": "Kan ikke åpne «{0}» i en ekstern terminal: {1}",
+			"notLaunchJson": "Målet er ikke launch.json for en mappe i arbeidsområdet.",
+			"onlyDiskFiles": "Kan ikke åpne «{0}»: bare filer på disken åpnes sammen med en mappe",
+			"openEditor": "Kan ikke åpne redigeringsprogrammet",
+			"openFolderFirst": "Åpne en mappe eller et arbeidsområde først.",
+			"openFolderToDebug": "Åpne en mappe eller et arbeidsområde for å konfigurere feilsøking.",
+			"replacedEditorClosed": "Redigeringsprogrammet som skulle erstattes, ble lukket",
+			"sourceEditorClosed": "Kilderedigeringsprogrammet ble lukket",
+			"sourceGroupLocked": "Kildegruppen for redigeringsprogram er låst",
+			"untitledWorkspace": "Kan ikke åpne et arbeidsområde uten navn uten en mappe for brukerdata",
+			"write": "Kan ikke skrive «{0}»: {1}"
+		},
+		"rscode/workbench/extensions": {
+			"authors": "Forfattere",
+			"couldNotConnect": "{0}: kunne ikke koble til.",
+			"hostNotRunning": "Utvidelsesverten kjører ikke.",
+			"invalidGalleryId": "Galleriet sendte en ugyldig utvidelses-ID eller -versjon: «{0}».",
+			"languageServers": "Språkservere",
+			"manyUpdates": "{0} utvidelser har tilgjengelige oppdateringer.",
+			"noStoreForInstall": "Utvidelsen «{0}» kan ikke installeres fordi ingen utvidelsesbutikk er aktivert. Aktiver en i Utvidelser: Administrer butikker...",
+			"noStores": "Ingen butikker er aktivert.",
+			"notAvailable": "Ikke tilgjengelig i RSCode: {0}",
+			"oneUpdate": "1 utvidelse har en tilgjengelig oppdatering.",
+			"profileNotInstalled": "Utvidelser i profilen som ikke ble installert:\n{0}",
+			"publisherOnRegistry": "{0} på {1}",
+			"recommends": "RSCode anbefaler utvidelsen «{0}» fra «{1}».",
+			"registryChanged": "Registeret ble endret under installasjonen. Velg utvidelsen på nytt.",
+			"signaturesOff": "Butikken «{0}» kontrollerer ikke lenger signaturer: utvidelsene installeres uten signaturkontroll.",
+			"signedCatalog": "Registeret «{0}» signerte katalogen. Vurder utgiverne separat.",
+			"sourceChanged": "Kilden til «{0}» ble endret eller deaktivert.",
+			"store": "Butikk",
+			"storeDisabled": "{0} (deaktivert)",
+			"storeIsDisabled": "Utvidelsen «{0}» kan ikke installeres fordi butikken «{1}» er deaktivert.",
+			"storeLink": "{0}-lenke: {1}",
+			"storeRemoved": "fjernet",
+			"storeWasRemoved": "Utvidelsen «{0}» kan ikke installeres fordi butikken «{1}» ble fjernet.",
+			"trustForWasm": "Gi arbeidsområdet tillit for å kjøre WebAssembly-kommandoer.",
+			"trustForZed": "Gi arbeidsområdet tillit for å starte Zeds språkservere og feilsøkingsadaptere.",
+			"zedNoCode": "«{0}» har ingen kode",
+			"zedNotRunning": "«{0}» er ikke en Zed-utvidelse som kjører"
+		},
+		"rscode/workbench/fileDialog": {
+			"format": "Format:"
+		},
+		"rscode/workbench/glass": {
+			"blur": "Uskarphet",
+			"button": "Gjennomsiktighet og uskarphet for glass",
+			"lessBlur": "Mindre uskarphet",
+			"lessTransparent": "Mindre gjennomsiktig",
+			"moreBlur": "Mer uskarphet",
+			"moreTransparent": "Mer gjennomsiktig",
+			"opacity": "Opasitet",
+			"settings": "Glassinnstillinger..."
+		},
+		"rscode/workbench/manageStores": {
+			"addStore": "Legg til butikk",
+			"addStoreButton": "Legg til butikk...",
+			"confirmAdd": "Utvidelser fra «{0}» kjører med brukerrettighetene dine. Legg bare til butikker du stoler på.",
+			"confirmRemove": "Vil du fjerne butikken «{0}»?",
+			"invalidKey": "Skriv inn en heksadesimal offentlig nøkkel på 32 byte.",
+			"invalidUrl": "Skriv inn en https-URL, eller en http-URL på localhost.",
+			"keyPlaceholder": "64 heksadesimale sifre",
+			"keyPrompt": "Skriv inn den offentlige Ed25519-nøkkelen fra en uavhengig kilde",
+			"listChanged": "Butikklisten er endret. Legg til butikken på nytt.",
+			"manageStores": "Administrer butikker...",
+			"moveDown": "Flytt ned",
+			"moveUp": "Flytt opp",
+			"namePrompt": "Navnet som visningen Utvidelser viser for butikken",
+			"nameQuote": "Et butikknavn kan ikke inneholde '\"'.",
+			"nameRequired": "Skriv inn et navn på butikken.",
+			"nameTaken": "Det finnes allerede en butikk med navnet «{0}».",
+			"noAnswer": "Ingen utvidelsesbutikk svarer på denne URL-en.",
+			"placeholder": "Høyeste prioritet først · {0} for å legge til butikk",
+			"policyLock": "Utvidelsesbutikkene er angitt av organisasjonens policy og kan ikke endres.",
+			"publicKeyDetail": "{0}\nOffentlig nøkkel: {1}\nRegistersignaturen bekrefter pakken. Vurder hver utgiver separat.",
+			"registryNotVerified": "Kunne ikke bekrefte dette registeret, eller ID-en er allerede i bruk.",
+			"removeManyDetail": "{0} utvidelser i denne profilen som er installert derfra, forblir installert og blir ikke oppdatert.",
+			"removeOneDetail": "1 utvidelse i denne profilen som er installert derfra, forblir installert og blir ikke oppdatert.",
+			"removeStore": "Fjern butikk",
+			"serviceUrlLock": "Utvidelsesbutikken er angitt av {0} og kan ikke endres her.",
+			"title": "Administrer butikker",
+			"unsignedDetail": "Denne butikken signerer ikke utvidelsene sine: de installeres uten signaturkontroll, så en pakke som er endret underveis eller i butikken, installeres uten at det merkes.",
+			"urlPrompt": "Skriv inn URL-en til butikken eller URL-en til en signert index.json",
+			"urlTaken": "Butikken «{0}» har denne URL-en."
+		},
+		"rscode/workbench/settingsImport": {
+			"command": "Importer fra VS Code (Stable eller Insiders), Cursor eller VSCodium...",
+			"copyFailed": "{0} Kopiering fra {1} mislyktes: {2}",
+			"done": "Importert fra {0}: {1} innstillinger, {2} hurtigtaster, {3} kodesnuttfiler, {4} oppføringer for grensesnittilstand, {5} nylig åpnede oppføringer; installerer {6} utvidelser fra Open VSX, ellers fra utvidelsesmappen til {0}.",
+			"import": "Importer",
+			"noSource": "Fant ingen brukerdata fra VS Code (Stable eller Insiders), Cursor eller VSCodium.",
+			"notInstalled": "Utvidelser fra {0} som ikke ble installert:\n{1}",
+			"notNow": "Ikke nå",
+			"nothing": "{0} har ingenting å importere.",
+			"offer": "Vil du importere innstillinger, hurtigtaster, kodesnutter og utvidelser fra VS Code (Stable eller Insiders), Cursor eller VSCodium?",
+			"recentlyOpened": "Nylig åpnet",
+			"selectContents": "Velg hva som skal importeres til gjeldende profil",
+			"selectSource": "Velg redigeringsprogrammet du vil importere fra",
+			"title": "Importer fra {0}"
+		},
+		"rscode/workbench/testing": {
+			"moreTests": "{0} +{1} til",
+			"testRun": "Testkjøring"
+		},
+		"rscode/workbench/textFiles": {
+			"couldNotSave": "Kunne ikke lagre «{0}». {1}",
+			"destinationChanged": "Målet er endret på disken.",
+			"destinationNotWritable": "Målet er ikke skrivbart.",
+			"destinationUnavailable": "Kan ikke lagre «{0}» på en sikker måte under lukking. Målet er åpent, skrivebeskyttet eller endret. Prøv Lagre som, eller velg et annet mål.",
+			"draftSaving": "Dette utkastet blir allerede lagret.",
+			"sourceActionStopped": "Lagre som stoppet fordi en kildehandling ikke kunne brukes på en sikker måte på dette utkastet."
+		},
+		"vs/base/browser/ui/button/button": {
+			"button dropdown more actions": "Flere handlinger..."
+		},
 		"vs/base/browser/ui/dialog/dialog": {
 			"dialogClose": "Lukk dialogboksen"
 		},
@@ -17,6 +185,8 @@
 			"label.preserveCaseToggle": "Behold store og små bokstaver"
 		},
 		"vs/base/browser/ui/icons/iconSelectBox": {
+			"iconSelect.iconName": "Ikonnavn: {0}",
+			"iconSelect.noResults": "Ingen resultater",
 			"iconSelect.placeholder": "Søk etter ikoner",
 			"iconSelect.search": "Søk etter ikoner"
 		},
@@ -24,11 +194,17 @@
 			"history.inputbox.hint.suffix.inparens": " ({0} for historikk)",
 			"history.inputbox.hint.suffix.noparens": " eller {0} for historikk"
 		},
+		"vs/base/browser/ui/menu/menubar": {
+			"mAppMenu": "Programmeny",
+			"mMore": "Mer"
+		},
 		"vs/base/browser/ui/toolbar/toolbar": {
 			"moreActions": "Flere handlinger..."
 		},
 		"vs/base/browser/ui/tree/abstractTree": {
-			"not found": "Fant ingen resultater."
+			"not found": "Fant ingen resultater.",
+			"type to filter": "Skriv for å filtrere",
+			"type to search": "Skriv for å søke"
 		},
 		"vs/base/common/date": {
 			"date.fromNow.days.plural": "{0} dager",
@@ -96,6 +272,20 @@
 			"error.moreErrors": "{0} ({1} feil totalt)",
 			"nodeExceptionMessage": "Det oppstod en systemfeil ({0})",
 			"stackTrace.format": "{0}: {1}"
+		},
+		"vs/base/common/keybindingLabels": {
+			"altKey": "Alt",
+			"altKey.long": "Alt",
+			"cmdKey.long": "Kommando",
+			"ctrlKey": "Ctrl",
+			"ctrlKey.long": "Kontroll",
+			"optKey.long": "Tilvalg",
+			"shiftKey": "Skift",
+			"shiftKey.long": "Skift",
+			"superKey": "Super",
+			"superKey.long": "Super",
+			"windowsKey": "Windows",
+			"windowsKey.long": "Windows"
 		},
 		"vs/code/electron-main/app": {
 			"cancel": "&&Nei",
@@ -661,6 +851,9 @@
 		"vs/editor/common/languages/modesRegistry": {
 			"plainText.alias": "Ren tekst"
 		},
+		"vs/editor/common/model/editStack": {
+			"edit": "Skriving"
+		},
 		"vs/editor/common/standaloneStrings": {
 			"acceptSuggestAction": "Bruk Godta forslag{0} for å godta det valgte forslaget.",
 			"announceCursorPosition": "Kjør kommandoen Les opp markørposisjon{0} for å høre gjeldende linje og kolonne.",
@@ -1080,7 +1273,9 @@
 			"links.navigate.kb.alt.mac": "Option + klikk",
 			"links.navigate.kb.meta.mac": "Cmd + klikk",
 			"missing.url": "Kunne ikke åpne lenken fordi målet mangler.",
-			"tooltip.explanation": "Kjør kommandoen {0}"
+			"tooltip.explanation": "Kjør kommandoen {0}",
+			"links.navigate.kb.alt": "alt + klikk",
+			"links.navigate.kb.meta": "ctrl + klikk"
 		},
 		"vs/editor/contrib/multicursor/browser/multicursor": {
 			"addSelectionToNextFindMatch": "Legg til neste forekomst",
@@ -1104,6 +1299,9 @@
 			"mutlicursor.insertAtEndOfEachLineSelected": "Legg til markører på slutten av linjene",
 			"mutlicursor.insertBelow": "Legg til markør under",
 			"selectAllOccurrencesOfFindMatch": "Merk alle forekomster av søketreffet"
+		},
+		"vs/editor/contrib/parameterHints/browser/parameterHintsWidget": {
+			"hint": "{0}, tips"
 		},
 		"vs/editor/contrib/peekView/browser/peekView": {
 			"label.close": "Lukk"
@@ -1307,11 +1505,19 @@
 			"test": "Test",
 			"view": "Vis"
 		},
+		"vs/platform/actions/browser/menuEntryActionViewItem": {
+			"content": "{0} ({1})"
+		},
+		"vs/platform/actions/browser/toolbar": {
+			"hide": "Skjul",
+			"resetThisMenu": "Tilbakestill meny"
+		},
 		"vs/platform/actions/common/menuResetAction": {
 			"title": "Tilbakestill alle menyer"
 		},
 		"vs/platform/actions/common/menuService": {
-			"configure keybinding": "Konfigurer hurtigtast"
+			"configure keybinding": "Konfigurer hurtigtast",
+			"hide.label": "Skjul «{0}»"
 		},
 		"vs/platform/chat/common/sessionArchiveActions": {
 			"chatSession.markAllAsDone": "Merk alle som ferdige"
@@ -1399,7 +1605,8 @@
 		"vs/platform/keybinding/common/abstractKeybindingService": {
 			"first.chord": "Du trykket på ({0}). Venter på den andre tasten i tastekombinasjonen ...",
 			"missing.chord": "Tastekombinasjonen ({0}, {1}) er ikke en kommando.",
-			"next.chord": "Du trykket på ({0}). Venter på neste tast i tastekombinasjonen ..."
+			"next.chord": "Du trykket på ({0}). Venter på neste tast i tastekombinasjonen ...",
+			"keybindingLabel": "{0} ({1})"
 		},
 		"vs/platform/keyboardLayout/common/keyboardConfig": {
 			"dispatch": "Angir om tastetrykk skal håndteres med `code` (anbefalt) eller `keyCode`.",
@@ -1634,7 +1841,8 @@
 			"confirmClearRecentsMessage": "Vil du tømme listen over nylig åpnede filer og arbeidsområder?"
 		},
 		"vs/workbench/api/browser/mainThreadCustomEditors": {
-			"vetoExtHostRestart": "En editor for «{0}» fra en utvidelse er fortsatt åpen og vil bli lukket hvis du fortsetter."
+			"vetoExtHostRestart": "En editor for «{0}» fra en utvidelse er fortsatt åpen og vil bli lukket hvis du fortsetter.",
+			"defaultEditLabel": "Rediger"
 		},
 		"vs/workbench/api/browser/mainThreadExtensionService": {
 			"disabledDep": "Kan ikke aktivere utvidelsen «{0}» fordi den er avhengig av utvidelsen «{1}», som er deaktivert. Vil du aktivere utvidelsen og laste inn vinduet på nytt?",
@@ -1681,6 +1889,9 @@
 		},
 		"vs/workbench/api/browser/mainThreadProgress": {
 			"manageExtension": "Administrer utvidelse"
+		},
+		"vs/workbench/api/browser/mainThreadTask": {
+			"task.label": "{0}: {1}"
 		},
 		"vs/workbench/api/browser/mainThreadUriOpeners": {
 			"openerFailedMessage": "Kunne ikke åpne URI-en med «{0}»: {1}",
@@ -1866,7 +2077,10 @@
 			"toggleStatusbar": "Slå av/på visning av statuslinjen",
 			"toggleVisibility": "Synlighet",
 			"top": "Øverst",
-			"zenMode": "Zen-modus"
+			"zenMode": "Zen-modus",
+			"miMenuBar": "Meny&&linje",
+			"miMenuBarNoMnemonic": "Menylinje",
+			"toggleMenuBar": "Vis/skjul menylinje"
 		},
 		"vs/workbench/browser/actions/layoutDensityActions": {
 			"layoutDensityCompact": "Kompakt",
@@ -1954,6 +2168,9 @@
 			"name": "Navn",
 			"resetToDefault": "Tilbakestill til standard"
 		},
+		"vs/workbench/browser/download": {
+			"downloadFile.title": "Last ned"
+		},
 		"vs/workbench/browser/parts/activitybar/activitybarPart": {
 			"activity bar position": "Plassering av aktivitetsfeltet",
 			"activity bar size": "Størrelse på aktivitetsfeltet",
@@ -1970,7 +2187,9 @@
 			"positionActivityBarBottom": "Flytt aktivitetsfeltet til bunnen",
 			"positionActivityBarDefault": "Flytt aktivitetsfeltet til siden",
 			"positionActivityBarTop": "Flytt aktivitetsfeltet til toppen",
-			"previousSideBarView": "Forrige visning i primært sidefelt"
+			"previousSideBarView": "Forrige visning i primært sidefelt",
+			"hideMenu": "Skjul meny",
+			"menu": "Meny"
 		},
 		"vs/workbench/browser/parts/auxiliarybar/auxiliaryBarActions": {
 			"closeSecondarySideBar": "Skjul sekundært sidefelt",
@@ -2330,7 +2549,8 @@
 			"unpinEditor": "Løsne editor"
 		},
 		"vs/workbench/browser/parts/editor/editorAddTabControl": {
-			"addTab": "Legg til fane"
+			"addTab": "Legg til fane",
+			"addTabRecentlyUsed": "nylig brukt"
 		},
 		"vs/workbench/browser/parts/editor/editorCommands": {
 			"closeModalEditor": "Lukk modal editor",
@@ -2459,7 +2679,8 @@
 			"editorType.openToSide": "{0} (Åpne ved siden av)",
 			"editorType.setDefault": "Angi som standard for «{0}»",
 			"editorType.setDefaultDiff": "Angi som standard for «{0}» (bare diff)",
-			"textDiffEditor": "Diff-editor for tekst"
+			"textDiffEditor": "Diff-editor for tekst",
+			"editorType.labelWithSource": "{0} - {1}"
 		},
 		"vs/workbench/browser/parts/globalCompositeBar": {
 			"accounts": "Kontoer",
@@ -2649,10 +2870,7 @@
 			"alwaysShowAdvancedSettings": "Avgjør om avanserte innstillinger alltid vises i innstillingseditoren uten filteret `@tag:advanced`.",
 			"alwaysShowEditorActions": "Avgjør om editorhandlinger alltid vises, selv når editorgruppen ikke er aktiv.",
 			"appName": "`${appName}`: f.eks. VS Code.",
-			"appearanceCustomization.enabled": "Avgjør om hurtigmenyene for øktgrupper og terminaler skal ha ett valg for Utseende som endrer både farge og ikon, i stedet for separate velgere.",
-			"appearanceCustomization.layout": "Angir hvordan du kan endre farge og ikon i hurtigmenyene for øktgrupper og terminaler.",
-			"appearanceCustomization.layout.combined": "Vis ett valg for Utseende som endrer både farge og ikon.",
-			"appearanceCustomization.layout.separate": "Vis separate valg for Endre farge og Endre ikon.",
+			"appearanceCustomization.enabled": "Styrer om øktgrupper og terminaler bruker kombinerte kontroller for å tilpasse farge og ikon, i stedet for separate velgere for farge og ikon.",
 			"browser": "Angi nettleseren som åpner eksterne HTTP- og HTTPS-lenker. Bruk nettleserens navn (`edge`, `chrome`, `firefox`) eller en absolutt bane til programfilen. Hvis ingenting er angitt, brukes systemets standardnettleser.",
 			"centeredLayoutAutoResize": "Avgjør om det sentrerte oppsettet automatisk utvides til maksimal bredde når flere grupper er åpne. Når bare én gruppe er åpen igjen, gjenopprettes den opprinnelige sentrerte bredden.",
 			"centeredLayoutDynamicWidth": "Avgjør om det sentrerte oppsettet prøver å beholde samme bredde når vindusstørrelsen endres.",
@@ -2829,7 +3047,7 @@
 			"workbench.editor.tabActionReserveSpace": "Avgjør om editorfaner i det moderne grensesnittet alltid skal reservere plass til handlingsknapper. Når dette er deaktivert, forblir faner uten endringer kompakte. Faner med faste markeringer for ulagrede endringer eller festing reserverer alltid plass.",
 			"workbench.editor.tabActionUnpinVisibility": "Angir om knappen for å løsne faner vises.",
 			"workbench.editor.tabHeight": "Angir høyden på editorfaner. Gjelder også kontrollinjen for tittelen når {0} ikke er satt til {1}.",
-			"workbench.editor.tabSizing.fit": "Hold alltid fanene store nok til å vise hele editoretiketten.",
+			"workbench.editor.tabSizing.fit": "Tilpass fanenes størrelse til editoretikettene, opptil en maksimal bredde på 400 piksler.",
 			"workbench.editor.tabSizing.fixed": "Gi alle fanene samme størrelse, men tillat smalere faner når det ikke er plass til å vise alle samtidig.",
 			"workbench.editor.tabSizing.shrink": "Tillat smalere faner når det ikke er plass til å vise alle samtidig.",
 			"workbench.editor.tabSizingFixedMaxWidth": "Angir største fanebredde når {0} er satt til {1}.",
@@ -2868,7 +3086,14 @@
 			"workbench.secondarySideBar.defaultVisibility.visible": "Vis det sekundære sidefeltet som standard.",
 			"workbench.secondarySideBar.defaultVisibility.visibleInWorkspace": "Vis det sekundære sidefeltet som standard når et arbeidsområde åpnes.",
 			"workbench.view.showQuietly": "Vis en klikkbar indikator på statuslinjen i stedet når en utvidelse ber om å vise en skjult visning.",
-			"wrapTabs": "Avgjør om faner fordeles på flere rader når det blir for trangt, eller om det vises et rullefelt i stedet. Ignoreres når {0} ikke er satt til «{1}»."
+			"wrapTabs": "Avgjør om faner fordeles på flere rader når det blir for trangt, eller om det vises et rullefelt i stedet. Ignoreres når {0} ikke er satt til «{1}».",
+			"menuBarVisibility": "Styrer om menylinjen er synlig. Innstillingen «toggle» betyr at menylinjen er skjult og vises når Alt-tasten trykkes én gang. Innstillingen «compact» flytter menyen til sidefeltet.",
+			"window.menuBarVisibility.classic": "Menyen vises øverst i vinduet og skjules bare i fullskjermmodus.",
+			"window.menuBarVisibility.compact": "Menyen vises som en kompakt knapp i sidefeltet. Verdien ignoreres når {0} er {1} og {2} er enten {3} eller {4}.",
+			"window.menuBarVisibility.hidden": "Menyen er alltid skjult.",
+			"window.menuBarVisibility.toggle": "Menyen er skjult, men kan vises øverst i vinduet med Alt-tasten.",
+			"window.menuBarVisibility.visible": "Menyen er alltid synlig øverst i vinduet, også i fullskjermmodus.",
+			"openLinksInModalOnMiddleClick": "Avgjør om et klikk med den midterste museknappen på en lenke i chatten eller Markdown-editoren åpner målet i et modalt editorvindu."
 		},
 		"vs/workbench/browser/workbench.zenMode.contribution": {
 			"miToggleZenMode": "Zen-modus",
@@ -2908,6 +3133,9 @@
 		"vs/workbench/common/editor": {
 			"configureEditorLargeFileConfirmation": "Konfigurer grense",
 			"openLargeFile": "Åpne likevel"
+		},
+		"vs/workbench/common/editor/diffEditorInput": {
+			"sideBySideLabels": "{0} ↔ {1}"
 		},
 		"vs/workbench/contrib/accessibility/browser/accessibilityConfiguration": {
 			"accessibility.debugWatchVariableAnnouncements": "Avgjør om endringer i variabler skal leses opp i overvåkingsvisningen under feilsøking.",
@@ -3541,7 +3769,8 @@
 			"announceCursorPosition": "Les opp markørposisjon",
 			"announceCursorPosition.description": "Les opp gjeldende markørposisjon (linje og kolonne) via skjermleser.",
 			"toggleScreenReaderMode": "Slå av/på tilgjengelighetsmodus for skjermleser",
-			"toggleScreenReaderModeDescription": "Slår av/på en modus som er optimalisert for bruk med skjermlesere, leselister og andre hjelpemidler."
+			"toggleScreenReaderModeDescription": "Slår av/på en modus som er optimalisert for bruk med skjermlesere, leselister og andre hjelpemidler.",
+			"screenReader.lineColPosition": "Linje {0}, kolonne {1}"
 		},
 		"vs/workbench/contrib/codeEditor/browser/dictation/editorDictation": {
 			"startDictation": "Start diktering i editoren",
@@ -3576,7 +3805,8 @@
 			"placeholder.find": "Søk"
 		},
 		"vs/workbench/contrib/codeEditor/browser/inspectEditorTokens/inspectEditorTokens": {
-			"inspectEditorTokens": "Utvikler: Inspiser tokener og virkeområder i editoren"
+			"inspectEditorTokens": "Utvikler: Inspiser tokener og virkeområder i editoren",
+			"inspectTMScopesWidget.loading": "Laster inn..."
 		},
 		"vs/workbench/contrib/codeEditor/browser/inspectKeybindings": {
 			"workbench.action.inspectKeyMap": "Inspiser tastetilordninger",
@@ -3683,7 +3913,8 @@
 			"confirmOnCollapse.whenHasUnsubmittedComments": "Be om bekreftelse når du skjuler en tråd med kommentarer som ikke er sendt.",
 			"openComments": "Angir når kommentarpanelet skal åpnes.",
 			"reply": "Svar",
-			"useRelativeTime": "Avgjør om tidsstempler i kommentarer skal vise relativ tid (f.eks. «for 1 dag siden»)."
+			"useRelativeTime": "Avgjør om tidsstempler i kommentarer skal vise relativ tid (f.eks. «for 1 dag siden»).",
+			"totalUnresolvedComments": "{0} uløste kommentarer"
 		},
 		"vs/workbench/contrib/comments/browser/commentsAccessibility": {
 			"addCommentNoKb": "- Legg til en kommentar i gjeldende merking{0}.",
@@ -3725,7 +3956,8 @@
 			"commentsCountReply": "1 svar",
 			"image": "Bilde",
 			"imageWithLabel": "Bilde: {0}",
-			"lastReplyFrom": "Siste svar fra {0}"
+			"lastReplyFrom": "Siste svar fra {0}",
+			"comments.view.title": "Kommentarer"
 		},
 		"vs/workbench/contrib/comments/browser/commentsView": {
 			"comments.filter.placeholder": "Filtrer (f.eks. tekst, forfatter)",
@@ -3744,6 +3976,9 @@
 			"comment.reactionLessThanTen": "{0}{1} reagerte med {2}",
 			"comment.reactionMoreThanTen": "{0}{1} og {2} andre reagerte med {3}",
 			"comment.toggleableReaction": "Legg til eller fjern reaksjon, "
+		},
+		"vs/workbench/contrib/customEditor/browser/customEditorDiffInput": {
+			"customEditorDiffLabel": "{0} - {1}"
 		},
 		"vs/workbench/contrib/customEditor/common/contributedCustomEditors": {
 			"builtinProviderDisplayName": "Innebygd"
@@ -4032,7 +4267,8 @@
 			"debugTypeNotSupported": "Den konfigurerte feilsøkingstypen «{0}» støttes ikke.",
 			"launchJsonDoesNotExist": "«launch.json» finnes ikke for den angitte arbeidsområdemappen.",
 			"nActiveSessions": "{0} aktive økter",
-			"noConfigurationNameInWorkspace": "Fant ikke startkonfigurasjonen «{0}» i arbeidsområdet."
+			"noConfigurationNameInWorkspace": "Fant ikke startkonfigurasjonen «{0}» i arbeidsområdet.",
+			"installAdditionalDebuggers": "Installer {0}-utvidelse"
 		},
 		"vs/workbench/contrib/debug/browser/debugSession": {
 			"noDebugAdapter": "Ingen feilsøker tilgjengelig. Kan ikke sende «{0}»"
@@ -4066,7 +4302,8 @@
 		"vs/workbench/contrib/debug/browser/debugViewlet": {
 			"miOpenConfigurations": "&&Åpne konfigurasjoner",
 			"openLaunchConfigDescription": "Åpner filen som brukes til å konfigurere hvordan programmet feilsøkes",
-			"startAdditionalSession": "Start en økt til"
+			"startAdditionalSession": "Start en økt til",
+			"debugPanel": "Feilsøkingskonsoll"
 		},
 		"vs/workbench/contrib/debug/browser/disassemblyView": {
 			"instructionNotAvailable": "Disassemblering er ikke tilgjengelig."
@@ -4818,10 +5055,16 @@
 		},
 		"vs/workbench/contrib/imageCarousel/browser/imageCarousel.contribution": {
 			"folderReadError": "Kunne ikke lese innholdet i mappen.",
-			"imageCarousel.explorerContextMenu.enabled": "Avgjør om **Åpne i bildeforhåndsvisning** vises i hurtigmenyen i utforskeren.",
-			"imageCarouselConfigurationTitle": "Forhåndsvisning av bilder",
 			"noImagesFound": "Fant ingen bilder i denne mappen.",
-			"openImagesInCarousel": "Åpne i bildeforhåndsvisning"
+			"openImagesInCarousel": "Åpne i bildeforhåndsvisning",
+			"imageCarousel.explorerTitle": "Forhåndsvisning av bilder"
+		},
+		"vs/workbench/contrib/imageCarousel/browser/imageCarouselEditor": {
+			"imageCarousel.downloadError": "Kunne ikke laste ned {0}: {1}"
+		},
+		"vs/workbench/contrib/imageCarousel/common/imageCarouselConfiguration": {
+			"imageCarousel.explorerContextMenu.enabled": "Avgjør om **Åpne i bildeforhåndsvisning** vises i hurtigmenyen i utforskeren.",
+			"imageCarouselConfigurationTitle": "Forhåndsvisning av bilder"
 		},
 		"vs/workbench/contrib/inlayHints/browser/inlayHintsAccessibilty": {
 			"read.title": "Les linje med innebygde hint",
@@ -5001,7 +5244,8 @@
 			"totalErrors": "Feil: {0}",
 			"totalInfos": "Informasjonsmeldinger: {0}",
 			"totalProblems": "Totalt {0} problemer",
-			"totalWarnings": "Advarsler: {0}"
+			"totalWarnings": "Advarsler: {0}",
+			"manyProblems": "10K+"
 		},
 		"vs/workbench/contrib/markers/browser/markersFileDecorations": {
 			"markers.showOnFile": "Vis feil og advarsler på filer og mapper. Overstyres når {0} er deaktivert.",
@@ -5143,6 +5387,13 @@
 			"diffAlgorithm.advancedWasm": "Bruker den avanserte sammenligningsalgoritmen fra den eksterne pakken `@vscode/diff` (WebAssembly).",
 			"diffAlgorithm.legacy": "Bruker den eldre sammenligningsalgoritmen."
 		},
+		"vs/workbench/contrib/mergeEditor/browser/mergeEditorAccessibilityHelp": {
+			"msg1": "Du er i en fletteeditor.",
+			"msg2": "Naviger mellom flettekonflikter med kommandoene Gå til neste ubehandlede konflikt{0} og Gå til forrige ubehandlede konflikt{1}.",
+			"msg3": "Kjør kommandoen Fletteeditor: Godta alle innkommende endringer fra venstre{0} og Fletteeditor: Godta alle gjeldende endringer fra høyre{1}",
+			"msg4": "Fullfør flettingen{0}.",
+			"msg5": "Bytt mellom fletteeditorens inndata, innkommende og gjeldende endringer {0}."
+		},
 		"vs/workbench/contrib/mergeEditor/browser/mergeEditorInput": {
 			"name": "Fletter: {0}"
 		},
@@ -5248,7 +5499,7 @@
 			"layoutNameExists": "Det finnes allerede et oppsett med navnet {0}.",
 			"layoutNameIcon": "Et oppsettnavn kan ikke inneholde ikonsyntaks som {0}.",
 			"layoutNoLongerExists": "Oppsettet {0} finnes ikke lenger.",
-			"namedLayouts.enabled": "Avgjør om du kan lagre vindusoppsett med navn og bytte mellom dem. Et navngitt oppsett inneholder plasseringen av sidefeltene, panelet og editorgruppene samt visningene som er festet til dem. Endringer du gjør mens et navngitt oppsett er aktivt, lagres i det oppsettet.",
+			"namedLayouts.enabled": "Avgjør om du kan lagre vindusoppsett med navn og bytte mellom dem. Et navngitt oppsett inneholder plasseringen av sidefeltene, panelet og editorgruppene, visningene som er festet til dem, og oppsettsinnstillingene det endrer, for eksempel om editorer viser faner. Endringer du gjør mens et navngitt oppsett er aktivt, lagres i det oppsettet. Når dette er slått på, er oppsettskontrollen i tittellinjen én enkelt knapp med en meny over oppsettene, i stedet for det `#workbench.layoutControl.type#` konfigurerer.",
 			"newLayout": "Nytt oppsett...",
 			"newLayout.description": "Oppretter et navngitt oppsett fra vinduets gjeldende oppsett og gjør det til det aktive oppsettet.",
 			"newLayoutPrompt": "Navn på det nye oppsettet basert på vinduets nåværende oppsett",
@@ -5257,7 +5508,7 @@
 			"renameLayoutPrompt": "Nytt navn på oppsettet {0}",
 			"renamedLayout": "Endret navnet på oppsettet fra {0} til {1}.",
 			"saveLayout": "Lagre oppsett",
-			"saveLayout.description": "Lagrer endringene i det aktive oppsettet. De lagres også når vinduet bytter til et annet oppsett eller lukkes.",
+			"saveLayout.description": "Lagrer endringene i det aktive oppsettet med en gang. De lagres også jevnlig, og når vinduet bytter til et annet oppsett eller lukkes.",
 			"savedLayout": "Lagret oppsettet {0}.",
 			"switchLayout": "Bytt oppsett...",
 			"switchLayoutPlaceholder": "Velg oppsettet du vil bytte til",
@@ -5553,6 +5804,9 @@
 			"showFoldingControls.mouseover": "Vis foldekontrollene bare når du peker på dem.",
 			"showFoldingControls.never": "Skjul alltid foldekontrollene og gjør margen smalere."
 		},
+		"vs/workbench/contrib/notebook/browser/notebookAccessibleView": {
+			"notebook.accessibleView.cellOutputHeader": "Celle {0} av {1}"
+		},
 		"vs/workbench/contrib/notebook/browser/notebookExtensionPoint": {
 			"Notebook id": "ID",
 			"Notebook mimetypes": "MIME-typer",
@@ -5711,6 +5965,9 @@
 			"show.label": "Oppstartsytelse",
 			"telemetry.performance.inputLatencySamplingProbability": "Sannsynlighet (0 til 1) for at telemetri om inndataforsinkelse rapporteres i denne økten. Bruk 0 for å deaktivere eller 1 for alltid å rapportere."
 		},
+		"vs/workbench/contrib/performance/browser/perfviewEditor": {
+			"name": "Oppstartsytelse"
+		},
 		"vs/workbench/contrib/performance/electron-browser/performance.contribution": {
 			"experimental.rendererProfiling": "Profiler trege gjengivelsesprosesser automatisk når innstillingen er aktivert."
 		},
@@ -5828,7 +6085,8 @@
 			"previewLabel": "Forhåndsvisning",
 			"user": "Bruker",
 			"workspace": "Arbeidsområde",
-			"workspaceUntrustedLabel": "Krever at arbeidsområdet er klarert"
+			"workspaceUntrustedLabel": "Krever at arbeidsområdet er klarert",
+			"policyLabelText": "Administreres av organisasjonen din"
 		},
 		"vs/workbench/contrib/preferences/browser/settingsLayout": {
 			"accessibility": "Tilgjengelighet",
@@ -5903,7 +6161,8 @@
 			"extensions": "Utvidelser",
 			"modified": "Innstillingen er konfigurert på gjeldende nivå.",
 			"resetSettingLabel": "Tilbakestill innstilling",
-			"settingsContextMenuTitle": "Flere handlinger... "
+			"settingsContextMenuTitle": "Flere handlinger... ",
+			"showExtension": "Vis utvidelse"
 		},
 		"vs/workbench/contrib/preferences/browser/settingsWidgets": {
 			"addItem": "Legg til element",
@@ -6058,7 +6317,8 @@
 			"multiChange": "{0} av {1} endring",
 			"multiChanges": "{0} av {1} endringer",
 			"show next change": "Vis neste endring",
-			"show previous change": "Vis forrige endring"
+			"show previous change": "Vis forrige endring",
+			"label.close": "Lukk"
 		},
 		"vs/workbench/contrib/scm/browser/scm.contribution": {
 			"alwaysShowActions": "Avgjør om handlinger på raden alltid vises i kildekontrollvisningen.",
@@ -6477,7 +6737,10 @@
 			"new.global.sep": "Nye kodesnutter",
 			"openSnippet.label": "Konfigurer kodesnutter",
 			"openSnippet.pickLanguage": "Velg en kodesnuttfil eller opprett kodesnutter",
-			"userSnippets": "Kodesnutter"
+			"userSnippets": "Kodesnutter",
+			"detail.label": "({0}) {1}",
+			"new.global_scope": "globale",
+			"new.workspace_scope": "{0} arbeidsområde"
 		},
 		"vs/workbench/contrib/snippets/browser/commands/fileTemplateSnippets": {
 			"label": "Fyll filen med kodesnutt",
@@ -6515,7 +6778,8 @@
 			"invalid.language": "Ukjent språk i `contributes.{0}.language`. Oppgitt verdi: {1}",
 			"invalid.language.0": "Når språket utelates, må verdien for `contributes.{0}.path` være en `.code-snippets`-fil. Oppgitt verdi: {1}",
 			"invalid.path.0": "Forventet en streng i `contributes.{0}.path`. Oppgitt verdi: {1}",
-			"invalid.path.1": "Forventet at `contributes.{0}.path` ({1}) skulle ligge i mappen til utvidelsen ({2}). Dette kan gjøre det vanskelig å flytte utvidelsen."
+			"invalid.path.1": "Forventet at `contributes.{0}.path` ({1}) skulle ligge i mappen til utvidelsen ({2}). Dette kan gjøre det vanskelig å flytte utvidelsen.",
+			"badVariableUse": "En eller flere snutter fra utvidelsen «{0}» forveksler svært sannsynlig snuttvariabler og snuttplassholdere (se https://code.visualstudio.com/docs/editor/userdefinedsnippets#_snippet-syntax for mer informasjon)"
 		},
 		"vs/workbench/contrib/surveys/browser/survey.contribution": {
 			"openSurvey": "Åpne undersøkelse"
@@ -6556,7 +6820,8 @@
 			"selectProblemMatcher": "Velg hvilke typer feil og advarsler det skal søkes etter i utdataene fra oppgaven",
 			"taskQuickPick.userSettings": "Bruker",
 			"taskRunningRemovingFolder": "Oppgaven «{0}» kjører.",
-			"tasksJsonComment": "\t// Se https://go.microsoft.com/fwlink/?LinkId=733558 \n\t// for dokumentasjon av formatet til tasks.json"
+			"tasksJsonComment": "\t// Se https://go.microsoft.com/fwlink/?LinkId=733558 \n\t// for dokumentasjon av formatet til tasks.json",
+			"TaskService.noConfiguration": "Feil: Oppgaveoppdagelsen {0} bidro ikke med en oppgave for følgende konfigurasjon:\n{1}\nOppgaven ignoreres."
 		},
 		"vs/workbench/contrib/tasks/browser/runAutomaticTasks": {
 			"workbench.action.tasks.manageAutomaticRunning": "Administrer automatiske oppgaver"
@@ -6635,7 +6900,8 @@
 			"task.executing.shell-integration": "Kjører oppgave: {0}",
 			"task.executing.shellIntegration": "Kjører oppgave: {0}",
 			"task.executingInFolder": "Kjører oppgave i mappen {0}: {1}",
-			"unknownProblemMatcher": "Finner ikke mønsteret for problemgjenkjenning {0}. Mønsteret ignoreres"
+			"unknownProblemMatcher": "Finner ikke mønsteret for problemgjenkjenning {0}. Mønsteret ignoreres",
+			"dependencyFailed": "Kunne ikke finne den avhengige oppgaven «{0}» i arbeidsområdemappen «{1}»"
 		},
 		"vs/workbench/contrib/tasks/common/problemMatcher": {
 			"ProblemMatcherParser.noDefinedPatter": "Feil: Mønsteret med identifikatoren {0} finnes ikke.",
@@ -6759,7 +7025,14 @@
 			"workbench.action.terminal.renameInstance": "Gi nytt navn...",
 			"workbench.action.terminal.runActiveFile": "Kjør aktiv fil",
 			"workbench.action.terminal.runSelectedText": "Kjør merket tekst",
-			"workbench.action.terminal.selectAll": "Merk alt"
+			"workbench.action.terminal.selectAll": "Merk alt",
+			"defaultTerminalProfile": "{0} (standard)",
+			"split.profile": "Del terminal med profil",
+			"workbench.action.tasks.configureTaskRunner": "Konfigurer oppgaver...",
+			"workbench.action.tasks.runTask": "Kjør oppgave...",
+			"workbench.action.terminal.newWithProfile.short": "Ny terminal med profil...",
+			"workbench.action.terminal.openSettings": "Konfigurer terminalinnstillinger",
+			"workbench.action.terminal.selectDefaultProfile": "Velg standardprofil"
 		},
 		"vs/workbench/contrib/terminal/browser/terminalProfileQuickpick": {
 			"ICreateContributedTerminalProfileOptions": "fra utvidelser",
@@ -7128,7 +7401,9 @@
 			"followLink": "Følg lenke",
 			"followLinkUrl": "Lenke",
 			"terminalLinkHandler.followLinkAlt.mac": "tilvalg + klikk",
-			"terminalLinkHandler.followLinkCmd": "kommando + klikk"
+			"terminalLinkHandler.followLinkCmd": "kommando + klikk",
+			"terminalLinkHandler.followLinkAlt": "alt + klikk",
+			"terminalLinkHandler.followLinkCtrl": "ctrl + klikk"
 		},
 		"vs/workbench/contrib/terminalContrib/notification/browser/terminalNotificationHandler": {
 			"terminalNotificationDisable": "Deaktiver terminalvarsler",
@@ -7577,7 +7852,8 @@
 			"restartToUpdate": "Start på nytt for å oppdatere",
 			"showReleaseNotes": "Vis versjonsmerknader",
 			"showReleaseNotesCurrentFile": "Åpne gjeldende fil som produktmerknader",
-			"showUpdateInfo": "Vis oppdateringsinformasjon"
+			"showUpdateInfo": "Vis oppdateringsinformasjon",
+			"releaseNotesFromFileNone": "Kan ikke åpne gjeldende fil som versjonsmerknader"
 		},
 		"vs/workbench/contrib/update/browser/updateTitleBarEntry": {
 			"updateIndicator.checking": "Sjekker...",
@@ -7712,6 +7988,7 @@
 			"importProfile": "Importer profil...",
 			"keybindings": "Hurtigtaster",
 			"localAuthority": "Lokal",
+			"mcp": "MCP-servere",
 			"name": "Navn",
 			"newProfile": "Ny profil",
 			"no_folder_description": "Ingen mapper eller arbeidsområder bruker denne profilen",
@@ -7940,6 +8217,9 @@
 		"vs/workbench/contrib/welcomeWalkthrough/browser/walkThrough.contribution": {
 			"miPlayground": "&&Editorlekeplass"
 		},
+		"vs/workbench/contrib/welcomeWalkthrough/browser/walkThroughPart": {
+			"walkThrough.unboundCommand": "ikke tilordnet"
+		},
 		"vs/workbench/contrib/workspace/browser/workspace.contribution": {
 			"cancelWorkspaceTrustButton": "Avbryt",
 			"checkboxString": "Stol på forfatterne av alle filene i den overordnede mappen «{0}»",
@@ -8159,6 +8439,9 @@
 		"vs/workbench/services/configuration/browser/configurationService": {
 			"setting description": "Angi innstillinger som skal gjelde for alle profiler."
 		},
+		"vs/workbench/services/configuration/common/configurationEditing": {
+			"open": "Åpne innstillinger"
+		},
 		"vs/workbench/services/configurationResolver/browser/baseConfigurationResolverService": {
 			"commandVariable.noStringType": "Kan ikke erstatte kommandovariabelen '{0}' fordi kommandoen ikke returnerte et resultat av typen string.",
 			"inputVariable.command.noStringType": "Kan ikke erstatte inndatavariabelen '{0}' fordi kommandoen '{1}' ikke returnerte et resultat av typen string.",
@@ -8317,7 +8600,12 @@
 		},
 		"vs/workbench/services/extensions/electron-browser/nativeExtensionService": {
 			"restartExtensionHost": "Start utvidelsesverten på nytt",
-			"restartExtensionHost.reason": "En uttrykkelig forespørsel"
+			"restartExtensionHost.reason": "En uttrykkelig forespørsel",
+			"extensionService.autoRestart": "Utvidelsesverten ble uventet avsluttet. Starter på nytt...",
+			"extensionService.crash": "Utvidelsesverten ble uventet avsluttet 3 ganger i løpet av de siste 5 minuttene.",
+			"learnMore": "Finn ut mer",
+			"restart": "Start utvidelsesverten på nytt",
+			"startBisect": "Start halveringssøk i utvidelser"
 		},
 		"vs/workbench/services/filesConfiguration/common/filesConfigurationService": {
 			"configuredReadonly": "Redigeringsprogrammet er skrivebeskyttet fordi filen ble skrivebeskyttet i innstillingene. [Klikk her](command:{0}) for å endre innstillingene eller [bytt modus for denne økten](command:{1}).",
@@ -8329,12 +8617,14 @@
 			"invalid.keybindings": "Ugyldig `contributes.{0}`: {1}",
 			"nonempty": "forventet en verdi som ikke er tom.",
 			"optstring": "egenskapen `{0}` kan utelates, men må være av typen `string` hvis den angis",
-			"requirestring": "egenskapen `{0}` er obligatorisk og må være av typen `string`"
+			"requirestring": "egenskapen `{0}` er obligatorisk og må være av typen `string`",
+			"unboundCommands": "Her er andre tilgjengelige kommandoer: "
 		},
 		"vs/workbench/services/keybinding/common/keybindingEditing": {
 			"errorInvalidConfiguration": "Kan ikke skrive til konfigurasjonsfilen for hurtigtaster. Den inneholder et objekt som ikke er av typen Array. Åpne filen, rett opp feilen og prøv på nytt.",
 			"errorKeybindingsFileDirty": "Kan ikke skrive fordi konfigurasjonsfilen for hurtigtaster har ulagrede endringer. Lagre filen først, og prøv på nytt.",
-			"parseErrors": "Kan ikke skrive til konfigurasjonsfilen for hurtigtaster. Åpne filen, rett opp feil og advarsler og prøv på nytt."
+			"parseErrors": "Kan ikke skrive til konfigurasjonsfilen for hurtigtaster. Åpne filen, rett opp feil og advarsler og prøv på nytt.",
+			"emptyKeybindingsHeader": "Plasser hurtigtastene dine i denne filen for å overstyre standardene"
 		},
 		"vs/workbench/services/label/common/labelService": {
 			"workspaceNameVerbose": "{0} (arbeidsområde)"
@@ -8354,7 +8644,8 @@
 			"opt.icon": "egenskapen `{0}` kan utelates og må være av typen `object` med egenskapene `{1}` og `{2}` av typen `string`",
 			"opt.mimetypes": "egenskapen `{0}` kan utelates og må være av typen `string[]`",
 			"require.id": "egenskapen `{0}` er obligatorisk og må være av typen `string`",
-			"snippets": "Kodesnutter"
+			"snippets": "Kodesnutter",
+			"invalid": "Ugyldig `contributes.{0}`. Forventet en matrise."
 		},
 		"vs/workbench/services/localization/electron-browser/localeService": {
 			"installing": "Installerer språkstøtte for {0}...",
@@ -8382,6 +8673,9 @@
 		},
 		"vs/workbench/services/preferences/common/preferencesEditorInput": {
 			"settingsEditor2InputName": "Innstillinger"
+		},
+		"vs/workbench/services/preferences/common/preferencesModels": {
+			"defaultKeybindingsHeader": "Overstyr hurtigtaster ved å plassere dem i hurtigtastfilen din."
 		},
 		"vs/workbench/services/preferences/common/preferencesValidation": {
 			"invalidTypeError": "Innstillingen har ugyldig type. Forventet {0}. Rett opp i JSON.",
@@ -8439,7 +8733,8 @@
 			"confirmOverwrite": "«{0}» finnes allerede. Vil du erstatte den?",
 			"makeWriteableButtonLabel": "&&Lagre likevel",
 			"overwriteIrreversible": "Det finnes allerede en fil eller mappe med navnet «{0}» i mappen «{1}». Hvis du erstatter den, overskrives det eksisterende innholdet.",
-			"replaceButtonLabel": "&&Erstatt"
+			"replaceButtonLabel": "&&Erstatt",
+			"fileBinaryError": "Filen ser ut til å være binær og kan ikke åpnes som tekst"
 		},
 		"vs/workbench/services/themes/common/colorExtensionPoint": {
 			"colors": "Farger",
@@ -8523,6 +8818,9 @@
 		"vs/workbench/services/userDataProfile/browser/iconPicker": {
 			"changeIcon": "Endre ikon"
 		},
+		"vs/workbench/services/userDataProfile/browser/iconSelectBox": {
+			"resetIcon": "Tilbakestill til standard"
+		},
 		"vs/workbench/services/userDataProfile/browser/keybindingsResource": {
 			"keybindings": "Hurtigtaster"
 		},
@@ -8549,10 +8847,15 @@
 			"download sync activity title": "Last ned aktivitet for synkronisering av innstillinger",
 			"sync category": "Synkronisering av innstillinger"
 		},
+		"vs/workbench/services/views/browser/viewDescriptorService": {
+			"hideView": "Skjul «{0}»",
+			"resetViewLocation": "Tilbakestill plassering"
+		},
 		"vs/workbench/services/views/browser/viewsService": {
 			"focus view": "Fokuser på visningen {0}",
 			"show view": "Vis {0}",
-			"toggle view": "Slå av/på {0}"
+			"toggle view": "Slå av/på {0}",
+			"resetViewLocation": "Tilbakestill plassering"
 		},
 		"vs/workbench/services/workingCopy/common/workingCopyHistoryService": {
 			"default.source": "Fil lagret",

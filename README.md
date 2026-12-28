@@ -27,7 +27,7 @@ RSCode is VS Code 1.150.0 rebuilt as a native app in Rust on [GPUI](https://www.
 
 ## What this fork changes
 
-The fork's branch is based on the original's `main`, last merged at RSCode 1.151.0.6 (VS Code 1.151.0) and the original's `main` of 26 December 2026. Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
+The fork's branch is based on the original's `main`, last merged at RSCode 1.151.0.6 (VS Code 1.151.0) and the original's `main` of 28 December 2026. Fixes with a number answer the issue with that number in the [original repository](https://github.com/rokartur/rscode/issues).
 
 **Windows**
 - Fixed the extension host, webviews and extensions not working on Windows.

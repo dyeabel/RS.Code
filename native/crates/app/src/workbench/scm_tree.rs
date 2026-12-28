@@ -69,9 +69,7 @@ impl Workbench {
         let hovered = self.scm.hovered_row.as_ref() == Some(&id);
         let hover_id = id.clone();
         let root = super::host_requests::uri_parts(&provider.root_uri).map(|(_, path)| path).unwrap_or_default();
-        let paths: Vec<PathBuf> = group.resources.iter().map(resource_path).collect();
         let folder = root.join(&key.2);
-        let args: Vec<Value> = folder_resources(&folder, &paths).into_iter().map(|index| Self::resource_arg(provider, group, &group.resources[index])).collect();
         // renderCompressedElements: `fileDecorations: { colors: false, badges: true }`; labels.ts titles the label with
         // its path, then the decoration's tooltip.
         let decoration = self.file_decoration(&folder, true);
@@ -81,7 +79,8 @@ impl Workbench {
             None => crate::quick_input::path_label(&folder, None),
         };
         let hover = self.hover_target(gpui::SharedString::from(format!("{id}-hover")), super::hover::HoverContent::Text(title), super::hover::HoverOptions::mouse());
-        let actions = self.inline_actions(MenuId::ScmResourceFolderContext, None, &context, args.clone(), foreground, cx);
+        let actions = self.scm_inline_actions_row(hovered, || self.inline_actions(MenuId::ScmResourceFolderContext, None, &context, Self::folder_args(provider, group, &folder), foreground, cx));
+        let (provider_handle, group_handle) = (provider.handle, group.handle);
         let selector = id.to_string();
         // iconLabel.ts with a compressed label array: the folder segments joined by a half-opaque `/` with 2px on
         // each side (iconlabel.css `.label-separator`).
@@ -123,8 +122,11 @@ impl Workbench {
                 cx.notify();
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {
+                let Some(provider) = workbench.scm.model.provider(provider_handle) else { return };
+                let Some(group) = provider.groups.iter().find(|group| group.handle == group_handle) else { return };
+                let args = Self::folder_args(provider, group, &folder);
                 let actions = crate::menus::menu_group_actions(&workbench.menus, MenuId::ScmResourceFolderContext, &*context, |group| group != "inline");
-                workbench.show_context_menu_actions(actions, &context, Bounds::new(event.position, Default::default()), args.clone(), window, cx);
+                workbench.show_context_menu_actions(actions, &context, Bounds::new(event.position, Default::default()), args, window, cx);
             }))
             .child(hover)
             .child(self.icon(if expanded { "chevron-down" } else { "chevron-right" }, TWISTIE, 16., foreground))
@@ -134,8 +136,15 @@ impl Workbench {
                 icon.debug_selector(move || icon_selector).ml(px(3.))
             }))
             .child(label_box)
-            .children(self.scm_inline_actions_row(hovered, actions))
+            .children(actions)
             .children(badge)
+    }
+
+    /// `RepositoryPaneActionRunner.runAction`: a folder's resources. It reads every change of the group, so a row asks
+    /// for them when its actions show or its menu opens, not in each frame.
+    fn folder_args(provider: &Provider, group: &Group, folder: &Path) -> Vec<Value> {
+        let paths: Vec<PathBuf> = group.resources.iter().map(resource_path).collect();
+        folder_resources(folder, &paths).into_iter().map(|index| Self::resource_arg(provider, group, &group.resources[index])).collect()
     }
 
     pub(super) fn scm_tree_mode(&self) -> bool {

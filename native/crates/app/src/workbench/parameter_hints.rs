@@ -245,7 +245,7 @@ impl Workbench {
             }
         }
         if self.parameter_hints.announced_label.as_deref() != Some(label.as_str()) {
-            self.aria_alert(&format!("{label}, hint"));
+            self.aria_alert(&crate::nls::localize_args("vs/editor/contrib/parameterHints/browser/parameterHintsWidget#hint", "{0}, hint", &[&label]));
             self.parameter_hints.announced_label = Some(label);
         }
     }

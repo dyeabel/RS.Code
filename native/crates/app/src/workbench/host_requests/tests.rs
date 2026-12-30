@@ -858,3 +858,41 @@ fn open_document_rejects_an_existing_model_over_the_sync_limit(cx: &mut TestAppC
     });
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A file changed between the read for a provider command and the model it opens.
+#[gpui::test]
+fn a_model_opened_from_an_outdated_read_takes_the_file_s_text(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = workbench_in("outdated-read", cx);
+    let path = dir.join("far.js");
+    let read = || crate::workbench::text_files::read_with_stat(&path).unwrap();
+    let first = read();
+    let seen = first.0;
+    std::fs::write(&path, "changed text").unwrap();
+    let changed = read();
+    workbench.update(cx, |workbench, cx| {
+        workbench.open_read_model("file", &path, Ok(first), cx).unwrap();
+        workbench.update_read_model("file", &path, seen, changed, cx).unwrap();
+        let text = |workbench: &Workbench| workbench.editors.model("file", &path).unwrap().document().lines.clone();
+        assert_eq!(text(workbench), ["changed text"]);
+        workbench.update_read_model("file", &path, seen, (seen, b"older".to_vec()), cx).unwrap();
+        assert_eq!(text(workbench), ["changed text"], "reloaded meanwhile");
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// mainThreadDocuments.ts: neither read of a file for a provider command syncs one over 50 MB.
+#[gpui::test]
+fn a_file_over_the_sync_limit_is_not_read_for_a_command(cx: &mut TestAppContext) {
+    let (dir, workbench, cx) = workbench_in("large-read", cx);
+    let path = dir.join("far.js");
+    let large = || (None, vec![b'a'; 50 * 1024 * 1024 + 1]);
+    workbench.update(cx, |workbench, cx| {
+        let error = workbench.open_read_model("file", &path, Ok(large()), cx).unwrap_err();
+        assert!(error["message"].as_str().unwrap().contains("Files above 50MB"), "{error}");
+        assert!(workbench.editors.model("file", &path).is_none());
+        workbench.open_read_model("file", &path, Ok((None, b"small".to_vec())), cx).unwrap();
+        workbench.update_read_model("file", &path, None, large(), cx).unwrap_err();
+        assert_eq!(workbench.editors.model("file", &path).unwrap().document().lines, ["small"]);
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}

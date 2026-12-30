@@ -233,14 +233,15 @@ impl Workbench {
 
     /// The file's bytes, with its stat kept for the save conflict check: a file resolved without a tab needs it too.
     pub(super) fn read_bytes(&mut self, scheme: &str, path: &Path) -> std::io::Result<Vec<u8>> {
-        files::unc::check_unc_access(path)?;
-        // Before the read: a write in between then fails the next save instead of being overwritten.
-        let stat = stat(path);
-        let bytes = std::fs::read(path)?;
+        let (stat, bytes) = read_with_stat(path)?;
+        self.keep_stat(scheme, path, stat);
+        Ok(bytes)
+    }
+
+    pub(super) fn keep_stat(&mut self, scheme: &str, path: &Path, stat: Option<Stat>) {
         if let Some(stat) = stat {
             self.text_files.stats.insert((scheme.to_string(), path.to_path_buf()), stat);
         }
-        Ok(bytes)
     }
 
     /// A file editor's model as `TextFileEditor.setInput` resolves it: a file over `workbench.editorLargeFileConfirmation`
@@ -1223,6 +1224,14 @@ fn write_elevated(path: &Path, bytes: &[u8], unlock: bool) -> Result<(), SaveErr
         true => Ok(()),
         false => Err(SaveError::Other(String::from_utf8_lossy(&output.stderr).trim().to_string())),
     }
+}
+
+/// A file's bytes and the stat to keep with them, for a read off the main thread.
+pub(super) fn read_with_stat(path: &Path) -> std::io::Result<(Option<Stat>, Vec<u8>)> {
+    files::unc::check_unc_access(path)?;
+    // Before the read: a write in between then fails the next save instead of being overwritten.
+    let stat = stat(path);
+    Ok((stat, std::fs::read(path)?))
 }
 
 pub(super) fn stat(path: &Path) -> Option<Stat> {

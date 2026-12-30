@@ -1407,10 +1407,13 @@ fn document_symbols_answer_for_a_file_that_is_not_open(cx: &mut TestAppContext) 
     std::fs::write(dir.join("closed.json"), "{}").unwrap();
     let mut symbols = |name: &str| {
         let uri = exthost::scan::file_uri(&dir.join(name));
-        workbench.update_in(cx, |workbench, window, cx| workbench.execute_command("_executeDocumentSymbolProvider", vec![uri], window, cx))
+        let outcome = workbench.update_in(cx, |workbench, window, cx| workbench.execute_command("_executeDocumentSymbolProvider", vec![uri], window, cx));
+        cx.run_until_parked();
+        let crate::commands::Outcome::Pending(mut symbols) = outcome else { panic!("reads the file first") };
+        symbols.try_recv().unwrap().expect("an answer")
     };
-    assert!(matches!(symbols("closed.json"), crate::commands::Outcome::Pending(_)));
-    assert!(matches!(symbols("gone.json"), crate::commands::Outcome::Ready(Err(_))));
+    assert_eq!(symbols("closed.json"), Ok(json!([])));
+    assert!(symbols("gone.json").is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

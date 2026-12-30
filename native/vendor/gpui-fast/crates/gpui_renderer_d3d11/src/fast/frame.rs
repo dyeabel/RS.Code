@@ -15,6 +15,7 @@ use std::slice;
 
 use anyhow::{Context as _, Result};
 use gpui::{PaintedPath, PrimitiveBatch, Scene};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::{
     Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
     Direct3D11::{
@@ -46,6 +47,9 @@ pub(crate) struct FrameState {
     pub(crate) rounded_masks: crate::fast::rounded_clip::Masks,
     /// Set where overdraw culling is not wanted (`fast::occlusion::wanted`).
     pub(crate) skip_occlusion: bool,
+    /// RS.Code: the only parts of the target the scene is drawn for, apart
+    /// from each other (`fast::buffer_age`); empty for all of it.
+    pub(crate) damage: Vec<RECT>,
     /// VSRustium: the backdrop blur's shaders and scratch textures.
     pub(crate) backdrop_blur: crate::fast::backdrop_blur::BackdropBlur,
 }
@@ -243,11 +247,12 @@ pub(crate) fn draw_scene_masked(
     let mut restore_upload = false;
     // Primitives a later opaque rectangle hides are not drawn (none under
     // a mask, whose antialiased edge would show them).
-    let occlusion = if mask.is_none() && !frame.skip_occlusion {
+    let mut occlusion = if mask.is_none() && !frame.skip_occlusion {
         crate::fast::occlusion::Occlusion::of(scene, |sprite| target.atlas.is_opaque(&sprite.tile))
     } else {
         crate::fast::occlusion::Occlusion::default()
     };
+    occlusion.draw_only(&frame.damage);
     // `DirectXRenderer::upload_scene_buffers` uploaded the frame's own.
     if target.depth_scale.is_none() {
         upload_paths(target, pipelines, frame, scene)?;
@@ -264,6 +269,7 @@ pub(crate) fn draw_scene_masked(
             &pipelines.quad_pipeline,
             batch_params,
             scene.quads.len() as u32,
+            &frame.damage,
         )?;
         let _ = depth_scale;
     }
@@ -313,6 +319,9 @@ pub(crate) fn draw_scene_masked(
             && let Some(group) = crate::fast::rounded_clip::group(scene, texture_id)
         {
             for index in range.clone() {
+                if occlusion.misses(&scene.polychrome_sprites[index]) {
+                    continue;
+                }
                 crate::fast::rounded_clip::draw_group(
                     target,
                     pipelines,
@@ -335,12 +344,18 @@ pub(crate) fn draw_scene_masked(
             restore_upload = false;
         }
         crate::fast::rounded_clip::bind(target, &mut frame.rounded_masks, mask)?;
-        let FrameState { state, layers, .. } = frame;
+        let FrameState {
+            state,
+            layers,
+            damage,
+            ..
+        } = frame;
         let mut draw = Draw {
             device_context,
             state,
             batch_params,
             sampler: &target.globals.sampler,
+            damage,
         };
         match batch {
             PrimitiveBatch::Shadows(range) if !occlusion.is_empty() => {
@@ -487,6 +502,7 @@ struct Draw<'a> {
     state: &'a mut DrawState,
     batch_params: &'a ID3D11Buffer,
     sampler: &'a Option<ID3D11SamplerState>,
+    damage: &'a [RECT],
 }
 
 impl Draw<'_> {
@@ -515,8 +531,23 @@ impl Draw<'_> {
         if let Some(texture) = texture {
             self.state.set_texture(context, texture, self.sampler);
         }
-        unsafe { context.DrawInstanced(4, instance_count as u32, 0, 0) };
+        draw_in(context, self.damage, instance_count as u32);
         Ok(())
+    }
+}
+
+/// Draws the instances bound, once for each rectangle of `damage` and only in
+/// it, or everywhere when there is none. The caller enables the scissor test.
+pub(crate) fn draw_in(context: &ID3D11DeviceContext, damage: &[RECT], instance_count: u32) {
+    // SAFETY: draws on the device's thread, the caller's pipeline bound.
+    let draw = || unsafe { context.DrawInstanced(4, instance_count, 0, 0) };
+    if damage.is_empty() {
+        draw();
+    }
+    for rect in damage {
+        // SAFETY: as above; the rectangle is copied.
+        unsafe { context.RSSetScissorRects(Some(slice::from_ref(rect))) };
+        draw();
     }
 }
 

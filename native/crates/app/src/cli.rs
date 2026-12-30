@@ -173,6 +173,8 @@ fn child_env(vars: impl IntoIterator<Item = (String, String)>, cwd: &Path) -> Ve
 /// as upstream when the binary is in an app bundle, so the app starts as from the Dock (issue 102975). `--verbose`
 /// and `--status` print the app's output: upstream redirects `open`'s to temp files, the port runs the binary.
 fn spawn_app(argv: &[String], shows_output: bool) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    disable_stdio_inheritance();
     let exe = std::env::current_exe()?;
     let env = child_env(std::env::vars(), &std::env::current_dir()?);
     let bundled = exe.parent().and_then(Path::parent).is_some_and(|contents| contents.join("Info.plist").is_file());
@@ -201,6 +203,18 @@ fn spawn_app(argv: &[String], shows_output: bool) -> std::io::Result<std::proces
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     }
     command.spawn()
+}
+
+/// Node's `uv_disable_stdio_inheritance`: the app would hold the caller's pipes, so `rscode . | more` or a script that
+/// reads the output waited until the app quit. A `Stdio::inherit` child still gets its own inheritable copies.
+#[cfg(windows)]
+fn disable_stdio_inheritance() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both calls take and return handles by value; a null or closed one only makes the second fail.
+        unsafe { SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// cli.ts `--wait`: until the marker is deleted (pfs.ts `whenDeleted`, checked each second) or the launch failed.
@@ -486,6 +500,48 @@ mod tests {
         super::copy_stdin(&[b'G', 0xFC, b'n'][..], file, "iso88591");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Gün");
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// The variable that makes the two helper tests below play the CLI and the app; it names the file the app waits for.
+    #[cfg(windows)]
+    const STDIO_TEST: &str = "RSCODE_TEST_CLI_STDIO";
+
+    #[cfg(windows)]
+    #[test]
+    fn the_app_does_not_hold_the_output_pipe_of_the_cli() {
+        let quit = std::env::temp_dir().join(format!("rscode-cli-stdio-{}", std::process::id()));
+        let _ = std::fs::remove_file(&quit);
+        let mut cli = std::process::Command::new(std::env::current_exe().unwrap());
+        cli.args(["--exact", "cli::tests::stdio_test_cli", "--nocapture"]).env(STDIO_TEST, &quit);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(cli.output()));
+        // `output` returns at the end of the pipe, while the app still runs: it waits for the file.
+        let output = receiver.recv_timeout(std::time::Duration::from_secs(20));
+        std::fs::write(&quit, "").unwrap();
+        let output = output.expect("the pipe closes with the CLI, not with the app").unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("app started"), "{output:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stdio_test_cli() {
+        if std::env::var_os(STDIO_TEST).is_some() {
+            super::spawn_app(&["--exact", "cli::tests::stdio_test_app"].map(String::from), false).unwrap();
+            println!("app started");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stdio_test_app() {
+        let Some(quit) = std::env::var_os(STDIO_TEST) else { return };
+        for _ in 0..600 {
+            if Path::new(&quit).exists() {
+                let _ = std::fs::remove_file(&quit);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 
     #[test]

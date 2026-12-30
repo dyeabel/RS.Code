@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Packages the Windows build as VS Code's Windows archive lays it out: the release binary (named applicationName) and
-// bun.exe, bin\<applicationName>.cmd from upstream's resources/win32/bin/code.cmd, the app files in resources\app
+// bun.exe, the command line scripts and file icons (launchers.ts), the app files in resources\app
 // (port/tools/package/app-files.ts, packages copied hoisted: no links). Every native binary must be a PE of the target arch:
 // the VS Code tree's pnpm install on the same runner built them. Then it writes RSCode-<display version>-win32-<arch>.zip
 // next to the folder (the folder's content at the zip's root, as VS Code's) and the feed entries of port/notes.md
@@ -9,10 +9,11 @@
 //   bun port/tools/windows/package-windows    env VSCODE_GPUI_EXTENSIONS (default the VS Code tree's extensions), OUT
 //   (default <target dir>/RSCode-win32-<arch>), VERSION, PRERELEASE=1, TAG, PRODUCT as package-app, APP_PART_ZIP (RS.Code:
 //   a cached app part, port/tools/windows/portable-parts, instead of the VS Code tree's files).
-import { closeSync, cpSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, mkdirSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { buildProduct, copyAppFiles, displayVersion, writeFeedEntries } from '../package/app-files.ts';
 import { vscodeSrc } from '../lib/vscode-src.ts';
+import { writeFileIcons, writeLaunchers } from './launchers.ts';
 
 if (process.platform !== 'win32') {
 	throw new Error('package-windows runs on Windows (windows.yml); macOS builds are port/tools/macos/package-app');
@@ -35,10 +36,8 @@ if (appPartZip) {
 	await Bun.$`7z x -y -bso0 -o${out} ${appPartZip}`;
 } else {
 	cpSync(realpathSync(Bun.which('bun')!), join(out, 'bun.exe'));
-	// gulpfile.vscode.ts on win32: the CLI script, run by the binary as Electron (cli.rs takes the CLI part).
-	const shellCommand = readFileSync(join(vscodeSrc, 'resources/win32/bin/code.cmd'), 'utf8').replaceAll('@@NAME@@', name);
-	mkdirSync(join(out, 'bin'));
-	writeFileSync(join(out, 'bin', `${name}.cmd`), shellCommand.replace(/\r?\n/g, '\r\n'));
+	writeLaunchers(out, product);
+	writeFileIcons(app);
 }
 cpSync(join(targetDir, 'release/rscode.exe'), join(out, `${name}.exe`));
 writeFileSync(join(app, 'product.json'), JSON.stringify(product, null, '\t'));

@@ -35,6 +35,7 @@ UninstallDisplayIcon={app}\{#ApplicationName}.exe
 UninstallDisplayName={#NameLong} {#Version} (All Users)
 #endif
 ChangesEnvironment=true
+ChangesAssociations=true
 MinVersion=10.0
 SourceDir={#SourceDir}
 AppVersion={#Version}
@@ -63,13 +64,14 @@ Type: filesandordirs; Name: "{app}\bin"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "addcontextmenufiles"; Description: "{cm:AddContextMenuFiles,{#NameShort}}"; GroupDescription: "{cm:Other}"; Flags: unchecked
 Name: "addcontextmenufolders"; Description: "{cm:AddContextMenuFolders,{#NameShort}}"; GroupDescription: "{cm:Other}"; Flags: unchecked
+Name: "associatewithfiles"; Description: "{cm:AssociateWithFiles,{#NameShort}}"; GroupDescription: "{cm:Other}"
 Name: "addtopath"; Description: "{cm:AddToPath}"; GroupDescription: "{cm:Other}"
 #if InstallTarget == "user"
 Name: "runcode"; Description: "{cm:RunAfter,{#NameShort}}"; GroupDescription: "{cm:Other}"; Check: WizardSilent
 #endif
 
 [Files]
-Source: "*"; Excludes: "\resources\app\product.json"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "*"; Excludes: "\resources\app\product.json,\bin\rscode-register.*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#ProductFile}"; DestDir: "{app}\resources\app"; Flags: ignoreversion
 
 [Icons]
@@ -81,6 +83,17 @@ Name: "{autodesktop}\{#NameLong}"; Filename: "{app}\{#ApplicationName}.exe"; Tas
 Filename: "{app}\{#ApplicationName}.exe"; Description: "{cm:LaunchProgram,{#NameLong}}"; Tasks: runcode; Flags: nowait postinstall; Check: WizardSilent
 Filename: "{app}\{#ApplicationName}.exe"; Description: "{cm:LaunchProgram,{#NameLong}}"; Flags: nowait postinstall; Check: not WizardSilent
 #endif
+
+#define FileIconDir "{app}\resources\app\resources\win32"
+#define FileAssociation(str Extension, str FileType, str IconName, int AlwaysShowExt = 0) \
+  'Root: HKA; Subkey: "Software\Classes\.' + Extension + '"; ValueType: none; Flags: uninsdeletekeyifempty; Tasks: associatewithfiles' + NewLine + \
+  'Root: HKA; Subkey: "Software\Classes\.' + Extension + '\OpenWithProgids"; ValueType: string; ValueName: "' + RegValueName + '.' + Extension + '"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: associatewithfiles' + NewLine + \
+  'Root: HKA; Subkey: "Software\Classes\' + RegValueName + '.' + Extension + '"; ValueType: string; ValueName: ""; ValueData: "{cm:SourceFile,' + FileType + '}"; Flags: uninsdeletekey; Tasks: associatewithfiles' + NewLine + \
+  (AlwaysShowExt ? 'Root: HKA; Subkey: "Software\Classes\' + RegValueName + '.' + Extension + '"; ValueType: string; ValueName: "AlwaysShowExt"; ValueData: ""; Flags: uninsdeletekey; Tasks: associatewithfiles' + NewLine : '') + \
+  'Root: HKA; Subkey: "Software\Classes\' + RegValueName + '.' + Extension + '\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "' + FileIconDir + '\' + IconName + '.ico,0"; Tasks: associatewithfiles' + NewLine + \
+  'Root: HKA; Subkey: "Software\Classes\' + RegValueName + '.' + Extension + '\shell\open"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\' + ApplicationName + '.exe"""; Tasks: associatewithfiles' + NewLine + \
+  'Root: HKA; Subkey: "Software\Classes\' + RegValueName + '.' + Extension + '\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\' + ApplicationName + '.exe"" ""%1"""; Tasks: associatewithfiles' + NewLine + \
+  'Root: HKA; Subkey: "Software\' + RegValueName + '\Capabilities\FileAssociations"; ValueType: string; ValueName: ".' + Extension + '"; ValueData: "' + RegValueName + '.' + Extension + '"; Flags: uninsdeletevalue; Tasks: associatewithfiles'
 
 [Registry]
 Root: HKA; Subkey: "Software\Classes\*\shell\{#RegValueName}"; ValueType: expandsz; ValueName: ""; ValueData: "{cm:OpenWithCodeContextMenu,{#NameShort}}"; Tasks: addcontextmenufiles; Flags: uninsdeletekey
@@ -95,6 +108,7 @@ Root: HKA; Subkey: "Software\Classes\directory\background\shell\{#RegValueName}\
 Root: HKA; Subkey: "Software\Classes\Drive\shell\{#RegValueName}"; ValueType: expandsz; ValueName: ""; ValueData: "{cm:OpenWithCodeContextMenu,{#NameShort}}"; Tasks: addcontextmenufolders; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Drive\shell\{#RegValueName}"; ValueType: expandsz; ValueName: "Icon"; ValueData: "{app}\{#ApplicationName}.exe"; Tasks: addcontextmenufolders
 Root: HKA; Subkey: "Software\Classes\Drive\shell\{#RegValueName}\command"; ValueType: expandsz; ValueName: ""; ValueData: """{app}\{#ApplicationName}.exe"" ""%V"""; Tasks: addcontextmenufolders
+Root: HKA; Subkey: "Software\{#RegValueName}"; ValueType: none; Flags: uninsdeletekeyifempty
 #if InstallTarget == "system"
 ; Remember the appended text, including whether we added its separator.
 Root: HKA; Subkey: "{#OwnershipKey}"; ValueType: string; ValueName: "PathSuffix"; ValueData: "{code:RecordedSuffix|{app}\bin}"; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: addtopath; Check: NeedsAddToPath(ExpandConstant('{app}\bin'))
@@ -102,6 +116,166 @@ Root: HKA; Subkey: "{#OwnershipKey}"; ValueType: string; ValueName: "PathSuffix"
 Root: HKA; Subkey: "{#EnvKey}"; ValueType: expandsz; ValueName: "Path"; ValueData: "{code:AddToPath|{app}\bin}"; Tasks: addtopath; Check: NeedsAddToPath(ExpandConstant('{app}\bin')){#PathFlags}
 ; App Paths: the Run dialog and Explorer's address bar find the app by name.
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#ApplicationName}.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\{#ApplicationName}.exe"; Flags: uninsdeletekey
+; Registered Applications & Capabilities: exposes the app and its per-language ProgIDs in Windows Settings -> Default apps.
+Root: HKA; Subkey: "Software\{#RegValueName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#NameLong}"; Flags: uninsdeletekey; Tasks: associatewithfiles
+Root: HKA; Subkey: "Software\{#RegValueName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{#NameLong}"; Tasks: associatewithfiles
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#RegValueName}"; ValueData: "Software\{#RegValueName}\Capabilities"; Flags: uninsdeletevalue; Tasks: associatewithfiles
+; Per-extension file associations and per-language DefaultIcon bindings (generated from port/tools/windows/file-associations.ts).
+#emit FileAssociation("ascx", "ASCX", "xml")
+#emit FileAssociation("asp", "ASP", "html")
+#emit FileAssociation("aspx", "ASPX", "html")
+#emit FileAssociation("bash", "Bash", "shell")
+#emit FileAssociation("bash_login", "Bash Login", "shell", 1)
+#emit FileAssociation("bash_logout", "Bash Logout", "shell", 1)
+#emit FileAssociation("bash_profile", "Bash Profile", "shell", 1)
+#emit FileAssociation("bashrc", "Bash RC", "shell", 1)
+#emit FileAssociation("bib", "BibTeX", "default")
+#emit FileAssociation("bowerrc", "Bower RC", "bower", 1)
+#emit FileAssociation("c", "C", "c")
+#emit FileAssociation("c++", "C++", "cpp")
+#emit FileAssociation("cc", "C++", "cpp")
+#emit FileAssociation("cfg", "Configuration", "config")
+#emit FileAssociation("cjs", "JavaScript", "javascript")
+#emit FileAssociation("clj", "Clojure", "default")
+#emit FileAssociation("cljs", "ClojureScript", "default")
+#emit FileAssociation("cljx", "CLJX", "default")
+#emit FileAssociation("clojure", "Clojure", "default")
+#emit FileAssociation("cls", "LaTeX", "default")
+#emit FileAssociation("cmake", "CMake", "default")
+#emit FileAssociation("code-workspace", "Code Workspace", "workspace")
+#emit FileAssociation("coffee", "CoffeeScript", "default")
+#emit FileAssociation("config", "Configuration", "config")
+#emit FileAssociation("containerfile", "Containerfile", "docker")
+#emit FileAssociation("cpp", "C++", "cpp")
+#emit FileAssociation("cs", "C#", "csharp")
+#emit FileAssociation("cshtml", "CSHTML", "html")
+#emit FileAssociation("csproj", "C# Project", "xml")
+#emit FileAssociation("css", "CSS", "css")
+#emit FileAssociation("csv", "Comma Separated Values", "default")
+#emit FileAssociation("csx", "C# Script", "csharp")
+#emit FileAssociation("ctp", "CakePHP Template", "default")
+#emit FileAssociation("cts", "TypeScript", "typescript")
+#emit FileAssociation("cxx", "C++", "cpp")
+#emit FileAssociation("dart", "Dart", "dart")
+#emit FileAssociation("diff", "Diff", "default")
+#emit FileAssociation("dockerfile", "Dockerfile", "docker")
+#emit FileAssociation("dot", "Dot", "default")
+#emit FileAssociation("dtd", "Document Type Definition", "xml")
+#emit FileAssociation("editorconfig", "Editor Config", "config", 1)
+#emit FileAssociation("edn", "Extensible Data Notation", "default")
+#emit FileAssociation("env", "Environment", "config", 1)
+#emit FileAssociation("erb", "Ruby", "ruby")
+#emit FileAssociation("eyaml", "Hiera Eyaml", "yaml")
+#emit FileAssociation("eyml", "Hiera Eyaml", "yaml")
+#emit FileAssociation("fs", "F#", "default")
+#emit FileAssociation("fsi", "F# Signature", "default")
+#emit FileAssociation("fsscript", "F# Script", "default")
+#emit FileAssociation("fsx", "F# Script", "default")
+#emit FileAssociation("gemspec", "Gemspec", "ruby")
+#emit FileAssociation("gitattributes", "Git Attributes", "config", 1)
+#emit FileAssociation("gitconfig", "Git Config", "config", 1)
+#emit FileAssociation("gitignore", "Git Ignore", "config", 1)
+#emit FileAssociation("go", "Go", "go")
+#emit FileAssociation("gradle", "Gradle", "default")
+#emit FileAssociation("groovy", "Groovy", "default")
+#emit FileAssociation("h", "C Header", "c")
+#emit FileAssociation("h++", "C++ Header", "cpp")
+#emit FileAssociation("handlebars", "Handlebars", "default")
+#emit FileAssociation("hbs", "Handlebars", "default")
+#emit FileAssociation("hh", "C++ Header", "cpp")
+#emit FileAssociation("hpp", "C++ Header", "cpp")
+#emit FileAssociation("htm", "HTML", "html")
+#emit FileAssociation("html", "HTML", "html")
+#emit FileAssociation("hxx", "C++ Header", "cpp")
+#emit FileAssociation("ini", "INI", "config")
+#emit FileAssociation("ipynb", "Jupyter", "python")
+#emit FileAssociation("jade", "Jade", "jade")
+#emit FileAssociation("jav", "Java", "java")
+#emit FileAssociation("java", "Java", "java")
+#emit FileAssociation("js", "JavaScript", "javascript")
+#emit FileAssociation("jscsrc", "JSCS RC", "javascript", 1)
+#emit FileAssociation("jshintrc", "JSHint RC", "javascript", 1)
+#emit FileAssociation("jshtm", "JavaScript HTML Template", "html")
+#emit FileAssociation("json", "JSON", "json")
+#emit FileAssociation("json5", "JSON5", "json")
+#emit FileAssociation("jsonc", "JSON with Comments", "json")
+#emit FileAssociation("jsp", "Java Server Pages", "html")
+#emit FileAssociation("jsx", "JavaScript", "react")
+#emit FileAssociation("kt", "Kotlin", "kotlin")
+#emit FileAssociation("kts", "Kotlin Script", "kotlin")
+#emit FileAssociation("less", "LESS", "less")
+#emit FileAssociation("log", "Log file", "default")
+#emit FileAssociation("lua", "Lua", "lua")
+#emit FileAssociation("m", "Objective C", "default")
+#emit FileAssociation("makefile", "Makefile", "default")
+#emit FileAssociation("markdown", "Markdown", "markdown")
+#emit FileAssociation("md", "Markdown", "markdown")
+#emit FileAssociation("mdoc", "MDoc", "markdown")
+#emit FileAssociation("mdown", "Markdown", "markdown")
+#emit FileAssociation("mdtext", "Markdown", "markdown")
+#emit FileAssociation("mdtxt", "Markdown", "markdown")
+#emit FileAssociation("mdwn", "Markdown", "markdown")
+#emit FileAssociation("mdx", "MDX", "markdown")
+#emit FileAssociation("mjs", "JavaScript", "javascript")
+#emit FileAssociation("mk", "Makefile", "default")
+#emit FileAssociation("mkd", "Markdown", "markdown")
+#emit FileAssociation("mkdn", "Markdown", "markdown")
+#emit FileAssociation("ml", "OCaml", "default")
+#emit FileAssociation("mli", "OCaml", "default")
+#emit FileAssociation("mts", "TypeScript", "typescript")
+#emit FileAssociation("nix", "Nix", "nix")
+#emit FileAssociation("npmignore", "NPM Ignore", "config", 1)
+#emit FileAssociation("php", "PHP", "php")
+#emit FileAssociation("phtml", "PHP HTML", "html")
+#emit FileAssociation("pl", "Perl", "default")
+#emit FileAssociation("pl6", "Perl 6", "default")
+#emit FileAssociation("plist", "Properties file", "config")
+#emit FileAssociation("pm", "Perl Module", "default")
+#emit FileAssociation("pm6", "Perl 6 Module", "default")
+#emit FileAssociation("pod", "Perl POD", "default")
+#emit FileAssociation("pp", "Perl", "default")
+#emit FileAssociation("profile", "Profile", "shell", 1)
+#emit FileAssociation("properties", "Properties", "config")
+#emit FileAssociation("ps1", "PowerShell", "powershell")
+#emit FileAssociation("psd1", "PowerShell Module Manifest", "powershell")
+#emit FileAssociation("psgi", "Perl CGI", "default")
+#emit FileAssociation("psm1", "PowerShell Module", "powershell")
+#emit FileAssociation("pug", "Pug", "jade")
+#emit FileAssociation("py", "Python", "python")
+#emit FileAssociation("pyi", "Python", "python")
+#emit FileAssociation("r", "R", "default")
+#emit FileAssociation("rb", "Ruby", "ruby")
+#emit FileAssociation("rhistory", "R History", "shell", 1)
+#emit FileAssociation("rprofile", "R Profile", "shell", 1)
+#emit FileAssociation("rs", "Rust", "rust")
+#emit FileAssociation("rst", "Restructured Text", "default")
+#emit FileAssociation("rt", "Rich Text", "default")
+#emit FileAssociation("sass", "Sass", "sass")
+#emit FileAssociation("scss", "Sass", "sass")
+#emit FileAssociation("sh", "SH", "shell")
+#emit FileAssociation("shtml", "SHTML", "html")
+#emit FileAssociation("sql", "SQL", "sql")
+#emit FileAssociation("svelte", "Svelte", "svelte")
+#emit FileAssociation("svg", "SVG", "default")
+#emit FileAssociation("swift", "Swift", "swift")
+#emit FileAssociation("t", "Perl", "default")
+#emit FileAssociation("tex", "LaTeX", "default")
+#emit FileAssociation("toml", "Toml", "toml")
+#emit FileAssociation("ts", "TypeScript", "typescript")
+#emit FileAssociation("tsx", "TypeScript", "react")
+#emit FileAssociation("txt", "Text", "default")
+#emit FileAssociation("vb", "Visual Basic", "default")
+#emit FileAssociation("vue", "VUE", "vue")
+#emit FileAssociation("wxi", "WiX Include", "default")
+#emit FileAssociation("wxl", "WiX Localization", "default")
+#emit FileAssociation("wxs", "WiX", "default")
+#emit FileAssociation("xaml", "XAML", "xml")
+#emit FileAssociation("xhtml", "HTML", "html")
+#emit FileAssociation("xml", "XML", "xml")
+#emit FileAssociation("yaml", "Yaml", "yaml")
+#emit FileAssociation("yml", "Yaml", "yaml")
+#emit FileAssociation("zig", "Zig", "zig")
+#emit FileAssociation("zsh", "ZSH", "shell")
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;

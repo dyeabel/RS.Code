@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Direct3D11::{D3D11_RLDO_DETAIL, ID3D11Debug};
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, RECT},
         Graphics::{
             Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
             Direct3D11::{
@@ -50,7 +50,7 @@ use windows::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT,
                     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
                 },
-                DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+                DXGI_SCALING_NONE, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
                 DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
                 IDXGISwapChain1,
@@ -118,6 +118,7 @@ pub struct D3D11Renderer {
     pub(crate) fast_composition: crate::fast::composition::DirectXComposition,
     pub(crate) fast_recovery: crate::fast::device_recovery::RecoveryState,
     pub(crate) fast_partial: crate::fast::partial::Partial,
+    pub(crate) fast_buffers: crate::fast::buffer_age::WindowBuffers,
 }
 
 /// Direct3D objects
@@ -274,6 +275,7 @@ impl D3D11Renderer {
             .context("Creating DirectX render pipelines")?;
         let fast_frame = crate::fast::frame::FrameState::for_adapter(&atlas, &devices.adapter);
         let fast_partial = crate::fast::partial::Partial::for_adapter(&devices.adapter);
+        let fast_buffers = crate::fast::buffer_age::WindowBuffers::for_adapter(&devices.adapter);
 
         let direct_composition = create_direct_composition(&devices, &resources, target)?;
 
@@ -294,6 +296,7 @@ impl D3D11Renderer {
             fast_composition: crate::fast::composition::DirectXComposition::default(),
             fast_recovery: crate::fast::device_recovery::RecoveryState::default(),
             fast_partial,
+            fast_buffers,
         })
     }
 
@@ -332,7 +335,8 @@ impl D3D11Renderer {
         self.resources.as_ref()?.render_target.clone()
     }
 
-    pub(crate) fn pre_draw(&self, clear_color: &[f32; 4], depth_scale: f32) -> Result<()> {
+    /// `clear_color`: `None` keeps what the render target holds.
+    pub(crate) fn pre_draw(&self, clear_color: Option<&[f32; 4]>, depth_scale: f32) -> Result<()> {
         let resources = self.resources.as_ref().expect("resources missing");
         let device_context = &self
             .devices
@@ -359,13 +363,15 @@ impl D3D11Renderer {
             }],
         )?;
         unsafe {
-            device_context.ClearRenderTargetView(
-                resources
-                    .render_target_view
-                    .as_ref()
-                    .context("missing render target view")?,
-                clear_color,
-            );
+            if let Some(clear_color) = clear_color {
+                device_context.ClearRenderTargetView(
+                    resources
+                        .render_target_view
+                        .as_ref()
+                        .context("missing render target view")?,
+                    clear_color,
+                );
+            }
             device_context.ClearDepthStencilView(
                 resources
                     .depth_stencil_view
@@ -398,7 +404,8 @@ impl D3D11Renderer {
     }
 
     #[inline]
-    pub(crate) fn present(&mut self) -> Result<()> {
+    /// `changed`: what differs from the frame on screen; `None` for all of it.
+    pub(crate) fn present(&mut self, changed: Option<&[RECT]>) -> Result<()> {
         let swap_chain = self
             .resources
             .as_ref()
@@ -406,7 +413,11 @@ impl D3D11Renderer {
             .swap_chain
             .as_ref()
             .context("offscreen renderers have no swap chain to present")?;
-        let result = unsafe { swap_chain.Present(0, DXGI_PRESENT(0)) };
+        let result = crate::fast::present(swap_chain, changed);
+        if result.0 != 0 {
+            // Occluded or failed: the buffers may not have been exchanged.
+            self.fast_buffers.buffers.reset();
+        }
         #[allow(
             irrefutable_let_patterns,
             reason = "fast: one variant without headless-renderer"
@@ -461,6 +472,7 @@ impl D3D11Renderer {
             &devices.adapter,
         );
         self.fast_partial = crate::fast::partial::Partial::for_adapter(&devices.adapter);
+        self.fast_buffers = crate::fast::buffer_age::WindowBuffers::for_adapter(&devices.adapter);
         let resources = DirectXResources::new(&devices, self.width, self.height, target)
             .context("Creating DirectX resources")?;
         let globals = DirectXGlobalElements::new(&devices.device)
@@ -500,10 +512,13 @@ impl D3D11Renderer {
             // and so likely do not have the textures anymore that are required for drawing
             return Ok(());
         }
+        if crate::fast::buffer_age::draw(self, scene, background_appearance)? {
+            return Ok(());
+        }
         if !crate::fast::partial::draw(self, scene, background_appearance)? {
             self.render(scene, clear_color(background_appearance))?;
         }
-        self.present()
+        self.present(None)
     }
 
     /// Clear the render target to `clear_color` and encode every
@@ -513,8 +528,13 @@ impl D3D11Renderer {
     /// instead), so the two cannot drift.
     pub(crate) fn render(&mut self, scene: &Scene, clear_color: [f32; 4]) -> Result<()> {
         crate::fast::layers::raster::rasterize_tiles(self, scene)?;
+        self.render_rasterized(scene, clear_color)
+    }
+
+    /// [`render`](Self::render) once the scene's layer tiles are rasterized.
+    pub(crate) fn render_rasterized(&mut self, scene: &Scene, clear_color: [f32; 4]) -> Result<()> {
         let depth_scale = quad_depth_scale(scene.quads.len());
-        self.pre_draw(&clear_color, depth_scale)?;
+        self.pre_draw(Some(&clear_color), depth_scale)?;
         self.upload_scene_buffers(scene)?;
         if crate::fast::frame::draw_batches(self, scene)? {
             return Ok(());
@@ -617,6 +637,7 @@ impl D3D11Renderer {
             !self.skip_draws,
             "render_to_image unavailable while recovering from a lost device"
         );
+        self.fast_buffers.buffers.reset();
         self.render(scene, clear_color(background_appearance))?;
         self.read_render_target()
     }
@@ -709,6 +730,7 @@ impl D3D11Renderer {
                 .as_ref()
                 .context("batch params buffer missing")?,
             quad_count as u32,
+            &[],
         )
     }
 
@@ -726,6 +748,7 @@ impl D3D11Renderer {
         self.width = width;
         self.height = height;
         crate::fast::layers::release_tiles(self);
+        self.fast_buffers.buffers.reset();
 
         // Clear the render target before resizing
         let devices = self.devices.as_ref().context("devices missing")?;
@@ -1458,6 +1481,7 @@ impl OpaqueQuadPipeline {
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
         quad_count: u32,
+        damage: &[RECT],
     ) -> Result<()> {
         if quad_count == 0 {
             return Ok(());
@@ -1475,7 +1499,7 @@ impl OpaqueQuadPipeline {
             &self.blend_state,
             &self.depth_stencil_state,
         );
-        unsafe { device_context.DrawInstanced(4, quad_count, 0, 0) };
+        crate::fast::frame::draw_in(device_context, damage, quad_count);
         Ok(())
     }
 }

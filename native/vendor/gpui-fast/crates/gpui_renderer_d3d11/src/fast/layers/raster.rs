@@ -59,6 +59,11 @@ pub(crate) fn rasterize(
     let planned = frame
         .layers
         .begin_frame(&scene.layers, composite::composited_tiles(scene));
+    frame.layers.rasterized.extend(
+        planned
+            .iter()
+            .map(|&(index, tile)| (scene.layers.frames[index].key, tile)),
+    );
     if planned.is_empty() {
         return Ok(());
     }

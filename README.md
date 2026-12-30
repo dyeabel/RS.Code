@@ -36,6 +36,7 @@ The fork's branch is based on the original's `main`, last merged at RSCode 1.151
 - Keyboard shortcuts show Windows labels and the shell's name.
 - The Recent list on the Welcome page and Open Recent (Ctrl+R) show a folder's name with its parent path beside it, as in VS Code, instead of the whole path followed by a dot.
 - Background blur (backdrop blur) now draws on Direct3D 11.
+- A frame draws only what changed in the window, on a GPU too, so moving the pointer over the Explorer or the menu bar takes about 60% less GPU time (#1225).
 - Custom editors whose patterns include a scheme now open, for example `file:/**/*.docx` in Office Viewer.
 - A portable folder (a `data` folder beside `rscode.exe`, the original's portable mode) updates itself: the app finds a new release, downloads only the parts that changed (the executable, about 37 MB, and the rest of the app only when VS Code or the extensions changed), checks their SHA-256, and Restart to Update swaps them in while `data` stays. What it replaced is kept until the new version is in, and put back if anything fails; the helper writes `data\update.log`.
 - Copy and paste work in webviews (Claude Code and others), images included.

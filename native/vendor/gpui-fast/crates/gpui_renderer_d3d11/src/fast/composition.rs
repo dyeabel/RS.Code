@@ -32,13 +32,14 @@ use gpui::{
 use gpui_util::ResultExt;
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use windows::{
+    Win32::Foundation::RECT,
     Win32::Graphics::{
         Direct3D11::{ID3D11RenderTargetView, ID3D11Texture2D},
         DirectComposition::{
             IDCompositionDevice, IDCompositionEffectGroup, IDCompositionRectangleClip,
             IDCompositionVisual,
         },
-        Dxgi::{DXGI_PRESENT, DXGI_SWAP_CHAIN_FLAG, IDXGISwapChain1},
+        Dxgi::{DXGI_SWAP_CHAIN_FLAG, IDXGISwapChain1},
     },
     core::{IUnknown, Interface},
 };
@@ -49,7 +50,10 @@ use crate::directx_renderer::{
     create_render_target_and_its_view, create_swap_chain_for_composition,
 };
 
-use super::composition_scene::whole_scene_layer;
+use super::{
+    buffer_age::{Buffers, begin_frame, draw_over, draw_window},
+    composition_scene::whole_scene_layer,
+};
 
 /// The renderer's window composition state.
 #[derive(Default)]
@@ -71,6 +75,7 @@ struct OverlayResources {
     swap_chain: IDXGISwapChain1,
     render_target: Option<ID3D11Texture2D>,
     render_target_view: Option<ID3D11RenderTargetView>,
+    buffers: Buffers,
 }
 
 struct VisualTree {
@@ -101,7 +106,15 @@ pub fn draw_composed(
     scene: ComposedScene<'_>,
     background_appearance: WindowBackgroundAppearance,
 ) {
-    draw(renderer, scene, background_appearance).log_err();
+    let drawn = draw(renderer, scene, background_appearance);
+    if drawn.is_err() {
+        // Some surfaces may be drawn and not presented.
+        renderer.fast_buffers.buffers.reset();
+        for overlay in renderer.fast_composition.overlays.values_mut() {
+            overlay.buffers.reset();
+        }
+    }
+    drawn.log_err();
 }
 
 /// Forwarded to by `WindowsWindow::enable_window_composition`.
@@ -245,6 +258,7 @@ fn draw(
         return Ok(());
     }
 
+    let mut frame = SurfaceFrame::new(renderer, base_surface, background_appearance);
     let whole_scene = whole_scene_layer(scene.scene(), scene.layers());
     for (layer_index, layer) in scene.layers().iter().enumerate() {
         let replayed_scene;
@@ -255,29 +269,101 @@ fn draw(
                 &replayed_scene
             }
         };
-        if layer.surface == base_surface {
-            renderer.render(surface_scene, clear_color(background_appearance))?;
-            continue;
+        frame.draw(renderer, layer.surface, surface_scene)?;
+    }
+    frame.present(renderer)
+}
+
+/// A frame drawn on several GPUI surfaces.
+pub(crate) struct SurfaceFrame {
+    base: CompositionSurfaceId,
+    background: WindowBackgroundAppearance,
+    /// The atlas tiles uploaded since the last frame, as `fast::buffer_age`
+    /// takes them.
+    uploaded: Option<FxHashSet<super::partial::TileKey>>,
+    /// What each surface drawn changed, to present.
+    changed: FxHashMap<CompositionSurfaceId, Option<Vec<RECT>>>,
+}
+
+impl SurfaceFrame {
+    pub(crate) fn new(
+        renderer: &mut DirectXRenderer,
+        base: CompositionSurfaceId,
+        background: WindowBackgroundAppearance,
+    ) -> SurfaceFrame {
+        let over_buffers = renderer.fast_buffers.on;
+        SurfaceFrame {
+            base,
+            background,
+            uploaded: over_buffers.then(|| begin_frame(renderer)).flatten(),
+            changed: FxHashMap::default(),
         }
-        // `render` draws into the window's render target view, which paths
-        // also bind again after their intermediate pass; lend it the
-        // surface's view for the draw.
-        swap_render_target(renderer, layer.surface)?;
-        let drawn = renderer.render(
-            surface_scene,
-            clear_color(WindowBackgroundAppearance::Transparent),
-        );
-        swap_render_target(renderer, layer.surface)?;
-        drawn?;
     }
 
-    renderer.present().context("presenting base swap chain")?;
-    for resources in renderer.fast_composition.overlays.values() {
-        unsafe { resources.swap_chain.Present(0, DXGI_PRESENT(0)) }
-            .ok()
-            .context("presenting GPUI composition swap chain")?;
+    pub(crate) fn draw(
+        &mut self,
+        renderer: &mut DirectXRenderer,
+        surface: CompositionSurfaceId,
+        scene: &gpui::Scene,
+    ) -> Result<()> {
+        let over_buffers = renderer.fast_buffers.on;
+        let uploaded = self.uploaded.as_ref();
+        let changed = if surface == self.base {
+            let clear = clear_color(self.background);
+            if over_buffers {
+                draw_window(renderer, scene, clear, uploaded)?
+            } else {
+                renderer.render(scene, clear)?;
+                None
+            }
+        } else {
+            // `render` draws into the window's render target view, which paths
+            // also bind again after their intermediate pass; lend it the
+            // surface's view for the draw.
+            let clear = clear_color(WindowBackgroundAppearance::Transparent);
+            swap_render_target(renderer, surface)?;
+            let drawn = if over_buffers {
+                let mut buffers = std::mem::take(overlay_buffers(renderer, surface)?);
+                let drawn = draw_over(renderer, &mut buffers, scene, clear, uploaded);
+                *overlay_buffers(renderer, surface)? = buffers;
+                drawn
+            } else {
+                renderer.render(scene, clear).map(|()| None)
+            };
+            swap_render_target(renderer, surface)?;
+            drawn?
+        };
+        self.changed.insert(surface, changed);
+        Ok(())
     }
-    Ok(())
+
+    pub(crate) fn present(self, renderer: &mut DirectXRenderer) -> Result<()> {
+        let changed = |surface| self.changed.get(surface).and_then(|rects| rects.as_deref());
+        renderer
+            .present(changed(&self.base))
+            .context("presenting base swap chain")?;
+        for (surface, resources) in &mut renderer.fast_composition.overlays {
+            let result = crate::fast::present(&resources.swap_chain, changed(surface));
+            if !self.changed.contains_key(surface) || result.0 != 0 {
+                // Exchanged without a frame of its own, or perhaps not at all.
+                resources.buffers.reset();
+            }
+            result
+                .ok()
+                .context("presenting GPUI composition swap chain")?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn overlay_buffers(
+    renderer: &mut DirectXRenderer,
+    surface: CompositionSurfaceId,
+) -> Result<&mut Buffers> {
+    let overlay = renderer.fast_composition.overlays.get_mut(&surface);
+    Ok(&mut overlay
+        .context("GPUI composition resources missing")?
+        .buffers)
 }
 
 /// Exchanges the window's render target view with `surface`'s.
@@ -293,6 +379,22 @@ fn swap_render_target(renderer: &mut DirectXRenderer, surface: CompositionSurfac
         &mut overlay.render_target_view,
     );
     Ok(())
+}
+
+/// The pixels of `surface`'s buffer, a GPUI surface above the base one.
+#[cfg(test)]
+pub(crate) fn read_overlay(
+    renderer: &mut DirectXRenderer,
+    surface: CompositionSurfaceId,
+) -> Result<image::RgbaImage> {
+    let overlays = &renderer.fast_composition.overlays;
+    let target = overlays[&surface].render_target.clone();
+    let resources = renderer.resources.as_mut().context("resources missing")?;
+    let window = std::mem::replace(&mut resources.render_target, target);
+    let pixels = renderer.read_render_target();
+    let resources = renderer.resources.as_mut().context("resources missing")?;
+    resources.render_target = window;
+    pixels
 }
 
 fn set_order(
@@ -628,12 +730,14 @@ impl OverlayResources {
             swap_chain,
             render_target: Some(render_target),
             render_target_view,
+            buffers: Buffers::default(),
         })
     }
 
     fn resize(&mut self, devices: &DirectXRendererDevices, width: u32, height: u32) -> Result<()> {
         self.render_target.take();
         self.render_target_view.take();
+        self.buffers.reset();
         unsafe {
             self.swap_chain.ResizeBuffers(
                 BUFFER_COUNT as u32,

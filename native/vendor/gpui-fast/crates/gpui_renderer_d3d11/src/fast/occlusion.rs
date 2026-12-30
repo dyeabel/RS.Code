@@ -39,6 +39,7 @@ use std::ops::Range;
 use gpui::{
     Bounds, ContentMask, Corners, Edges, IsZero, PolychromeSprite, Quad, ScaledPixels, Scene,
 };
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Dxgi::{
     DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1,
 };
@@ -127,6 +128,10 @@ impl Rect {
         }
     }
 
+    fn touches(&self, o: &Rect) -> bool {
+        self.x0 <= o.x1 && o.x0 <= self.x1 && self.y0 <= o.y1 && o.y0 <= self.y1
+    }
+
     fn area(&self) -> f32 {
         (self.x1 - self.x0).max(0.0) * (self.y1 - self.y0).max(0.0)
     }
@@ -151,6 +156,9 @@ struct Occluder {
 #[derive(Default)]
 pub(crate) struct Occlusion {
     occluders: Vec<Occluder>,
+    /// RS.Code: a primitive that reaches none of these is skipped too, unless
+    /// there are none.
+    only: Vec<Rect>,
 }
 
 /// Whether every corner radius is exactly zero, as the quad shader's fast
@@ -266,16 +274,45 @@ impl Occlusion {
             .collect();
         occluders.sort_by(|a, b| b.rect.area().total_cmp(&a.rect.area()));
         occluders.truncate(MAX_OCCLUDERS);
-        Occlusion { occluders }
+        Occlusion {
+            occluders,
+            only: Vec::new(),
+        }
+    }
+
+    /// Skips the primitives that reach none of `damage` (when there is any),
+    /// with room for their antialiased edges.
+    pub(crate) fn draw_only(&mut self, damage: &[RECT]) {
+        let room = |r: &RECT| {
+            Rect {
+                x0: r.left as f32,
+                y0: r.top as f32,
+                x1: r.right as f32,
+                y1: r.bottom as f32,
+            }
+            .outset(2.0)
+        };
+        self.only = damage.iter().map(room).collect();
+    }
+
+    /// Whether `rect` reaches no area of [`Self::draw_only`].
+    fn outside(&self, rect: &Rect) -> bool {
+        !self.only.is_empty() && !self.only.iter().any(|only| only.touches(rect))
+    }
+
+    /// Whether `sprite` does not reach the area of [`Self::draw_only`].
+    pub(crate) fn misses(&self, sprite: &PolychromeSprite) -> bool {
+        self.outside(&Rect::reached(&sprite.bounds, &sprite.content_mask))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.occluders.is_empty()
+        self.occluders.is_empty() && self.only.is_empty()
     }
 
     /// Whether a primitive painted at `order` over `rect` is hidden.
     fn hides(&self, order: u32, rect: &Rect) -> bool {
         rect.is_empty()
+            || self.outside(rect)
             || self
                 .occluders
                 .iter()

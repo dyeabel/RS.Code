@@ -6,6 +6,7 @@
 //! window-side half stays in `gpui_windows::fast` and reaches this one through
 //! the `pub` items re-exported from [`crate::fast`].
 
+pub(crate) mod buffer_age;
 pub mod composition;
 pub(crate) mod composition_scene;
 pub mod device_recovery;
@@ -44,6 +45,23 @@ static PRESENT_HOOK: std::sync::OnceLock<fn(windows::Win32::Foundation::HWND, bo
 #[doc(hidden)]
 pub fn set_present_hook(hook: fn(windows::Win32::Foundation::HWND, bool, i32)) {
     PRESENT_HOOK.get_or_init(|| hook);
+}
+
+/// Presents `swap_chain`, telling the desktop compositor which rectangles
+/// differ from the frame on screen (`None`: all of it).
+pub(crate) fn present(
+    swap_chain: &windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
+    changed: Option<&[windows::Win32::Foundation::RECT]>,
+) -> windows::core::HRESULT {
+    use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT, DXGI_PRESENT_PARAMETERS};
+    let mut changed = changed.map(<[_]>::to_vec).unwrap_or_default();
+    let parameters = DXGI_PRESENT_PARAMETERS {
+        DirtyRectsCount: changed.len() as u32,
+        pDirtyRects: changed.as_mut_ptr(),
+        ..Default::default()
+    };
+    // SAFETY: a live swap chain; `parameters` and its rectangles outlive the call.
+    unsafe { swap_chain.Present1(0, DXGI_PRESENT(0), &parameters) }
 }
 
 /// Forwarded to by `D3D11Renderer::present` with the result of `Present`.

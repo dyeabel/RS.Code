@@ -32,8 +32,9 @@
 //!   top and bottom that the copy moved are damaged). Everything else over
 //!   the scrolled clip is damaged.
 //! - The primitives a kept pixel is made of are painted in the same order
-//!   as before: the draw orders of kept primitives must rise together in
-//!   both frames, else the frame is drawn whole.
+//!   as before: in a scroll, the draw orders of kept primitives must rise
+//!   together in both frames, else the frame is drawn whole; without one,
+//!   where kept primitives painted the other way round overlap is damage.
 //! - A tile uploaded since the last frame (an image replaced in its atlas
 //!   slot, a glyph evicted and rasterized again) makes its sprites changed,
 //!   whatever their bytes say ([`Uploads`]); a dynamic texture's sprites
@@ -57,17 +58,17 @@
 //! adds nothing, so the difference never grows. Images drawn at their own
 //! size, glyphs and quads move exactly.
 //!
-//! On software adapters only ([`wanted`]): on a GPU a whole frame costs
-//! less than the comparison saves.
+//! On software adapters only ([`wanted`]): on a GPU the copies cost as much
+//! as a whole frame, and `fast::buffer_age` draws over the window's buffers.
 
-use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use anyhow::{Context as _, Result};
 use gpui::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, Background, Bounds, ContentMask, Corners, Edges,
-    Hsla, IsZero, ScaledPixels, Scene, TransformationMatrix,
+    Hsla, IsZero, ScaledPixels, Scene, TileId, TransformationMatrix,
 };
+use gpui_util::collections::{FxHashMap as HashMap, FxHashSet as HashSet, FxHasher};
 use windows::Win32::{
     Foundation::RECT,
     Graphics::{
@@ -77,7 +78,7 @@ use windows::Win32::{
             ID3D11DeviceContext, ID3D11DeviceContext1, ID3D11RasterizerState,
             ID3D11RenderTargetView, ID3D11Texture2D, ID3D11View,
         },
-        Dxgi::{Common::DXGI_SAMPLE_DESC, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1},
+        Dxgi::{Common::DXGI_SAMPLE_DESC, IDXGIAdapter1},
     },
 };
 use windows_core::Interface;
@@ -98,29 +99,27 @@ const SAME: f32 = 1.0 / 1024.0;
 
 /// Whether frames on `adapter` are made from the last one: on a software
 /// adapter (WARP, the Microsoft Basic Render Driver, which Windows also
-/// lists without the software flag). `GPUI_PARTIAL_REDRAW=1` turns it on
-/// everywhere, `=0` off.
+/// lists without the software flag). `GPUI_PARTIAL_REDRAW=0` turns it off.
 pub(crate) fn wanted(adapter: &IDXGIAdapter1) -> bool {
-    match std::env::var("GPUI_PARTIAL_REDRAW").as_deref() {
-        Ok("1") => return true,
-        Ok("0") => return false,
-        _ => {}
+    if std::env::var("GPUI_PARTIAL_REDRAW").as_deref() == Ok("0") {
+        return false;
     }
     // SAFETY: a query on a live adapter.
-    unsafe { adapter.GetDesc1() }.is_ok_and(|desc| {
-        desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
-            || (desc.VendorId, desc.DeviceId) == (0x1414, 0x8c)
-    })
+    unsafe { adapter.GetDesc1() }
+        .is_ok_and(|desc| crate::fast::occlusion::is_software_adapter(&desc))
 }
 
 // --- Tiles uploaded since the last frame -------------------------------------
+
+/// An atlas tile: its texture and its id there.
+pub(crate) type TileKey = (AtlasTextureId, u32);
 
 /// The atlas tiles uploaded since the last frame was drawn: their sprites
 /// show something new even when their primitives are byte for byte the
 /// last frame's (the atlas gives a freed tile's place and id out again).
 #[derive(Default)]
 pub(crate) struct Uploads {
-    tiles: HashSet<(AtlasTextureId, u32)>,
+    tiles: HashSet<TileKey>,
     /// More uploads than are worth keeping (nothing takes them: the window
     /// is drawn another way): the next frame is drawn whole.
     lost: bool,
@@ -147,7 +146,7 @@ impl Uploads {
 impl DirectXAtlas {
     /// The tiles uploaded since this was last called; `None` when they are
     /// not all known.
-    pub(crate) fn take_uploads(&self) -> Option<HashSet<(AtlasTextureId, u32)>> {
+    pub(crate) fn take_uploads(&self) -> Option<HashSet<TileKey>> {
         let mut state = self.state.lock();
         let uploads = &mut state.backend.fast_partial_uploads;
         let tiles = std::mem::take(&mut uploads.tiles);
@@ -167,6 +166,15 @@ pub(crate) struct Area {
 }
 
 impl Area {
+    pub(crate) fn window((width, height): (u32, u32)) -> Area {
+        Area {
+            x0: 0.0,
+            y0: 0.0,
+            x1: width as f32,
+            y1: height as f32,
+        }
+    }
+
     fn of(b: &Bounds<ScaledPixels>) -> Area {
         Area {
             x0: b.origin.x.0,
@@ -267,7 +275,7 @@ impl Area {
         ]
     }
 
-    fn rect(&self) -> RECT {
+    pub(crate) fn rect(&self) -> RECT {
         RECT {
             left: self.x0 as i32,
             top: self.y0 as i32,
@@ -283,7 +291,8 @@ pub(crate) struct Sig {
     /// What it looks like apart from where it is, in what order and through
     /// what mask.
     key: u64,
-    order: u32,
+    /// Its draw order; in a rounded clip the clip's, then its own.
+    order: u64,
     /// Its bounds, its mask, and what it may touch: its bounds (a shadow's
     /// tail, a pixel of antialiasing included) within its mask.
     bounds: Area,
@@ -295,11 +304,11 @@ pub(crate) struct Sig {
     fresh: bool,
 }
 
-struct Key(std::collections::hash_map::DefaultHasher);
+struct Key(FxHasher);
 
 impl Key {
     fn new(kind: u8) -> Key {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = FxHasher::default();
         kind.hash(&mut hasher);
         Key(hasher)
     }
@@ -309,38 +318,43 @@ impl Key {
         self
     }
 
+    /// Two values in one step: a frame has thousands of keys.
+    fn f2(self, a: f32, b: f32) -> Key {
+        self.u2(a.to_bits(), b.to_bits())
+    }
+
+    fn u2(self, a: u32, b: u32) -> Key {
+        self.u(u64::from(a) << 32 | u64::from(b))
+    }
+
     fn u(mut self, v: u64) -> Key {
         v.hash(&mut self.0);
         self
     }
 
     fn color(self, c: &Hsla) -> Key {
-        self.f(c.h).f(c.s).f(c.l).f(c.a)
+        self.f2(c.h, c.s).f2(c.l, c.a)
     }
 
     fn corners(self, c: &Corners<ScaledPixels>) -> Key {
-        self.f(c.top_left.0)
-            .f(c.top_right.0)
-            .f(c.bottom_right.0)
-            .f(c.bottom_left.0)
+        self.f2(c.top_left.0, c.top_right.0)
+            .f2(c.bottom_right.0, c.bottom_left.0)
     }
 
     fn edges(self, e: &Edges<ScaledPixels>) -> Key {
-        self.f(e.top.0).f(e.right.0).f(e.bottom.0).f(e.left.0)
+        self.f2(e.top.0, e.right.0).f2(e.bottom.0, e.left.0)
     }
 
     fn size(self, b: &Bounds<ScaledPixels>) -> Key {
-        self.f(b.size.width.0).f(b.size.height.0)
+        self.f2(b.size.width.0, b.size.height.0)
     }
 
     fn tile(self, t: &AtlasTile) -> Key {
-        self.u(t.texture_id.index as u64)
-            .u(t.texture_id.kind as u64)
+        let bounds = &t.bounds;
+        self.u2(t.texture_id.index, t.texture_id.kind as u32)
             .u(t.tile_id.0 as u64)
-            .u(t.bounds.origin.x.0 as u64)
-            .u(t.bounds.origin.y.0 as u64)
-            .u(t.bounds.size.width.0 as u64)
-            .u(t.bounds.size.height.0 as u64)
+            .u2(bounds.origin.x.0 as u32, bounds.origin.y.0 as u32)
+            .u2(bounds.size.width.0 as u32, bounds.size.height.0 as u32)
     }
 
     /// A background: its colour, or for a gradient (rare) its description.
@@ -358,18 +372,13 @@ impl Key {
     /// matrix takes its bounds, so it is keyed with where they are: moved,
     /// it is another sprite.
     fn transformation(self, t: &TransformationMatrix, bounds: &Bounds<ScaledPixels>) -> Key {
-        let key = self
-            .f(t.rotation_scale[0][0])
-            .f(t.rotation_scale[0][1])
-            .f(t.rotation_scale[1][0])
-            .f(t.rotation_scale[1][1])
-            .f(t.translation[0])
-            .f(t.translation[1]);
         if is_unit(t) {
-            key
-        } else {
-            key.f(bounds.origin.x.0).f(bounds.origin.y.0)
+            return self;
         }
+        self.f2(t.rotation_scale[0][0], t.rotation_scale[0][1])
+            .f2(t.rotation_scale[1][0], t.rotation_scale[1][1])
+            .f2(t.translation[0], t.translation[1])
+            .f2(bounds.origin.x.0, bounds.origin.y.0)
     }
 
     fn done(self) -> u64 {
@@ -424,7 +433,7 @@ fn sig(
     let mask = Area::of(&mask.bounds);
     Sig {
         key,
-        order,
+        order: u64::from(order) << 32,
         bounds,
         mask,
         reach: bounds.grown(grow).and(&mask),
@@ -436,17 +445,23 @@ fn sig(
 /// The scene's primitives as signatures, or `None` for a scene that cannot
 /// be compared (scroll layers, whose tiles change under unchanged sprites;
 /// surfaces). `uploaded`: the tiles uploaded since the last frame.
+/// `rasterized`: for a caller that moves no pixels, whether a scroll layer's
+/// tile was drawn anew for this frame. Layers can then be compared, and a
+/// rounded clip is what is in it rather than one primitive.
 pub(crate) fn signatures(
     scene: &Scene,
-    uploaded: &HashSet<(AtlasTextureId, u32)>,
+    uploaded: &HashSet<TileKey>,
     dynamic: &dyn Fn(AtlasTextureId) -> bool,
+    rasterized: Option<&dyn Fn(AtlasTextureId, TileId) -> bool>,
 ) -> Option<Vec<Sig>> {
     // A scroll layer's tiles change under sprites that stay the same.
-    if scene.layers.frames.iter().any(|frame| frame.tile_size != 0) || !scene.surfaces.is_empty() {
+    let layers = scene.layers.frames.iter().any(|frame| frame.tile_size != 0);
+    if (layers && rasterized.is_none()) || !scene.surfaces.is_empty() {
         return None;
     }
     let fresh = |tile: &AtlasTile| {
-        uploaded.contains(&(tile.texture_id, tile.tile_id.0)) || dynamic(tile.texture_id)
+        (!uploaded.is_empty() && uploaded.contains(&(tile.texture_id, tile.tile_id.0)))
+            || dynamic(tile.texture_id)
     };
     let mut out = Vec::with_capacity(scene.len());
     for q in &scene.quads {
@@ -528,7 +543,7 @@ pub(crate) fn signatures(
         // rounded bounds. It looks like that scene, seen from the sprite.
         if let Some(group) = crate::fast::rounded_clip::group(scene, p.tile.texture_id) {
             let child = group.content.scene()?;
-            let inner = signatures(child, uploaded, dynamic)?;
+            let inner = signatures(child, uploaded, dynamic, rasterized)?;
             let (x, y) = (p.bounds.origin.x.0, p.bounds.origin.y.0);
             let mut key = Key::new(8)
                 .size(&p.bounds)
@@ -541,10 +556,29 @@ pub(crate) fn signatures(
                     key = key.f(radii.r).f(radii.g).f(radii.b).f(radii.a);
                 }
             }
+            if rasterized.is_some() {
+                let clip = key.f(x).f(y).done();
+                let through = Area::of(&p.bounds).and(&Area::of(&p.content_mask.bounds));
+                out.extend(inner.into_iter().map(|s| {
+                    let mut key = Key::new(9).u(clip).u(s.key);
+                    // In a clip of its own: that clip's order alone fits, so
+                    // painted in another order it is another primitive.
+                    if s.order as u32 != 0 {
+                        key = key.u(s.order);
+                    }
+                    Sig {
+                        key: key.done(),
+                        order: (u64::from(p.order) << 32) + (s.order >> 32) + 1,
+                        reach: s.reach.and(&through),
+                        ..s
+                    }
+                }));
+                continue;
+            }
             let mut fresh_inside = false;
             for s in &inner {
                 fresh_inside |= s.fresh;
-                key = key.u(s.key).u(s.order as u64);
+                key = key.u(s.key).u(s.order);
                 for area in [&s.bounds, &s.mask] {
                     key = key
                         .f(area.x0 - x)
@@ -566,7 +600,8 @@ pub(crate) fn signatures(
             .corners(&p.corner_radii)
             .done();
         let mut s = sig(key, p.order, &p.bounds, &p.content_mask, 1.0);
-        s.fresh = fresh(&p.tile);
+        s.fresh =
+            fresh(&p.tile) || rasterized.is_some_and(|new| new(p.tile.texture_id, p.tile.tile_id));
         out.push(s);
     }
     for p in &scene.paths {
@@ -613,10 +648,10 @@ fn shape(s: &Sig) -> (u64, i64, i64, i64) {
 
 /// Whether draw orders that rose in the last frame still rise: `pairs` are
 /// the (last, new) orders of the primitives kept.
-fn orders_agree(pairs: &mut [(u32, u32)]) -> bool {
+fn orders_agree(pairs: &mut [(u64, u64)]) -> bool {
     pairs.sort_unstable();
-    let mut below = 0u32; // the highest new order among lower old orders
-    let mut level = 0u32; // the highest new order so far
+    let mut below = 0u64; // the highest new order among lower old orders
+    let mut level = 0u64; // the highest new order so far
     let mut last_old = None;
     for &(old, new) in pairs.iter() {
         if last_old != Some(old) {
@@ -641,7 +676,7 @@ fn tidy(rects: Vec<Area>, view: &Area) -> Vec<Area> {
         // Many (a page changed): their boxes by band of the window, so that
         // what follows is quick. More damage than needed is still right.
         let band = ((view.y1 - view.y0) / 16.0).max(1.0);
-        let mut bands: HashMap<i64, Area> = HashMap::new();
+        let mut bands: HashMap<i64, Area> = HashMap::default();
         for r in &rects {
             bands
                 .entry((r.y0 / band).floor() as i64)
@@ -677,41 +712,165 @@ fn tidy(rects: Vec<Area>, view: &Area) -> Vec<Area> {
     rects
 }
 
+/// For each primitive of `new`, the one of `old` it stayed as, and which of
+/// `old` were kept so.
+fn pair(old: &[Sig], new: &[Sig]) -> (Vec<Option<usize>>, Vec<bool>) {
+    let mut stayed: Vec<Option<usize>> = vec![None; new.len()];
+    let mut old_kept = vec![false; old.len()];
+    let mut keep = |i: usize, j: usize| {
+        stayed[i] = Some(j);
+        old_kept[j] = true;
+    };
+    // Most frames differ in a few places: walk both, and where they part look
+    // a little ahead in each for where they meet again.
+    const AHEAD: usize = 64;
+    let alike = |i: usize, j: usize| !new[i].fresh && placed(&old[j]) == placed(&new[i]);
+    let (mut i, mut j) = (0, 0);
+    let (mut came, mut gone) = (Vec::new(), Vec::new());
+    while i < new.len() && j < old.len() {
+        if alike(i, j) {
+            keep(i, j);
+        } else if let Some(n) = (1..AHEAD.min(old.len() - j)).find(|n| alike(i, j + n)) {
+            gone.extend(j..j + n);
+            j += n;
+            keep(i, j);
+        } else if let Some(n) = (1..AHEAD.min(new.len() - i)).find(|n| alike(i + n, j)) {
+            came.extend(i..i + n);
+            i += n;
+            keep(i, j);
+        } else {
+            came.push(i);
+            gone.push(j);
+        }
+        (i, j) = (i + 1, j + 1);
+    }
+    came.extend(i..new.len());
+    gone.extend(j..old.len());
+
+    // What is left, a multiset: each place's first primitive, and after each
+    // the next one alike. Those pair in the sequence they are painted in.
+    const NONE: usize = usize::MAX;
+    let mut first: HashMap<_, usize> = HashMap::default();
+    first.reserve(gone.len());
+    let mut next = vec![NONE; gone.len()];
+    for (n, &j) in gone.iter().enumerate().rev() {
+        next[n] = first.insert(placed(&old[j]), n).unwrap_or(NONE);
+    }
+    for i in came {
+        if new[i].fresh {
+            continue;
+        }
+        if let Some(n) = first.get_mut(&placed(&new[i])).filter(|n| **n != NONE) {
+            keep(i, gone[*n]);
+            *n = next[*n];
+        }
+    }
+    (stayed, old_kept)
+}
+
+/// Where `new` is drawn again when no pixel moves: where what changed was and
+/// is. `None` to draw all of it.
+fn damaged(
+    old: &[Sig],
+    new: &[Sig],
+    stayed: &[Option<usize>],
+    old_kept: &[bool],
+    view: &Area,
+) -> Option<Vec<Area>> {
+    let gone = old.iter().zip(old_kept).filter(|(_, kept)| !**kept);
+    let came = new.iter().zip(stayed).filter(|(_, was)| was.is_none());
+    let damage = merged(
+        gone.map(|(s, _)| s.reach)
+            .chain(came.map(|(s, _)| s.reach))
+            .collect(),
+        view,
+    )?;
+    // What lies inside the damage is painted again, in its new order: a row's
+    // text rises over the hover background that came under it.
+    let kept = || {
+        new.iter()
+            .zip(stayed)
+            .filter_map(|(s, was)| was.map(|j| (old[j].order, s.order, s.reach)))
+            .filter(|(_, _, reach)| !damage.iter().any(|d| reach.within(d)))
+    };
+    let mut orders: Vec<(u64, u64)> = Vec::new();
+    for (old, new, _) in kept() {
+        // A line of text shares one order.
+        if orders.last() != Some(&(old, new)) {
+            orders.push((old, new));
+        }
+    }
+    if orders_agree(&mut orders) {
+        return Some(damage);
+    }
+    let crossed = crossed(&kept().collect::<Vec<_>>())?;
+    let mut rects = damage;
+    rects.extend(crossed);
+    merged(rects, view)
+}
+
+/// A primitive that stayed: its last and its new order, and what it touches.
+type Kept = (u64, u64, Area);
+
+/// Where primitives that stayed are painted over each other the other way
+/// round. A draw order depends on everything below a primitive (a scroll bar
+/// rises over a hovered row's background), so most that change order do not
+/// touch. `None` when they are too many to tell.
+fn crossed(kept: &[Kept]) -> Option<Vec<Area>> {
+    const MOST: usize = 1 << 18;
+    let reordered: Vec<&Kept> = kept.iter().filter(|(old, new, _)| old != new).collect();
+    if reordered.len() * kept.len() > MOST {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (old, new, reach) in reordered {
+        for (other_old, other_new, other) in kept {
+            let turned =
+                (old < other_old && new > other_new) || (old > other_old && new < other_new);
+            if turned {
+                let over = reach.and(other);
+                if !over.is_empty() {
+                    out.push(over);
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `rects` as whole pixels of `view`, few and apart; `None` when they are most
+/// of it.
+pub(crate) fn merged(rects: Vec<Area>, view: &Area) -> Option<Vec<Area>> {
+    let damage = tidy(rects, view);
+    let total: f32 = damage.iter().map(Area::area).sum();
+    (total <= MAX_DAMAGE * view.area()).then_some(damage)
+}
+
+/// Where the frame of `new` differs from the frame of `old`; `None` for all of
+/// it.
+pub(crate) fn changes(old: &[Sig], new: &[Sig], view: Area) -> Option<Vec<Area>> {
+    let (stayed, old_kept) = pair(old, new);
+    damaged(old, new, &stayed, &old_kept, &view)
+}
+
 /// How to make the frame of `new` from the frame of `old` in a window of
 /// `view`, or `None` to draw it whole.
 pub(crate) fn plan(old: &[Sig], new: &[Sig], view: Area) -> Option<Plan> {
-    // The primitives that stayed as they were, as a multiset.
-    let mut left: HashMap<_, Vec<usize>> = HashMap::new();
-    for (i, s) in old.iter().enumerate().rev() {
-        // Popped first to last: primitives alike at one place pair in the
-        // sequence they are painted in.
-        left.entry(placed(s)).or_default().push(i);
-    }
-    let mut stayed: Vec<Option<usize>> = vec![None; new.len()];
-    let mut old_kept = vec![false; old.len()];
-    for (i, s) in new.iter().enumerate() {
-        if s.fresh {
-            continue;
-        }
-        if let Some(j) = left.get_mut(&placed(s)).and_then(Vec::pop) {
-            stayed[i] = Some(j);
-            old_kept[j] = true;
-        }
-    }
+    let (stayed, old_kept) = pair(old, new);
     let changed_new: Vec<usize> = (0..new.len()).filter(|i| stayed[*i].is_none()).collect();
     let changed_old: Vec<usize> = (0..old.len()).filter(|j| !old_kept[*j]).collect();
-    let mut orders: Vec<(u32, u32)> = stayed
+    let mut orders: Vec<(u64, u64)> = stayed
         .iter()
         .enumerate()
         .filter_map(|(i, j)| j.map(|j| (old[j].order, new[i].order)))
         .collect();
 
     // A scroll: changed primitives of the same shape vote on how far they moved.
-    let mut by_shape: HashMap<_, Vec<usize>> = HashMap::new();
+    let mut by_shape: HashMap<_, Vec<usize>> = HashMap::default();
     for &j in &changed_old {
         by_shape.entry(shape(&old[j])).or_default().push(j);
     }
-    let mut votes: HashMap<i32, usize> = HashMap::new();
+    let mut votes: HashMap<i32, usize> = HashMap::default();
     let mut fractional = false;
     for &i in &changed_new {
         if new[i].fresh {
@@ -739,19 +898,7 @@ pub(crate) fn plan(old: &[Sig], new: &[Sig], view: Area) -> Option<Plan> {
             return None;
         }
         // No scroll: what changed is drawn again where it was and is.
-        if !orders_agree(&mut orders) {
-            return None;
-        }
-        let damage = tidy(
-            changed_old
-                .iter()
-                .map(|&j| old[j].reach)
-                .chain(changed_new.iter().map(|&i| new[i].reach))
-                .collect(),
-            &view,
-        );
-        let total: f32 = damage.iter().map(Area::area).sum();
-        return (total <= MAX_DAMAGE * view.area()).then_some(Plan {
+        return damaged(old, new, &stayed, &old_kept, &view).map(|damage| Plan {
             shift: None,
             damage,
         });
@@ -783,7 +930,7 @@ pub(crate) fn plan(old: &[Sig], new: &[Sig], view: Area) -> Option<Plan> {
 
     // What moved with the scroll: the same shape, `dy` further, inside the
     // clip, showing the same part of itself where the copy lands.
-    let mut pool: HashMap<_, Vec<usize>> = HashMap::new();
+    let mut pool: HashMap<_, Vec<usize>> = HashMap::default();
     for &j in &changed_old {
         pool.entry((shape(&old[j]), coarse(old[j].bounds.y0 + dy)))
             .or_default()
@@ -900,13 +1047,16 @@ pub(crate) trait Drawer {
 
 /// The scissor test turned on in the rasterizer state that is bound, until
 /// dropped: whatever happens meanwhile, the state that was bound is back.
-struct Scissor<'a> {
+pub(crate) struct Scissor<'a> {
     context: &'a ID3D11DeviceContext,
     bound: Option<ID3D11RasterizerState>,
 }
 
 impl<'a> Scissor<'a> {
-    fn on(device: &ID3D11Device, context: &'a ID3D11DeviceContext) -> Result<Scissor<'a>> {
+    pub(crate) fn on(
+        device: &ID3D11Device,
+        context: &'a ID3D11DeviceContext,
+    ) -> Result<Scissor<'a>> {
         // SAFETY: queries on the device's thread; out-pointers to locals.
         unsafe {
             let bound = context.RSGetState().ok();
@@ -987,7 +1137,7 @@ impl Partial {
         context: &ID3D11DeviceContext,
         size: (u32, u32),
         scene: &Scene,
-        uploaded: &HashSet<(AtlasTextureId, u32)>,
+        uploaded: &HashSet<TileKey>,
         drawer: &mut dyn Drawer,
     ) -> Result<Option<ID3D11Texture2D>> {
         self.last_plan = None;
@@ -998,7 +1148,7 @@ impl Partial {
             id.kind == AtlasTextureKind::Polychrome
                 && crate::fast::dynamic_textures::view(id).is_some()
         };
-        let Some(sigs) = signatures(scene, uploaded, &dynamic) else {
+        let Some(sigs) = signatures(scene, uploaded, &dynamic, None) else {
             self.canvas = None;
             return Ok(None);
         };
@@ -1011,12 +1161,7 @@ impl Partial {
             self.canvas = Some(Canvas::new(device, size)?);
         }
         let canvas = self.canvas.as_mut().context("canvas")?;
-        let view = Area {
-            x0: 0.0,
-            y0: 0.0,
-            x1: size.0 as f32,
-            y1: size.1 as f32,
-        };
+        let view = Area::window(size);
         let clear = drawer.clear();
         // Another clear colour (the window's background appearance changed)
         // shows wherever nothing is drawn: the frame is drawn whole.
@@ -1207,7 +1352,8 @@ impl Drawer for RendererDrawer<'_> {
             .context("resources missing")?;
         let window = std::mem::replace(&mut resources.render_target_view, target.clone());
         self.window.get_or_insert(window);
-        self.renderer.pre_draw(&self.clear, self.depth_scale())
+        self.renderer
+            .pre_draw(Some(&self.clear), self.depth_scale())
     }
 
     fn upload(&mut self) -> Result<()> {
@@ -1296,7 +1442,7 @@ mod tests {
         y1: 800.0,
     };
 
-    fn at(key: u64, order: u32, x: f32, y: f32, w: f32, h: f32, mask: Area) -> Sig {
+    fn at(key: u64, order: u64, x: f32, y: f32, w: f32, h: f32, mask: Area) -> Sig {
         let bounds = Area {
             x0: x,
             y0: y,
@@ -1421,18 +1567,43 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_painting_order_is_drawn_whole() {
+    fn a_change_of_painting_order_is_drawn_where_they_overlap() {
         // Two overlapping primitives that stay, their orders swapped.
         let a = at(70, 5, 200.0, 200.0, 100.0, 100.0, VIEW);
         let b = at(71, 6, 250.0, 250.0, 100.0, 100.0, VIEW);
         let old = vec![a, b];
         let new = vec![Sig { order: 6, ..a }, Sig { order: 5, ..b }];
-        assert_eq!(plan(&old, &new, VIEW), None);
+        let over = Area {
+            x0: 250.0,
+            y0: 250.0,
+            x1: 300.0,
+            y1: 300.0,
+        };
+        assert_eq!(plan(&old, &new, VIEW).unwrap().damage, vec![over]);
+        // Apart, their order shows nowhere.
+        let apart = |order| at(71, order, 450.0, 250.0, 100.0, 100.0, VIEW);
+        let old = vec![a, apart(6)];
+        let new = vec![Sig { order: 6, ..a }, apart(5)];
+        assert_eq!(plan(&old, &new, VIEW).unwrap().damage, vec![]);
         // Orders renumbered alike are the same painting order.
+        let old = vec![a, b];
         let renumbered = vec![Sig { order: 8, ..a }, Sig { order: 9, ..b }];
         assert!(plan(&old, &renumbered, VIEW).is_some());
         assert!(orders_agree(&mut [(1, 1), (1, 2), (2, 2)]));
         assert!(!orders_agree(&mut [(1, 3), (2, 2)]));
+    }
+
+    #[test]
+    fn a_hover_background_reorders_only_the_text_in_the_damage() {
+        // The text over the background is painted after it, so the hovered
+        // row's text rises in the order and the row's before sinks.
+        let row = |n: f32| at(80, 2, 0.0, 22.0 * n, 200.0, 22.0, VIEW);
+        let text = |n: f32, order| at(81, order, 20.0, 22.0 * n + 3.0, 90.0, 16.0, VIEW);
+        let old = vec![row(1.0), text(1.0, 3), text(2.0, 1), text(5.0, 1)];
+        let new = vec![row(5.0), text(1.0, 1), text(2.0, 1), text(5.0, 3)];
+        let plan = plan(&old, &new, VIEW).expect("made from the last frame");
+        assert_eq!(plan.shift, None);
+        assert_eq!(plan.damage, vec![row(1.0).reach, row(5.0).reach]);
     }
 
     #[test]

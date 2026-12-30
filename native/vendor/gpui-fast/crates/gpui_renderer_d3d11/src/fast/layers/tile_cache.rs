@@ -41,6 +41,8 @@ pub(crate) struct TileCache {
     tiles: FxHashMap<(LayerKey, TileCoord), Tile>,
     layers: FxHashMap<LayerKey, SeenLayer>,
     pool: Vec<TileTexture>,
+    /// The tiles rasterized since `fast::buffer_age` last cleared it.
+    pub(crate) rasterized: FxHashSet<(LayerKey, TileCoord)>,
     frame: u64,
     budget_bytes: u64,
     /// Per tile size: the global parameters tiles are drawn with.
@@ -58,6 +60,7 @@ impl Default for TileCache {
             tiles: FxHashMap::default(),
             layers: FxHashMap::default(),
             pool: Vec::new(),
+            rasterized: FxHashSet::default(),
             frame: 0,
             budget_bytes: DEFAULT_BUDGET_BYTES,
             globals: FxHashMap::default(),

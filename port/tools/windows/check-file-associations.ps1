@@ -8,7 +8,6 @@ function Read-Entry([string]$path, [string]$name) {
 	if ($key) { $key.GetValue($name); $key.Close() }
 }
 
-$icons = Join-Path $Root 'resources\app\resources\win32'
 $capabilities = Read-Entry 'Software\RegisteredApplications' $Id
 if ($Gone) {
 	$left = @($user.OpenSubKey('Software\Classes').GetSubKeyNames() | Where-Object { $_.StartsWith("$Id.") })
@@ -19,6 +18,7 @@ if ($Gone) {
 	return
 }
 if ($capabilities -ne "Software\$Id\Capabilities") { throw "$Id is not in Default apps: $capabilities" }
+$icons = Join-Path $Root 'resources\app\resources\win32'
 $types = Get-Content -Raw (Join-Path $icons 'file-associations.json') | ConvertFrom-Json
 if ($types.Count -lt 142) { throw "only $($types.Count) file types" }
 foreach ($type in $types) {

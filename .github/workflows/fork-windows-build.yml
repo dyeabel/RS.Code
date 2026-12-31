@@ -55,7 +55,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: native/target/app-part
-          key: rscode-app-part-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup/action.yml', 'port/*.json', 'port/patches/**', 'port/tools/**', 'extensions/builtin/**', 'native/Cargo.lock') }}
+          key: rscode-app-part-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup/action.yml', 'port/*.json', 'port/patches/**', 'port/tools/**', 'port/icons/**', 'extensions/builtin/**', 'native/Cargo.lock') }}
       # The Rust cache is saved by runs on main only (the releases); a pull request restores the last one.
       - uses: ./.github/actions/setup
         with:
@@ -67,6 +67,8 @@ jobs:
         with:
           bun-version: 1.4.5
           no-cache: true
+      - name: packaging tests
+        run: bun test ./port/tools/windows/file-associations.test.ts
       - run: cargo build --release -p app --locked
         working-directory: native
       # A release names RS.Code's build after the upstream version: product.json `rsBuild` (buildProduct reads PRODUCT),
@@ -123,6 +125,31 @@ jobs:
           echo "zip=native/target/$zip" >> "$GITHUB_OUTPUT"
           echo "core=native/target/RS.Code-$NAME-win32-x64-core.zip" >> "$GITHUB_OUTPUT"
           echo "app=native/target/RS.Code-$NAME-win32-x64-app.zip" >> "$GITHUB_OUTPUT"
+      # rscode-register puts the portable copy on PATH and registers its file types; /remove leaves PATH and the types
+      # of other programs as they were.
+      - name: register the portable copy
+        shell: pwsh
+        run: |
+          $app = (Get-Item native/target/RSCode-win32-x64).FullName
+          $environment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+          $environment.SetValue('Path', "%USERPROFILE%\probe;$($environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))", 'ExpandString')
+          $before = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames').TrimEnd(';')
+          $other = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\.rs\OpenWithProgids')
+          $other.SetValue('Other.rs', '')
+          # Twice: registering again changes nothing.
+          foreach ($run in 1, 2) {
+            & "$app\bin\rscode-register.cmd"
+            if ($LASTEXITCODE) { throw 'rscode-register failed' }
+            $path = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            if ($path -cne "$before;$app\bin" -or $environment.GetValueKind('Path') -ne 'ExpandString') { throw "PATH is $path" }
+            port/tools/windows/check-file-associations.ps1 -Id RS.Code.Portable -Root $app
+          }
+          & "$app\bin\rscode-register.cmd" /remove
+          if ($LASTEXITCODE) { throw 'rscode-register /remove failed' }
+          $path = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if ($path -cne $before) { throw "PATH is $path after /remove" }
+          if ($null -eq $other.GetValue('Other.rs')) { throw '/remove took the entry of another program' }
+          port/tools/windows/check-file-associations.ps1 -Id RS.Code.Portable -Root $app -Gone
       # user-setup gives the installer its own product.json with `target: "user"`; the package folder stays as it is.
       - name: user setup
         env:
@@ -134,20 +161,26 @@ jobs:
           fi
           bun port/tools/windows/user-setup
           ls native/target/RS.CodeUserSetup-x64-*.exe
-      # A silent install, `rscode --version` from the user PATH it wrote, then the uninstall.
+      # A silent install, `rscode --version` from the user PATH it wrote in PowerShell, cmd and Git Bash, the file types,
+      # then the uninstall.
       - name: install the user setup
         shell: pwsh
         run: |
           $setup = Get-Item native/target/RS.CodeUserSetup-x64-*.exe
           Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode' -Wait
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
-          $version = rscode --version
-          $version
-          if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'rscode --version failed' }
+          foreach ($shell in { rscode --version }, { cmd /d /c 'rscode --version' }, { & "$env:ProgramFiles\Git\bin\bash.exe" -c 'rscode --version' }) {
+            $version = & $shell
+            $version
+            if ($LASTEXITCODE -ne 0 -or -not $version) { throw "rscode --version failed in $shell" }
+          }
           $app = "$env:LOCALAPPDATA\Programs\RS.Code"
           if (-not (Test-Path "$app\rscode.exe")) { throw "no rscode.exe in $app" }
+          if (Test-Path "$app\bin\rscode-register.*") { throw 'the setup installed the portable registration' }
+          port/tools/windows/check-file-associations.ps1 -Id RS.Code -Root $app
           Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           if (Test-Path "$app\rscode.exe") { throw 'the uninstall left rscode.exe' }
+          port/tools/windows/check-file-associations.ps1 -Id RS.Code -Gone
       - name: rename the setup
         id: setup
         env:
@@ -206,8 +239,8 @@ jobs:
             cat <<EOF
           Windows x64 build of RS.Code, a fork of [RSCode](https://github.com/rokartur/rscode), built from \`${GITHUB_SHA::7}\`.
 
-          - **Installer** (\`…-setup.exe\`): installs for the current user into \`%LOCALAPPDATA%\\Programs\\RS.Code\`, adds \`rscode\` to PATH and the Start menu, and updates itself from these releases. Settings live in \`%USERPROFILE%\\.rscode\`.
-          - **Portable** (\`…-portable.zip\`): unpack it anywhere and run \`rscode.exe\`. Settings, extensions and logs stay in the \`data\` folder beside it. From 1.151.0.3-rs.20 on it updates itself: it downloads only the parts that changed (usually the executable, about 37 MB) and Restart to Update installs them, keeping \`data\`. From an older version, unpack this one and move \`data\` into it once.
+          - **Installer** (\`…-setup.exe\`): installs for the current user into \`%LOCALAPPDATA%\\Programs\\RS.Code\`, adds \`rscode\` to PATH and the Start menu, offers itself in Open With for source files with an icon per type, and updates itself from these releases. Settings live in \`%USERPROFILE%\\.rscode\`.
+          - **Portable** (\`…-portable.zip\`): unpack it anywhere and run \`rscode.exe\`. Settings, extensions and logs stay in the \`data\` folder beside it. From 1.151.0.3-rs.20 on it updates itself: it downloads only the parts that changed (usually the executable, about 37 MB) and Restart to Update installs them, keeping \`data\`. From an older version, unpack this one and move \`data\` into it once. It writes nothing outside its folder; to use \`rscode\` in a terminal and get the file types with their icons, run \`bin\\rscode-register.cmd\` once (\`/remove\` takes it back).
 
           Both are unsigned, so SmartScreen may warn on the first run.
 
